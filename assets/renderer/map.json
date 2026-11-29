@@ -1,0 +1,16 @@
+{"kind": "group", "properties": {"label": "{legend}"}, "hint": {"urn:iki:ui:hint:map:view": "map"}, "children": [
+  {"kind": "text", "properties": {"content": "Each place is drawn from its coordinates, a geo: URI or a WKT literal in WGS 84. The table lists the same places with the same links, and says where each one is."}},
+  {"kind": "table", "properties": {"caption": "{legend}: places"}, "children": [
+    {"kind": "group", "properties": {"label": "Columns", "header": "column"}, "children": [
+      {"kind": "text", "properties": {"content": "Place"}},
+      {"kind": "text", "properties": {"content": "Where"}},
+      {"kind": "text", "properties": {"content": "Coordinates"}}
+    ]},
+    {"repeat": "rows", "each": {"kind": "group", "properties": {"label": "{?label}", "header": "row"}, "hint": {"urn:iki:ui:hint:role:mark": "{?role}"}, "children": [
+      {"kind": "link", "properties": {"label": "{?label}", "href": "{home:?item}"}},
+      {"kind": "text", "properties": {"content": "{geo:?geo}"}},
+      {"kind": "text", "properties": {"content": "{?geo}"}, "hint": {"urn:iki:ui:hint:map:geometry": "geometry"}}
+    ]}}
+  ]},
+  {"past": "Showing the first {shown} places of more; the lens's bound is {bound}. Narrow the query or use facets for the rest."}
+]}

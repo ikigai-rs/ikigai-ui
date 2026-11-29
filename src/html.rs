@@ -396,6 +396,13 @@ async fn screen(inv: &Invocation<'_>) -> Result<Node, Error> {
     } else {
         without_hint_namespace(node, model::GROUP_HINTS)
     };
+    // A descriptor that does not claim the map hints (ledger #3887) keeps the map's table alone,
+    // which is the same places with the same links.
+    let node = if descriptor.hints.iter().any(|ns| ns == crate::map::HINTS) {
+        node
+    } else {
+        without_hint_namespace(node, crate::map::HINTS)
+    };
     // The workspace's layout (ledger #3950): a descriptor that does not claim the layout hints
     // gets the linear form, the panes in reading order, each still its own labeled section.
     let node = if descriptor
@@ -1139,6 +1146,35 @@ pub(crate) fn child_endpoint() -> AsyncFnEndpoint {
                 if node.kind == "scene" && node.replacement.is_some() {
                     out.push_str(&child_view(format!("{at}.r")).await?);
                 }
+                // A map (ledger #3887, [`crate::map`]): the figure first, drawn from the
+                // group's own table rows and linked to them, then the rows themselves.
+                let map = crate::map::is_map(node);
+                if map {
+                    let tiles = match inv
+                        .issue(Request::new(
+                            Verb::Source,
+                            Iri::parse(crate::map::TILES).expect("an IRI"),
+                        ))
+                        .await
+                    {
+                        Ok(rep) => Some(crate::map::Tiles::parse(&rep.bytes)),
+                        Err(Error::NotFound(_) | Error::Unresolved(_)) => None,
+                        Err(Error::Denied(_)) => {
+                            Some(Err("its tiles are withheld from you".to_string()))
+                        }
+                        // A tile service that fails costs the base map, never the places.
+                        Err(_) => Some(Err("its tiles could not be read".to_string())),
+                    };
+                    out.push_str(&crate::map::figure(
+                        text_of(node, "label").unwrap_or_default(),
+                        &crate::map::places(node),
+                        tiles,
+                        &format!("ui-{at}-places"),
+                    ));
+                    out.push_str(&format!(
+                        "<div class=\"ui-map-places\" id=\"ui-{at}-places\">"
+                    ));
+                }
                 for (i, child) in node.children.iter().enumerate() {
                     let path = format!("{at}.{i}");
                     // An item's or a row's role (ledger #3521): a class from a fixed set, kept
@@ -1210,6 +1246,9 @@ pub(crate) fn child_endpoint() -> AsyncFnEndpoint {
                         }
                         _ => out.push_str(&child_view(path).await?),
                     }
+                }
+                if map {
+                    out.push_str("</div>");
                 }
                 Ok(html_rep(out.into_bytes()))
             })

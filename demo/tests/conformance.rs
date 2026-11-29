@@ -108,6 +108,8 @@ fn conforms() {
         "ui-lens-demo-tree-query",
         "ui-lens-demo-timeline",
         "ui-lens-demo-timeline-query",
+        "ui-lens-demo-map",
+        "ui-lens-demo-map-query",
         "ui-lens-demo-graph",
         "ui-lens-demo-instance",
         // Lenses 4 (ledger #3521).

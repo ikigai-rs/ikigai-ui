@@ -12,7 +12,7 @@
 //! | `urn:iki:ui:lens:instance:{iri}` | data (a host's) | a JSON list of lens names for one resource |
 //! | `urn:iki:ui:lens:dataset` | data (a host's) | a JSON list of lens names for the whole dataset |
 //! | `urn:iki:ui:lens:resource:{iri}` | data | `{iri}`'s lenses in precedence: instance, dataset, each type, then `graph` ([`precedence`]) |
-//! | `urn:iki:ui:renderer:name:{name}` | data | a renderer, a model template: `graph`, `table`, `list`, `thread`, `board`, `tree`, `timeline` (ledger #3519), `violations` and `split` (ledger #3521) are compiled in; a host's binding of the same name, placed first, wins. `construct` is no template and is never read here ([`CONSTRUCT`]) |
+//! | `urn:iki:ui:renderer:name:{name}` | data | a renderer, a model template: `graph`, `table`, `list`, `thread`, `board`, `tree`, `timeline` (ledger #3519), `map` (ledger #3887, [`crate::map`]), `violations` and `split` (ledger #3521) are compiled in; a host's binding of the same name, placed first, wins. `construct` is no template and is never read here ([`CONSTRUCT`]) |
 //! | `urn:iki:ui:view:lens:{lens}:resource:{iri}` | data | the lensed view: the legend, a radio chooser among `{iri}`'s lenses, the renderer filled with the result |
 //! | `urn:iki:ui:lens:title:lens:{lens}:resource:{iri}` | text | a lensed page's title: the legend and the resource; a family with [`crate::Pages::lenses`] serves `{base}page:lens:{lens}:resource:{iri}` in the shell, at the door's `/lens/name/{lens}/resource/{iri}` ([`html_href`]) |
 //! | `urn:iki:ui:lens:report:{graph}` | data | `{graph}`'s SHACL validation report, Turtle: `urn:shacl:validate` over `{graph}` (as Turtle, read through `urn:sparql:construct`) against `urn:iki:ui:lens:shapes:{graph}` (a host's binding), every read under the CALLER's capability; a lens joins it to the data by naming it in `graphs` (ledger #3521) |
@@ -89,6 +89,7 @@
 //! term is one IRI, filled from the set only when it holds exactly one.
 //!
 //! In any string, `{?v}` is the row's value of `?v`, `{home:?v}` its home link,
+//! `{geo:?v}` its coordinates in words ([`crate::map::describe`]),
 //! and `{lens:name:?v}` a link to the named lens for the row's IRI. The lens supplies
 //! `{lens}`, `{legend}`, `{focus}`, `{bound}`, and `{shown}`.
 //!
@@ -175,7 +176,8 @@ pub const RESULTS: &str = "application/sparql-results+json";
 /// A CONSTRUCT lens's result media type: the result graph, as node objects.
 pub const GRAPH: &str = "application/ld+json";
 
-/// Demo discussions, work items and concepts used by the four structured lenses.
+/// Demo discussions, work items, concepts and places used by the four structured lenses and
+/// the map.
 pub const DEMO_GRAPH: &str = "urn:iki:ui:example:graph:lenses";
 
 fn structured(renderer: &str) -> bool {
@@ -193,7 +195,7 @@ pub const DEFAULT_LENS: (&str, &str) = (
 /// Example lenses over the contact graph ([`crate::scene::EXAMPLE_GRAPH`]) and [`DEMO_GRAPH`]:
 /// (name, lens, query). Shipped by this crate, which owns that graph; a host places
 /// [`examples`].
-pub const EXAMPLES: [(&str, &str, &str); 15] = [
+pub const EXAMPLES: [(&str, &str, &str); 16] = [
     (
         "contact-graph",
         include_str!("../assets/lens/contact-graph.json"),
@@ -228,6 +230,11 @@ pub const EXAMPLES: [(&str, &str, &str); 15] = [
         "demo-timeline",
         include_str!("../assets/lens/demo-timeline.json"),
         include_str!("../assets/lens/demo-timeline.rq"),
+    ),
+    (
+        "demo-map",
+        include_str!("../assets/lens/demo-map.json"),
+        include_str!("../assets/lens/demo-map.rq"),
     ),
     (
         "contact-dashboard",
@@ -282,7 +289,7 @@ pub const EXAMPLE_LOG: &str = "urn:iki:ui:example:graph:log";
 pub const EXAMPLE_LOG_JSON_LD: &str = include_str!("../assets/lens/log.jsonld");
 
 /// The compiled-in renderers, by name.
-pub const RENDERERS: [(&str, &str); 13] = [
+pub const RENDERERS: [(&str, &str); 14] = [
     ("graph", include_str!("../assets/renderer/graph.json")),
     ("table", include_str!("../assets/renderer/table.json")),
     ("list", include_str!("../assets/renderer/list.json")),
@@ -290,6 +297,7 @@ pub const RENDERERS: [(&str, &str); 13] = [
     ("board", include_str!("../assets/renderer/board.json")),
     ("tree", include_str!("../assets/renderer/tree.json")),
     ("timeline", include_str!("../assets/renderer/timeline.json")),
+    ("map", include_str!("../assets/renderer/map.json")),
     (
         "violations",
         include_str!("../assets/renderer/violations.json"),
@@ -973,6 +981,8 @@ fn sub(s: &str, fill: &Fill<'_>, row: Option<&Row>) -> String {
             k if k.starts_with("home:?") => {
                 Some(fill.home.href(&value(&k[6..])).unwrap_or_default())
             }
+            // The row's coordinates in words (ledger #3887): where it is, or why it is not drawn.
+            k if k.starts_with("geo:?") => Some(crate::map::describe(&value(&k[5..]))),
             k if k.starts_with('?') => Some(value(&k[1..])),
             _ => None,
         };
@@ -2806,7 +2816,7 @@ pub(crate) fn renderer_endpoint() -> AsyncFnEndpoint {
     .with_description(
         Description::new("ui-renderer").input(ikigai_core::ArgSpec::new("name").summary("the renderer's name").class("http://www.w3.org/2001/XMLSchema#string").binding().example("graph"))
             .title("A renderer, a named template")
-            .summary("A model template that repeats, boundedly, over a lens's result rows: graph, table, list, thread, board, tree, timeline, violations, split, answer, passage, entity-card, disagreement-list. A lens whose renderer is construct has no template: its CONSTRUCT builds the model.")
+            .summary("A model template that repeats, boundedly, over a lens's result rows: graph, table, list, thread, board, tree, timeline, map, violations, split, answer, passage, entity-card, disagreement-list. A lens whose renderer is construct has no template: its CONSTRUCT builds the model.")
             .verb(Verb::Source)
             .output("application/json"),
     )
@@ -3033,7 +3043,7 @@ pub fn examples() -> EndpointSpace {
                 "ui-lens-demo-instance",
                 "Demo lenses",
                 "application/json",
-                r#"["demo-thread", "demo-board", "demo-tree", "demo-timeline"]"#,
+                r#"["demo-thread", "demo-board", "demo-tree", "demo-timeline", "demo-map"]"#,
             ),
         )
         .bind(
