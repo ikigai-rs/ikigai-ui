@@ -193,7 +193,12 @@ pub const DEFAULT_LENS: (&str, &str) = (
 /// Example lenses over the contact graph ([`crate::scene::EXAMPLE_GRAPH`]) and [`DEMO_GRAPH`]:
 /// (name, lens, query). Shipped by this crate, which owns that graph; a host places
 /// [`examples`].
-pub const EXAMPLES: [(&str, &str, &str); 15] = [
+pub const EXAMPLES: [(&str, &str, &str); 16] = [
+    (
+        "contact-part",
+        include_str!("../assets/lens/contact-part.json"),
+        include_str!("../assets/lens/contact-part.rq"),
+    ),
     (
         "contact-graph",
         include_str!("../assets/lens/contact-graph.json"),
@@ -2020,10 +2025,23 @@ pub async fn lensed(
         .filter(|(k, _)| matches!(k.as_str(), "selected" | "target"))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
+    // A workspace pane that emits a role (ledger #3955) names it as `emits=`: the view is the
+    // same, and each link it renders to a result resource's home is marked with the role and
+    // the resource ([`SELECTS`]) for the workspace to make a selection link of.
+    let emits = match chosen.get(EMITS) {
+        Some(role) if crate::workspace::is_key(role) => Some(role.as_str()),
+        Some(role) => {
+            return Err(refuse(
+                EMITS,
+                format!("`{role}` is not a selection role ([a-z0-9-])"),
+            ))
+        }
+        None => None,
+    };
     let chosen = lens.select(
         chosen
             .iter()
-            .filter(|(k, _)| !matches!(k.as_str(), "selected" | "target"))
+            .filter(|(k, _)| !matches!(k.as_str(), "selected" | "target" | EMITS))
             .map(|(k, v)| (k.as_str(), v.as_str())),
     )?;
     let choices = lenses_of(inv, resource).await?;
@@ -2190,6 +2208,16 @@ pub async fn lensed(
     }
     let view = json!({"kind": "group", "properties": {"label": lens.legend}, "children": children});
     let mut view: Node = serde_json::from_value(view).map_err(|e| refuse("lens", e))?;
+    let body = match emits {
+        Some(role) => {
+            let homes: BTreeMap<String, String> = candidates
+                .iter()
+                .filter_map(|iri| Some((home.href(iri)?, iri.clone())))
+                .collect();
+            mark_selects(body, role, &homes)
+        }
+        None => body,
+    };
     view.children.push(body);
     view.children.extend(
         actions::controls(inv, name, &lens, &home, &selection, resource, &candidates).await?,
@@ -2261,6 +2289,37 @@ fn holds_node(
     }
     json!({"kind": "text", "hint": {HOLDS: hint}, "properties": {"content":
         format!("{legend} holds {n} of {of} selected{which}.")}})
+}
+
+/// A lensed screen's facet naming the selection role its pane emits (ledger #3955):
+/// `lens:{lens}:facets:emits={role}:resource:{iri}`. It changes no row of the view.
+pub const EMITS: &str = "emits";
+/// The hint on a link to a result resource's home in a view that emits a role (ledger
+/// #3955): `{role} {iri}`. A workspace makes it a selection link ([`crate::workspace`]).
+pub const SELECTS: &str = "urn:iki:ui:hint:selection:selects";
+
+/// Every link in `node` whose `href` is one of `homes` (a result resource's home link), marked
+/// [`SELECTS`] with `role` and that resource.
+fn mark_selects(mut node: Node, role: &str, homes: &BTreeMap<String, String>) -> Node {
+    if node.kind == "link" {
+        if let Some(model::Value::Text(href)) = node.properties.get("href") {
+            if let Some(iri) = homes.get(href) {
+                node.hint.insert(
+                    SELECTS.into(),
+                    model::Hint::Plain(model::Value::Text(format!("{role} {iri}"))),
+                );
+            }
+        }
+    }
+    node.children = node
+        .children
+        .into_iter()
+        .map(|c| mark_selects(c, role, homes))
+        .collect();
+    node.replacement = node
+        .replacement
+        .map(|r| Box::new(mark_selects(*r, role, homes)));
+    node
 }
 
 /// The html face's hint that a checkbox starts checked.

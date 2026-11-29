@@ -111,9 +111,17 @@ pub const HINT_TEMPLATE_PREFIX: &str = "urn:iki:ui:template:hint:";
 /// rendered at load as `#ui-said` (not a live change) and marked for the shell's script to move
 /// focus to Restore, so a screen reader says its name, role and the sentence once (ledger
 /// #3953); a shared workspace's note, marked `data-ui-shared`, and the note of a workspace
-/// the viewer may write neither nor copy, marked `data-ui-write-note` (ledger #3954); and a
-/// view's count of the selection it holds (ledger #3942).
-pub const HINT_TEMPLATES: [crate::Artifact; 16] = [
+/// the viewer may write neither nor copy, marked `data-ui-write-note` (ledger #3954); a
+/// view's count of the selection it holds (ledger #3942); and a selection link with the home
+/// link kept beside it as "Open" (ledger #3955).
+pub const HINT_TEMPLATES: [crate::Artifact; 17] = [
+    crate::Artifact {
+        iri: "urn:iki:ui:template:hint:link-select",
+        id: "ui-template-hint",
+        file: "template/hint/link-select.html",
+        media_type: crate::HTML,
+        bytes: include_bytes!("../assets/template/hint/link-select.html"),
+    },
     crate::Artifact {
         iri: "urn:iki:ui:template:hint:choice-radio",
         id: "ui-template-hint",
@@ -385,6 +393,9 @@ async fn screen(inv: &Invocation<'_>) -> Result<Node, Error> {
     // its <details> template; else expanded, else their fallback, else their fallback text) and write-only fields made their own forms.
     let descriptor = crate::target::read_descriptor(inv, "html").await?;
     let node = crate::target::compose(inv, &node, &descriptor).await?;
+    // A workspace's selection links (ledger #3955): each result link an emitting pane's view
+    // marked becomes a link to the workspace with that role selected, its home kept as "Open".
+    let node = crate::workspace::select_links(node);
     // A descriptor that does not claim the choice hints (a host's override) keeps the select.
     let node = if descriptor.hints.iter().any(|ns| ns == model::CHOICE_HINTS) {
         node
@@ -651,6 +662,7 @@ async fn view(
         "group" if layout(node, crate::workspace::TABS).is_some() => "group-tabs",
         "group" if layout(node, crate::workspace::PANE).is_some() => "group-pane",
         "group" if layout(node, crate::workspace::MENU).is_some() => "group-menu",
+        "link" if select_link(node).is_some() => "link-select",
         "field" if property(node, "input").as_deref() == Some("hidden") => "field-hidden",
         // Restore (only on a maximized page, which says its sentence as `#ui-said`) is described
         // by that sentence (ledger #3953).
@@ -741,6 +753,13 @@ fn layout<'a>(node: &'a Node, key: &str) -> Option<&'a str> {
         Some(model::Hint::Plain(Value::Text(s))) if node.kind == "group" => Some(s),
         _ => None,
     }
+}
+
+/// A selection link's role and home link (ledger #3955, [`crate::workspace::SELECT_LINK`]):
+/// the role only `[a-z0-9-]`.
+fn select_link(node: &Node) -> Option<(&str, &str)> {
+    let (role, home) = hint_text(node, crate::workspace::SELECT_LINK)?.split_once(' ')?;
+    crate::workspace::is_key(role).then_some((role, home))
 }
 
 /// A workspace hint's text on a node of any kind (a pane's header toggle, ledger #3953).
@@ -976,6 +995,22 @@ pub(crate) fn property_endpoint() -> AsyncFnEndpoint {
                     // two numbers only enter markup.
                     ("text", "holds") => holds(node).map(|(n, of, _)| format!("{n} {of}")),
                     ("text", "holds-view") => holds(node).map(|(_, _, view)| view.to_string()),
+                    // The roles a pane follows (ledger #3955): only `[a-z0-9-]` words.
+                    ("group", "follows") => Some(
+                        layout(node, crate::workspace::FOLLOWS)
+                            .unwrap_or_default()
+                            .split_whitespace()
+                            .filter(|r| crate::workspace::is_key(r))
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                    ),
+                    // A selection link's role and the home link kept beside it (ledger #3955).
+                    ("link", "select-role") => select_link(node).map(|(r, _)| r.to_string()),
+                    ("link", "select-open") => select_link(node).map(|(_, h)| h.to_string()),
+                    ("link", "select-open-name") => Some(format!(
+                        "Open {}",
+                        text_of(node, "label").unwrap_or_default()
+                    )),
                     // Collapsed to its header (ledger #3953): a fixed word, never the hint's text.
                     ("group", "collapsed") => Some(
                         if node.hint.contains_key(crate::workspace::COLLAPSED) {

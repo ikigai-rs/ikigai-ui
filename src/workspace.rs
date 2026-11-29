@@ -28,6 +28,15 @@
 //! pane is given nothing). A face that does not claim
 //! [`HINTS`] drops the hints and keeps the panes in reading order: the linear form.
 //!
+//! ## Selection links (ledger #3955, decisions 8 and 9)
+//!
+//! A pane that `emits` a role reads its lensed screen with `emits={role}`
+//! ([`crate::lens::EMITS`]). Its view then marks each link to a result resource's home, and
+//! [`select_links`] makes it a link to this workspace with `select.{role}=` changed and the rest
+//! of the address kept. The home link stays beside it as "Open". With no script, a selection is
+//! a GET of the whole workspace. The shell's script swaps only the panes whose region says they
+//! follow the role ([`FOLLOWS`]) and pushes the address.
+//!
 //! ## No authority (decision 10)
 //!
 //! A workspace holds no grant. Every pane reads under the viewer's capability, narrowed by its
@@ -80,6 +89,17 @@ pub const SHARED: &str = "urn:iki:ui:hint:layout:shared";
 /// `data-ui-write-note` on the html face, which the shell's script points every structural
 /// control at as it disables them, as it does when a session's write lapses.
 pub const WRITE_OFF: &str = "urn:iki:ui:hint:layout:write-off";
+
+/// A pane's region: the roles it follows, separated by spaces (ledger #3955). The html face
+/// says them as the pane's `data-ui-follows`, so the shell's boosted selection swaps only the
+/// panes that follow the role a link sets.
+pub const FOLLOWS: &str = "urn:iki:ui:hint:layout:follows";
+/// The workspace's group: its page's address with the selection and maximized pane in it and
+/// no fragment (ledger #3955), what [`select_links`] makes each selection link from.
+pub const ADDRESS: &str = "urn:iki:ui:hint:selection:address";
+/// A selection link (ledger #3955): `{role} {home}`, the role it sets and the resource's home
+/// link, which the html face keeps beside it as "Open".
+pub const SELECT_LINK: &str = "urn:iki:ui:hint:selection:link";
 
 /// The most panes in one workspace.
 pub const MAX_PANES: usize = 16;
@@ -1169,6 +1189,8 @@ fn pane_region(
                 ));
             }
             let alone = screen.trim_start_matches("urn:iki:ui:screen:name:");
+            // "Open alone" is the plain screen; the pane reads it with `emits=` (ledger #3955).
+            let screen = emitting(&screen, pane.emits.as_deref());
             children.push(node(
                 "link",
                 vec![
@@ -1206,10 +1228,99 @@ fn pane_region(
     }
     let mut region = hinted(node(crate::region::KIND, properties, children), PANE, key);
     region = hinted(region, DROP, offered(whole.workspace, key).join(" "));
+    if !pane.followed().is_empty() {
+        region = hinted(region, FOLLOWS, pane.followed().join(" "));
+    }
     if collapsed {
         region = hinted(region, COLLAPSED, "collapsed");
     }
     region
+}
+
+/// The screen a pane that emits `role` reads: its lensed screen with `emits={role}`
+/// ([`crate::lens::EMITS`]), so the view marks its result links for [`select_links`]. Any
+/// other content, or a pane that emits nothing, reads its screen as it is.
+fn emitting(screen: &str, role: Option<&str>) -> String {
+    let Some(role) = role else {
+        return screen.to_string();
+    };
+    let name = screen.trim_start_matches("urn:iki:ui:screen:name:");
+    match crate::lens::parse_screen(name) {
+        Some(Ok((lens, mut chosen, resource))) => {
+            chosen.insert(crate::lens::EMITS.into(), role.into());
+            format!(
+                "urn:iki:ui:screen:name:{}",
+                crate::lens::screen_name(&lens, &resource, &chosen)
+            )
+        }
+        _ => screen.to_string(),
+    }
+}
+
+/// Every selection link in a composed workspace (ledger #3955, design section 3 "Selection
+/// and the existing selection list"): a link a pane's view marked [`crate::lens::SELECTS`]
+/// (`{role} {iri}`), inside a pane of a workspace whose group says its [`ADDRESS`], becomes
+/// a link to the same workspace with `select.{role}={iri}` changed and every other part of
+/// the address kept, at `#pane-{key}` of the pane it is in, marked [`SELECT_LINK`] with the
+/// role and the home link it had, which the html face keeps beside it as "Open". So with no
+/// script a selection is a GET of the whole workspace; the shell's script boosts it. A mark
+/// outside a workspace is dropped and the link stays its home link.
+pub fn select_links(node: Node) -> Node {
+    select_within(node, None, None)
+}
+
+fn select_within(mut node: Node, address: Option<&str>, pane: Option<&str>) -> Node {
+    let own_address = match node.hint.get(ADDRESS) {
+        Some(Hint::Plain(Value::Text(a))) => Some(a.clone()),
+        _ => None,
+    };
+    let own_pane = match node.hint.get(PANE) {
+        Some(Hint::Plain(Value::Text(k))) if is_key(k) => Some(k.clone()),
+        _ => None,
+    };
+    let address = own_address.as_deref().or(address);
+    let pane = own_pane.as_deref().or(pane);
+    if let Some(Hint::Plain(Value::Text(mark))) = node.hint.remove(crate::lens::SELECTS) {
+        let href = match node.properties.get("href") {
+            Some(Value::Text(h)) => Some(h.clone()),
+            _ => None,
+        };
+        if let (Some((role, iri)), Some(address), Some(pane), Some(home)) =
+            (mark.split_once(' '), address, pane, href)
+        {
+            if is_key(role) && check_selection(role, iri).is_ok() {
+                node.properties
+                    .insert("href".into(), select_href(address, role, iri, pane));
+                node.hint.insert(
+                    SELECT_LINK.into(),
+                    Hint::Plain(Value::Text(format!("{role} {home}"))),
+                );
+            }
+        }
+    }
+    node.children = node
+        .children
+        .into_iter()
+        .map(|c| select_within(c, address, pane))
+        .collect();
+    node.replacement = node
+        .replacement
+        .map(|r| Box::new(select_within(*r, address, pane)));
+    node
+}
+
+/// `address` (a workspace page's, no fragment) with `select.{role}={iri}` set and `#pane-{at}`.
+fn select_href(address: &str, role: &str, iri: &str, at: &str) -> Value {
+    let (path, query) = address.split_once('?').unwrap_or((address, ""));
+    let key = format!("select.{role}");
+    let mut pairs: Vec<String> = query
+        .split('&')
+        .filter(|p| !p.is_empty() && p.split('=').next() != Some(key.as_str()))
+        .map(str::to_string)
+        .collect();
+    pairs.push(format!("{key}={}", crate::lens::pct(iri)));
+    pairs.sort();
+    Value::Text(format!("{path}?{}#pane-{at}", pairs.join("&")))
 }
 
 /// A pane's "Open alone" address: its lensed page, or its screen's fragment route.
@@ -1633,10 +1744,12 @@ pub fn compose_viewed(
     // After the layout, so the panes keep their place on the screen (ledger #3954).
     children.extend(version_forms(&whole, viewer));
     children.push(layout_form(workspace, iri, version));
-    Ok(node(
-        "group",
-        vec![text("label", &workspace.label)],
-        children,
+    let address_href = workspace_href(iri, address, maximize, "");
+    let address_href = address_href.trim_end_matches("#pane-").to_string();
+    Ok(hinted(
+        node("group", vec![text("label", &workspace.label)], children),
+        ADDRESS,
+        address_href,
     ))
 }
 

@@ -70,6 +70,13 @@ pub const WORKSPACE_ATOM: &str = include_str!("../assets/workspace.json");
 /// What the demo's workspace can open in a new pane (ledger #3953): its `addable` list, the
 /// three example contact lenses over the selected graph.
 pub const WORKSPACE_ADDABLE: &str = include_str!("../assets/addable.json");
+/// The demo's selection workspace (ledger #3955): the contact list, emitting `part` and
+/// following it (so it marks the part selected), beside the part it selects and the field
+/// table, which follows only `graph`. Read only: a fixed atom,
+/// version 1, with no store and no edit Sink behind it.
+pub const SELECTION_WORKSPACE: &str = "urn:iki:ui:workspace:person:urn:person:demo:name:selection";
+/// The selection workspace's atom.
+pub const SELECTION_WORKSPACE_ATOM: &str = include_str!("../assets/selection-workspace.json");
 /// Where the door serves [`WORKSPACE`]: the path its "Panes" list links to.
 pub const WORKSPACE_PATH: &str =
     "/workspace/urn:iki:ui:workspace:person:urn:person:demo:name:contacts";
@@ -626,6 +633,25 @@ fn workspace_addable() -> FnEndpoint {
     )
 }
 
+/// The selection workspace's atom ([`SELECTION_WORKSPACE`]) at its bare name and at
+/// `…:version:1`: compiled in, version 1, never rewritten, so cacheable.
+fn selection_workspace(id: &'static str) -> FnEndpoint {
+    FnEndpoint::new(id, |_: &Invocation<'_>| {
+        Ok(version_rep(1, SELECTION_WORKSPACE_ATOM.as_bytes()).cacheable())
+    })
+    .with_description(
+        Description::new(id)
+            .title("The demo's selection workspace")
+            .summary(
+                "A workspace atom (fixtures only): the contact list, emitting the part it \
+                 selects, beside that part and the field table, which follows only the graph.",
+            )
+            .verb(Verb::Source)
+            .verb(Verb::Meta)
+            .output(JSON),
+    )
+}
+
 /// A workspace Sink's contract. `who` is whether its template names the person (`{who}`): the
 /// demo's own partition is bound with the person written out.
 fn edit_description(id: &str, title: &str, summary: &str, write: &str, who: bool) -> Description {
@@ -658,6 +684,16 @@ pub fn service(store: Store) -> EndpointSpace {
     // otherwise swallow. The demo's own partition is written under its own write; Alice's
     // under hers, which the door never grants (ledger #3954).
     EndpointSpace::new()
+        // The selection workspace is read only: its bare name and its one saved version are
+        // bound before the templates, and no store holds it, so no edit is ever written.
+        .bind(
+            Exact::new(SELECTION_WORKSPACE),
+            selection_workspace("uidemo-selection-workspace"),
+        )
+        .bind(
+            Exact::new(format!("{SELECTION_WORKSPACE}:version:1")),
+            selection_workspace("uidemo-selection-workspace-version"),
+        )
         .bind(
             t(format!("{p}urn:person:demo:name:{{name}}:edit")),
             workspace_edit("uidemo-workspace-edit", layouts.clone(), WORKSPACE_WRITE),

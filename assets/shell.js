@@ -4,7 +4,7 @@
 // paint. It touches only <html> while it runs; everything else waits for htmx's events, which
 // bubble to `document`.
 //
-// It does ten things htmx does not (2 includes riding out a restart: a GET that gets a 502,
+// It does thirteen things htmx does not (2 includes riding out a restart: a GET that gets a 502,
 // 503 or 504 or no answer is sent again, with backoff, before it is shown; see 2a):
 // 1. The theme (D12). `theme=` in the URL wins and is remembered; with none, a remembered choice
 //    replaces the server's `auto`. A chooser is a real <select name="theme" data-ui-theme> in a
@@ -76,6 +76,8 @@
 //    a bounded keepalive chain on leaving, a conflict shown as the latest layout, the first
 //    change to a workspace marked [data-ui-shared] made in the viewer's own copy, copied FIRST,
 //    and the toolbar's "Revert to version {m}".
+// 13. Workspace selection (ledger #3955): a selection link (a[data-ui-select]) swaps every
+//    pane that follows its role and pushes the new address; with no script it is a GET.
 (function () {
   "use strict";
   var KEY = "ikigai-ui:theme";
@@ -2123,5 +2125,222 @@
       p.textContent = text;
       area.appendChild(p);
     }, 100);
+  });
+})();
+
+// 13. Workspace selection (ledger #3955, docs/design/workspace.md section 3 "Where selection
+// lives: in the address"). A pane that emits a role renders its results' links as selection
+// links: a[data-ui-select="{role}"] to the same workspace with select.{role}= changed (and an
+// "Open" link beside it to the resource's home). With no script, a click is a GET of the whole
+// workspace with the new selection, every pane composed on the server. Here it is boosted:
+// - the new address is the page's own with only select.{role}= changed (so a selection another
+//   pane made since this pane was composed is kept), and it is pushed onto the history;
+// - the page at that address is fetched once, and every pane whose data-ui-follows names the
+//   role is swapped by its own new section: the pane the link is in too, when it follows the
+//   role (decided 2026-11-29), so the page shows what a GET with no script shows. A pane that
+//   does not follow the role keeps its very element;
+// - every other select.{role}= the page still carries (the Panes list, a pane's Maximize form,
+//   the other selection links) is brought up to the new address, so nothing on the page puts
+//   the old selection back; the Panes list is taken from the new page, as it says what each
+//   pane shows;
+// - focus stays on the link that was activated; when its pane was swapped, it moves to the
+//   same link in the new section (the same role and IRI). #status says one sentence, politely:
+//   "{x} selected. {A} and {B} now show it." {x} is the link's label without the "(selected)"
+//   words section 11's marks add. Never one per pane, and a swapped live pane's refetch says
+//   nothing (D9);
+// - Back and Forward move through selections: the panes that follow a role whose value differs
+//   between the two addresses are swapped the same way, focus kept on the selection link that
+//   had it, and nothing is said;
+// - anything that fails (no answer, a refusal, a page without the panes) loads the address as
+//   a whole page instead, as with no script.
+(function () {
+  "use strict";
+  if (!window.fetch || !window.DOMParser || !window.URLSearchParams || !window.history || !history.pushState) return;
+  var busy = false;
+  // The selection the panes on screen show, as the address says it.
+  var shown = selected(new URL(location.href));
+  function workspaceOf(el) {
+    for (var at = el; at; at = at.parentElement) {
+      if (at.querySelector && at.querySelector(':scope > nav[aria-label="Panes"]')) return at;
+    }
+    return null;
+  }
+  function say(text) {
+    var area = document.getElementById("status");
+    if (!area) return;
+    area.textContent = "";
+    if (!text) return;
+    var p = document.createElement("p");
+    p.className = "ui-sr-only";
+    p.textContent = text;
+    area.appendChild(p);
+  }
+  function follows(pane, role) {
+    return (" " + (pane.getAttribute("data-ui-follows") || "") + " ").indexOf(" " + role + " ") >= 0;
+  }
+  function panes(root) {
+    return Array.prototype.slice.call(root.querySelectorAll("section.ui-pane[id^='pane-']"));
+  }
+  function words(list) {
+    if (list.length < 2) return list.join("");
+    return list.slice(0, -1).join(", ") + " and " + list[list.length - 1];
+  }
+  // A role is a key: [a-z0-9-] words only, as the workspace screen names them.
+  var ROLE = /^[a-z0-9-]+$/;
+  // The select.* pairs of an address, by role; a select.* key whose role is not a key is not
+  // one the workspace reads, so it is left out.
+  function selected(url) {
+    var out = {};
+    url.searchParams.forEach(function (v, k) {
+      if (k.indexOf("select.") === 0 && ROLE.test(k.slice(7))) out[k.slice(7)] = v;
+    });
+    return out;
+  }
+  function escape(text) {
+    return window.CSS && CSS.escape ? CSS.escape(text) : text.replace(/["\\]/g, "\\$&");
+  }
+  // A selection link's label, as the person reads it, without the words that mark it selected.
+  var MARKED = " (selected)";
+  function label(link) {
+    var text = link.textContent.trim();
+    return text.slice(-MARKED.length) === MARKED ? text.slice(0, -MARKED.length) : text;
+  }
+  // The selection link in `root` that sets `role` to `iri`.
+  function linkFor(root, role, iri) {
+    var links = root.querySelectorAll('a[data-ui-select="' + escape(role) + '"]');
+    for (var i = 0; i < links.length; i++) {
+      if (new URL(links[i].href, location.href).searchParams.get("select." + role) === iri) return links[i];
+    }
+    return null;
+  }
+  // Every same-workspace address the page carries, brought up to `values` (role to IRI), except
+  // a selection link's own role, which is what that link sets.
+  function refresh(root, values) {
+    var path = location.pathname;
+    Array.prototype.forEach.call(root.querySelectorAll("a[href]"), function (a) {
+      // A link within the page (a tab, a skip link) stays as it is.
+      if ((a.getAttribute("href") || "").charAt(0) === "#") return;
+      var url = new URL(a.href, location.href);
+      if (url.origin !== location.origin || url.pathname !== path) return;
+      var own = a.getAttribute("data-ui-select");
+      var changed = false;
+      Object.keys(values).forEach(function (role) {
+        if (role === own || !url.searchParams.has("select." + role) && !values[role]) return;
+        if (url.searchParams.get("select." + role) === values[role]) return;
+        url.searchParams.set("select." + role, values[role]);
+        changed = true;
+      });
+      if (changed) a.setAttribute("href", url.pathname + url.search + url.hash);
+    });
+    // A GET form of the same workspace (a pane's Maximize or Restore) keeps the address as
+    // hidden fields: each one set, and one added for a role it did not carry yet.
+    Array.prototype.forEach.call(root.querySelectorAll('form[method="get"]'), function (form) {
+      var action = new URL(form.getAttribute("action") || location.href, location.href);
+      if (action.origin !== location.origin || action.pathname !== path) return;
+      Object.keys(values).forEach(function (role) {
+        var field = form.querySelector('input[type="hidden"][name="' + escape("select." + role) + '"]');
+        if (!field) {
+          field = document.createElement("input");
+          field.type = "hidden";
+          field.name = "select." + role;
+          form.insertBefore(field, form.firstChild);
+        }
+        field.value = values[role];
+      });
+    });
+  }
+  // Where focus is to stay: a selection link's pane, role and the IRI it sets.
+  function spot(link) {
+    var pane = link && link.closest && link.closest("section.ui-pane[id^='pane-']");
+    var role = link && link.getAttribute("data-ui-select");
+    if (!pane || !ROLE.test(role || "")) return null;
+    return { pane: pane.id, role: role, iri: new URL(link.href, location.href).searchParams.get("select." + role) };
+  }
+  // Focus back on the link `at` names, when its pane was swapped (the element is gone): the same
+  // link in the pane's new section, or, when it has none, the pane's heading, never <body>.
+  function refocus(at) {
+    var fresh = at && document.getElementById(at.pane);
+    if (!fresh) return;
+    var again = linkFor(fresh, at.role, at.iri) || fresh.querySelector("h2");
+    if (!again) return;
+    if (again.tagName === "H2" && !again.hasAttribute("tabindex")) again.setAttribute("tabindex", "-1");
+    again.focus();
+  }
+  // The page at `url` fetched once; every pane following any of `roles` swapped. `at` is where
+  // focus stays (a selection link's spot); with none, the selection link that has focus.
+  function swap(root, url, roles, at) {
+    at = at || spot(document.activeElement && document.activeElement.closest && document.activeElement.closest("a[data-ui-select]"));
+    return window.fetch(url.href, { credentials: "same-origin", headers: { Accept: "text/html" } }).then(function (r) {
+      if (!r.ok) throw new Error("the workspace answered " + r.status);
+      return r.text();
+    }).then(function (html) {
+      var doc = new DOMParser().parseFromString(html, "text/html");
+      var nav = doc.querySelector('main nav[aria-label="Panes"]');
+      if (!nav) throw new Error("the answer is not the workspace");
+      var moved = [];
+      var lost = false;
+      panes(root).forEach(function (old) {
+        if (!roles.some(function (role) { return follows(old, role); })) return;
+        var next = doc.getElementById(old.id);
+        if (!next) throw new Error("the answer has no " + old.id);
+        var fresh = document.importNode(next, true);
+        if (at && old.id === at.pane) lost = true;
+        old.replaceWith(fresh);
+        if (window.htmx && window.htmx.process) window.htmx.process(fresh);
+        fresh.dispatchEvent(new CustomEvent("htmx:load", { bubbles: true }));
+        moved.push(fresh.getAttribute("aria-label") || fresh.id.slice(5));
+      });
+      var list = root.querySelector(':scope > nav[aria-label="Panes"]');
+      if (list) list.replaceWith(document.importNode(nav, true));
+      refresh(root, selected(url));
+      if (lost) refocus(at);
+      return moved;
+    });
+  }
+  document.addEventListener("click", function (e) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var link = e.target.closest && e.target.closest("a[data-ui-select]");
+    if (!link) return;
+    var role = link.getAttribute("data-ui-select");
+    var root = workspaceOf(link);
+    var target = new URL(link.href, location.href);
+    if (!root || !ROLE.test(role || "") || target.origin !== location.origin || target.pathname !== location.pathname) return;
+    e.preventDefault();
+    if (busy) return;
+    busy = true;
+    var url = new URL(location.href);
+    url.searchParams.set("select." + role, target.searchParams.get("select." + role) || "");
+    url.hash = "";
+    var iri = url.searchParams.get("select." + role);
+    var name = label(link);
+    var pane = link.closest("section.ui-pane[id^='pane-']");
+    // Focus stays on the activated link, even where a click does not focus it (Safari): when
+    // its own pane follows the role and is swapped, the same link in the new section has it.
+    var at = { pane: pane && pane.id, role: role, iri: iri };
+    swap(root, url, [role], at).then(function (moved) {
+      history.pushState({ ikigaiSelect: true }, "", url.pathname + url.search);
+      shown = selected(url);
+      if (link.isConnected) link.focus();
+      say(moved.length
+        ? name + " selected. " + words(moved) + " now " + (moved.length === 1 ? "shows" : "show") + " it."
+        : name + " selected.");
+    }).catch(function () {
+      location.assign(target.href);
+    }).then(function () {
+      busy = false;
+    });
+  });
+  window.addEventListener("popstate", function () {
+    var now = selected(new URL(location.href));
+    var root = document.querySelector("main") && workspaceOf(document.querySelector('main nav[aria-label="Panes"]'));
+    if (!root) return;
+    var roles = Object.keys(now).concat(Object.keys(shown)).filter(function (role, i, all) {
+      return all.indexOf(role) === i && now[role] !== shown[role];
+    });
+    shown = now;
+    if (!roles.length) return;
+    swap(root, new URL(location.href), roles).catch(function () {
+      location.reload();
+    });
   });
 })();

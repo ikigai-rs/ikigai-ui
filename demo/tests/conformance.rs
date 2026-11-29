@@ -95,6 +95,8 @@ fn conforms() {
         "ui-lens-contact-graph-query",
         "ui-lens-contact-table",
         "ui-lens-contact-table-query",
+        "ui-lens-contact-part",
+        "ui-lens-contact-part-query",
         "ui-lens-contact-list",
         "ui-lens-contact-list-query",
         "ui-lens-contact-dashboard",
@@ -244,6 +246,10 @@ fn conforms() {
                 .binding("name", "contacts"),
         )
         .pure("uidemo-workspace-addable")
+        // The selection workspace (ledger #3955) is a compiled-in atom, at its bare name and its
+        // one saved version.
+        .pure("uidemo-selection-workspace")
+        .pure("uidemo-selection-workspace-version")
         .fixture(Fixture::new("ui-page-uidemo", Verb::Source).binding("name", "gallery"))
         .pure("uidemo-header")
         .pure("uidemo-nav-script")

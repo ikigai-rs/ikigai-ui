@@ -1,0 +1,14 @@
+{
+  "label": "Selection workspace",
+  "layout": {"split": "row", "children": [
+    {"share": 350, "pane": "parts"},
+    {"share": 350, "pane": "part"},
+    {"share": 300, "pane": "fields"}
+  ]},
+  "panes": {
+    "parts": {"label": "Parts", "content": "lens:contact-list:resource:{graph}", "follows": "graph part", "emits": "part"},
+    "part": {"label": "Part", "content": "lens:contact-part:resource:{part}", "follows": "part"},
+    "fields": {"label": "Fields", "content": "lens:contact-table:resource:{graph}", "follows": "graph"}
+  },
+  "selection": {"graph": "urn:iki:ui:example:graph:contact", "part": "urn:iki:ui:example:graph:contact:name"}
+}

@@ -1,0 +1,8 @@
+# One part of the contact service (a field or a topic): each of its properties and values. The
+# demo's selection workspace (ledger #3955) shows the part the contact list selects.
+SELECT ?focus ?property ?value WHERE {
+  GRAPH <urn:iki:ui:example:graph:contact> {
+    ?focus ?property ?value .
+  }
+}
+ORDER BY ?property ?value

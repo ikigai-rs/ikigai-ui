@@ -125,6 +125,8 @@ fn conforms() {
         "ui-lens-contact-graph-query",
         "ui-lens-contact-table",
         "ui-lens-contact-table-query",
+        "ui-lens-contact-part",
+        "ui-lens-contact-part-query",
         "ui-lens-contact-list",
         "ui-lens-contact-list-query",
         "ui-lens-contact-dashboard",
