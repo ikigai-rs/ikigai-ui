@@ -75,6 +75,17 @@ li.ui-role-derived, tr.ui-role-derived > :first-child { border-left: 3px dashed 
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
 
+/* The map renderer (ledger #3887): its places in --accent on the --surface ground, a pair held to
+   4.5:1, so each mark passes SC 1.4.11; over a host's tiles, a --bg halo keeps the mark apart from
+   them. The table after it says everything the map shows. */
+.ui-map { margin: var(--gap) 0; }
+.ui-map-canvas { display: block; width: 100%; max-width: 640px; height: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+.ui-map-ground { fill: var(--surface); }
+.ui-map-point { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
+.ui-map-region { fill: var(--accent); fill-opacity: 0.25; stroke: var(--accent); stroke-width: 2; }
+.ui-map-line { fill: none; stroke: var(--accent); stroke-width: 3; }
+.ui-map-place:hover .ui-map-point, .ui-map-place:hover .ui-map-region, .ui-map-place:hover .ui-map-line { stroke: var(--fg); }
+
 /* Ordinary groups, presented as board columns; wrap without changing reading order. */
 .ui-columns { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--gap); }
 .ui-columns > .ui-group { flex: 1 1 16rem; min-width: 0; padding: var(--gap); border: 1px solid var(--line); border-radius: var(--radius); }

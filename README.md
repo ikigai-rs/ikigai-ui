@@ -443,6 +443,30 @@ in GPUI. Renderer assets, example queries, and the demo fixture live in
 
 ![The board after choosing page two and the Todo facet, showing its fourth task.](docs/screenshots/lens-board-page-2-light.webp)
 
+### The map renderer (ledger #3887)
+
+A lens whose renderer is `map` draws its rows' coordinates: each row's `?geo` a `geo:` URI
+(RFC 5870, WGS 84) or a WKT literal (`POINT`, `MULTIPOINT`, `LINESTRING`, `MULTILINESTRING`,
+`POLYGON`, `MULTIPOLYGON`, longitude first, optionally led by GeoSPARQL's CRS84 IRI; any other
+coordinate system is refused in words, never guessed). Its accessible equivalent is not an
+afterthought: the renderer IS a table of the same rows (`?item` as a link through the home
+mapping, where it is in words, the coordinates as given), and a face that claims
+`urn:iki:ui:hint:map:` (the html face) draws the map from that table, before it. Each point
+or region is a link to the same href as its row's link, so a click on the map selects what the
+row selects, in a lensed page or a workspace pane alike; the SVG is `aria-hidden` and its links
+take no tab stop, so keyboard and screen reader users meet each place once, in the table,
+which the map's caption links to. A row the map cannot draw stays in the table and says why.
+GPUI, and any face that does not claim the hint, shows the table alone.
+
+The base map's tiles are a resource the host binds at `urn:iki:ui:map:tiles`:
+`{"template": "/tiles/{z}/{x}/{y}.png", "attribution": "…", "max_zoom": 18}`. The template
+must be a path on the page's own origin (a host proxies a tile service there), so no
+third-party URL is ever written into a page; one that is not, or a missing attribution, is
+said under the map and the places are drawn on a plain ground. Unbound, there are no tiles.
+At most 10,000 positions are drawn and 24 tiles fetched. The demo lens is `demo-map`.
+
+![The demo map: an office, a station, a park drawn as a region and a river walk drawn as a line, then the table of the same five places, the archive saying it is not on the map.](docs/screenshots/lens-map-light.webp)
+
 ### A lensed view in a named context (ledger #3943)
 
 A host can issue any lensed view (or a screen or workspace holding one) in a named
