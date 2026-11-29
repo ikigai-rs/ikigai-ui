@@ -143,3 +143,30 @@ test("close: VoiceOver hears the Closed sentence", async ({ page, voiceOver, req
   await expect(page.locator("#status p")).toHaveText(/^Closed Dashboard\. Revert to version \d+ brings it back\.$/, { timeout: 30000 });
   expect(found, "VoiceOver never said the Closed sentence").toBe(true);
 });
+
+// Keyboard movement between panes (ledger #3956, shell.js section 10): Option+Shift+Right (the
+// web face's Alt+Shift+Arrow Right), pressed with VoiceOver's own keys, moves focus to the next
+// pane's heading, and VoiceOver says it: Contacts from the page, then Dashboard. This is a
+// scripted check only; the person's keyboard and screen-reader pass is recorded in
+// ACCESSIBILITY.md, Blocked until a person runs it.
+test("next pane: VoiceOver hears each pane's heading", async ({ page, voiceOver }) => {
+  test.setTimeout(8 * 60 * 1000);
+  await openWorkspace(page, voiceOver);
+  await page.locator('nav[aria-label="Panes"] > [data-ui-pane-keys]').waitFor();
+  const said = [];
+  try {
+    let from = (await voiceOver.spokenPhraseLog()).length;
+    await voiceOver.press("Option+Shift+ArrowRight");
+    await expect(page.locator("#pane-list > h2")).toBeFocused({ timeout: 10000 });
+    const contacts = await heard(voiceOver, from, /contacts/i, said);
+    from = (await voiceOver.spokenPhraseLog()).length;
+    await voiceOver.press("Option+Shift+ArrowRight");
+    await expect(page.locator("#pane-dashboard > h2")).toBeFocused({ timeout: 10000 });
+    const dashboard = await heard(voiceOver, from, /dashboard/i, said);
+    expect(contacts, `VoiceOver never said Contacts: ${JSON.stringify(said)}`).toBe(true);
+    expect(dashboard, `VoiceOver never said Dashboard: ${JSON.stringify(said)}`).toBe(true);
+  } finally {
+    await keepSaid("spoken-next-pane", said);
+    await keepLog(voiceOver, "spoken-next-pane");
+  }
+});
