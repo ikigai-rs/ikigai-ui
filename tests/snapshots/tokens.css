@@ -144,6 +144,10 @@ li.ui-role-danger, li.ui-role-asserted, li.ui-role-derived { padding-left: 0.5re
 li.ui-role-danger, tr.ui-role-danger > :first-child { border-left: 3px solid var(--danger); }
 li.ui-role-asserted, tr.ui-role-asserted > :first-child { border-left: 3px solid var(--fg); }
 li.ui-role-derived, tr.ui-role-derived > :first-child { border-left: 3px dashed var(--fg); }
+/* A row or item that holds the request's selection (ledger #3942). Its text says "(selected)";
+   the dotted outline and the weight repeat it without color, and differ from the solid focus
+   ring. */
+li.ui-selected, tr.ui-selected { outline: 2px dotted var(--fg); outline-offset: -2px; font-weight: 600; }
 /* The live region stays in the accessibility tree while empty (ledger #3565): a region that
    enters the tree with its text is announced unreliably. Empty, it is visually hidden
    (.ui-sr-only's pattern), never display:none, so it takes no room until it speaks. */

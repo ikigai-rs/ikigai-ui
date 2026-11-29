@@ -526,6 +526,52 @@ screen (SC 1.3.2).
   `data-ui-write` like any write control, with the reason. Drag handles and splitters do nothing
   then, and the splitter is `aria-disabled`. Maximize, tab switching and moving between panes
   still work, unsaved.
+- **The Sinks' contract** (ledger #3954), which a host's store implements and the shell's
+  script relies on. Each is a POST of a urlencoded form body to the Sink, under the viewer's
+  capability; writing to `urn:iki:ui:workspace:person:{p}:…` requires
+  `urn:cap:ui:workspace:write:person:{p}` (`ikigai_ui::workspace::write_scope`).
+
+  | Sink | Arguments | Writes |
+  |---|---|---|
+  | `…:edit` | `op` and the op's own arguments (section 5A "The edit"); `if-version`, **required**: the version the change was made against | version `n+1`: the edit applied to the latest version `n` (`workspace::apply_with`), validated |
+  | `…:revert` | `to-version`, required: a version `1..=n`; `if-version`, checked when given (the toolbar's form always sends it) | version `n+1` with version `to-version`'s content |
+  | `…:copy` | `label`, the copy's label (a host may default it to `workspace::copy_label`, "{label} (copy)") | version 1 of a new name, ALWAYS a copy of the **latest** version, in the CALLER's own partition (never the owner's), named `workspace::copy_name(caller, label, taken)`. The workspace copied is only read |
+
+  | Status | When |
+  |---|---|
+  | 200 | written; the answer is the HTML below |
+  | 400 | an argument is missing or wrong: no `if-version` on `:edit`, a `to-version` that is not a version, an empty or overlong label, or a result that breaks the shape or a bound. The answer says which, in words |
+  | 403 | the caller's capability does not hold the partition's write (someone else's workspace, or write that has lapsed) |
+  | 409 | `if-version` is not the latest (`workspace::check_version`), saying `workspace::CHANGED_ELSEWHERE`; nothing is written |
+
+  The answer (`workspace::edited_html`, `workspace::copied_html`) carries two markers the
+  shell's script reads, as text and attributes only: `[data-ui-said]`, the paragraph holding the
+  one sentence `#status` says ("Collapsed Dashboard.", "Reverted to version 3, saved as version
+  5.", "Saved as a new workspace, “My layout”.", or `workspace::shared_sentence` for a copy of
+  someone else's), and on a copy `a[data-ui-workspace]`, the link to the copy's page whose
+  attribute value is the copy's workspace IRI. An edit's answer may also mark the pane focus
+  goes to, `a[data-ui-focus-pane]`. With no script, the same answer is the page the form
+  returns to, and its link goes back to the workspace or on to the copy.
+
+  The workspace screen decides, before anything is changed, what the viewer may write
+  (`workspace::Viewer`, `workspace::compose_viewed`):
+
+  | The caller's capability | The page |
+  |---|---|
+  | satisfies the owner's write | the owner's: every control, "Revert to version {m}" and "Save as" |
+  | lacks the owner's write, and `:copy` is offered: its contract (a `Meta`, answered by the kernel from the description, so nothing is copied) declares a `Sink` whose every required scope the caller holds | shared: a note under the heading marked `data-ui-shared` (`workspace::SHARED_NOTE`), no "Revert to version {m}" |
+  | lacks both (no `:copy` bound, or one the caller cannot invoke, as when the viewer's OWN write has lapsed) | write-off: a note under the heading marked `data-ui-write-note` (`workspace::WRITE_OFF_NOTE`), neither Revert nor "Save as"; never marked shared |
+
+  On a shared page the shell's script calls `:copy` FIRST and sends the edit to the copy's
+  `:edit` with `if-version=1`; every later edit (a resize queued while the copy was in flight
+  too) reads its form when its turn comes, so it goes to the copy's `:edit`. A shared page
+  with no copy form refuses a change in `#status` ("…: this workspace is not yours, and this
+  page offers no copy of it to save the change in.") and posts nothing. The owner's `:edit`
+  is never called. On a write-off page the shell disables the structural controls from the
+  start, each pointing at that note. A viewer whose write lapses later (the session's
+  `writeSeconds` reaching 0) has the workspace's structural controls marked `data-ui-write`
+  by the shell and disabled, with one note under the heading; Maximize, the tabs and the pane
+  list still work.
 - **Cost.** One version per gesture is many versions a day for a busy person. Decision 4 has the
   store keep them all. This should be measured on the first target before anyone adds coalescing,
   and coalescing, if it is wanted, is the host store's choice, not the edit's.
