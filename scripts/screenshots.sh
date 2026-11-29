@@ -9,7 +9,8 @@
 # ledger #3967: 320 CSS px, the tab list's keys, a "Panes" link into a hidden tab) and its
 # rearrange checks (axe/rearrange.spec.mjs, ledger #3952: the "Pane" menu, drag and drop, tab
 # order, with the drop target's screenshots in target/screenshots/rearrange): they need the
-# demo's real `/workspace/{iri}` route and its edit Sink, and this is the job that serves them. Either failing fails
+# demo's real `/workspace/{iri}` route and its edit Sink, and this is the job that serves them
+# (with structure.spec.mjs, ledger #3953, and panes.spec.mjs, ledger #3956: the pane keys). Either failing fails
 # the script; the screenshots are written first either way.
 set -euo pipefail
 cd "$(dirname "$0")/.."

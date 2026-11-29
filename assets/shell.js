@@ -60,15 +60,8 @@
 //    `move` or `reorder` edit; the layout then rebuilt around the panes' own elements. The
 //    menu's Collapse, Expand, Close and "Open in a new pane", and the "Add pane" form (ledger
 //    #3953), are sent the same way; focus goes to the pane the Sink's answer links back to.
-// 10. Linked selection (ledger #3942): a page that arrives with a selection in its address
-//    (`select.{role}=` on a workspace, `selected=` on a lensed page) says once, politely in
-//    #status, how many of the selection each view holds, from each view's [data-ui-holds]
-//    paragraph (its text says the same on screen, so with no script nothing is lost): "2
-//    selected. Contacts holds 2 of them; Fields holds 1 of them." A view in a pane is named by
-//    its pane; a pane is given only the roles it follows, so views given sets of different
-//    sizes each say their own ("Fields holds 2 of its 2 selected"). Opening a page with only its saved selection says nothing, and neither does a
-//    swap or a live refetch (D9); a page that arrives with its own sentence ([data-ui-announce])
-//    keeps #status empty, so that sentence is heard once.
+// 10. Keyboard movement between panes (ledger #3956): Alt+Shift+Arrow Right and Left move focus to
+//    the next and the previous pane's heading, as the "Panes" list says.
 (function () {
   "use strict";
   var KEY = "ikigai-ui:theme";
@@ -774,7 +767,7 @@
       });
       group.addEventListener("keydown", function (e) {
         var tab = e.target.closest && e.target.closest('[role="tab"]');
-        if (!tab) return;
+        if (!tab || e.altKey || e.ctrlKey || e.metaKey) return;
         var all = tabsOf(group);
         var i = all.indexOf(tab);
         var next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: all.length - 1 }[e.key];
@@ -1529,60 +1522,99 @@
   });
 })();
 
-// ---- 10. linked selection (ledger #3942) --------------------------------------------------------
+// 10. Keyboard movement between panes (ledger #3956, docs/design/workspace.md section 5 "The
+// accessible equivalent of a tiled layout", decision 11). The "Panes" list always works; with the
+// script, Alt+Shift+Arrow Right moves focus to the next pane's heading and Alt+Shift+Arrow Left
+// to the previous one's, wrapping at either end. F6 is the desktop convention, but browsers take
+// it for the address bar, so the web face uses a modifier combination no browser takes; with a
+// modifier, SC 2.1.4 (character key shortcuts) does not apply. (GPUI will use F6 and Ctrl+F6.)
+// - the panes are the workspace's section.ui-pane elements in document order, which is the
+//   reading order and the "Panes" list's order (section 9 keeps the DOM in layout order). Only a
+//   pane that is shown is a stop: in a tab group, the shown tab's pane (its tab list moves
+//   between the others); a maximized workspace has only its one pane in the page. A collapsed
+//   pane is a stop: it keeps its heading.
+// - from inside a pane, the next or previous one; from anywhere else on the page (the "Panes"
+//   list, the toolbar, <body>), the first pane after focus or the last one before it.
+// - focus moves to the pane's <h2> (tabindex="-1"), so a screen reader says the pane's region
+//   and its heading. Nothing is said in #status and nothing changes on the server.
+// - an editable field (a text input, a textarea, contenteditable) keeps the keys: there
+//   Alt+Shift+Arrow selects by word on macOS. The "Panes" list is the way out of one.
+// - each workspace's "Panes" list says the keys, in a paragraph the script adds (so it is shown
+//   only where the keys work): "Next pane: Alt+Shift+Arrow Right. Previous pane: Alt+Shift+Arrow
+//   Left."
 (function () {
   "use strict";
-  // "2 selected. Contacts holds 2 of them; Topics holds 1 of them; Board holds none of them."
-  // On a workspace each pane is given only the roles it follows, so when the views were given
-  // sets of different sizes each says its own: "Fields holds 2 of its 2 selected; Trail holds
-  // none of its 1 selected."
-  function sentence(root) {
-    var views = root.querySelectorAll("main [data-ui-holds]");
-    if (!views.length) return "";
-    var counted = [];
-    Array.prototype.forEach.call(views, function (p) {
-      var nums = (p.getAttribute("data-ui-holds") || "").split(" ");
-      var n = parseInt(nums[0], 10);
-      var m = parseInt(nums[1], 10);
-      if (!(n >= 0) || !(m > 0)) return;
-      var pane = p.closest("section.ui-pane[aria-label]");
-      var name = (pane && pane.getAttribute("aria-label")) || p.getAttribute("data-ui-view") || "A view";
-      counted.push({ name: name, n: n === 0 ? "none" : String(n), m: m });
-    });
-    if (!counted.length) return "";
-    var of = counted[0].m;
-    var same = counted.every(function (c) { return c.m === of; });
-    var parts = counted.map(function (c) {
-      return c.name + " holds " + c.n + (same ? " of them" : " of its " + c.m + " selected");
-    });
-    return (same ? of + " selected. " : "") + parts.join("; ") + ".";
-  }
-  // Whether the address names a selection: a `select.{role}` or `selected` parameter.
-  function addressed() {
-    var names = [];
-    try {
-      new URLSearchParams(window.location.search).forEach(function (v, k) {
-        if (v) names.push(k);
-      });
-    } catch (e) {
-      return false;
+  var KEYS = "Next pane: Alt+Shift+Arrow Right. Previous pane: Alt+Shift+Arrow Left.";
+  function shown(pane) {
+    for (var at = pane; at && at !== document.body; at = at.parentElement) {
+      if (at.hidden) return false;
     }
-    return names.some(function (k) {
-      return k === "selected" || k.indexOf("select.") === 0;
+    return true;
+  }
+  function panesOf(root) {
+    return Array.prototype.filter.call(root.querySelectorAll("section.ui-pane[id^='pane-']"), function (p) {
+      return shown(p) && p.querySelector(":scope > h2");
     });
   }
-  document.addEventListener("DOMContentLoaded", function () {
-    if (!addressed() || document.querySelector("main [data-ui-announce]")) return;
-    var text = sentence(document);
-    var area = document.getElementById("status");
-    if (!text || !area) return;
-    // After a frame, so the live region is in the tree before it changes (ledger #3565).
-    window.setTimeout(function () {
-      area.textContent = "";
-      var p = document.createElement("p");
-      p.className = "ui-sr-only";
-      p.textContent = text;
-      area.appendChild(p);
-    }, 100);
+  function workspaces() {
+    return Array.prototype.map.call(document.querySelectorAll('main nav[aria-label="Panes"]'), function (n) {
+      return n.parentElement;
+    });
+  }
+  function editable(el) {
+    if (!el || !el.tagName) return false;
+    if (el.isContentEditable || el.tagName === "TEXTAREA") return true;
+    if (el.tagName !== "INPUT") return false;
+    var type = (el.getAttribute("type") || "text").toLowerCase();
+    return ["text", "search", "url", "tel", "email", "password", "number"].indexOf(type) !== -1;
+  }
+  function move(forward) {
+    var at = document.activeElement;
+    var roots = workspaces();
+    var root = roots.filter(function (r) { return at && r.contains(at); })[0] || roots[0];
+    if (!root) return false;
+    var all = panesOf(root);
+    if (!all.length) return false;
+    var here = at && at.closest && at.closest("section.ui-pane[id^='pane-']");
+    var i = here ? all.indexOf(here) : -1;
+    var next;
+    if (i !== -1) {
+      next = all[(i + (forward ? 1 : -1) + all.length) % all.length];
+    } else if (!at || at === document.body || !root.contains(at)) {
+      next = forward ? all[0] : all[all.length - 1];
+    } else {
+      // Focus in the workspace but in no pane: the first pane after it, or the last before it.
+      var after = all.filter(function (p) {
+        return at.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING;
+      });
+      var before = all.filter(function (p) {
+        return at.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_PRECEDING;
+      });
+      next = forward ? (after[0] || all[0]) : (before[before.length - 1] || all[all.length - 1]);
+    }
+    var h = next.querySelector(":scope > h2");
+    h.setAttribute("tabindex", "-1");
+    h.focus();
+    return true;
+  }
+  document.addEventListener("keydown", function (e) {
+    if (!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey) return;
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    if (e.defaultPrevented || editable(e.target)) return;
+    if (move(e.key === "ArrowRight")) e.preventDefault();
   });
+  function ready() {
+    workspaces().forEach(function (root) {
+      var nav = root.querySelector(':scope > nav[aria-label="Panes"]');
+      if (!nav || nav.querySelector(":scope > [data-ui-pane-keys]")) return;
+      var p = document.createElement("p");
+      p.className = "ui-pane-keys";
+      p.setAttribute("data-ui-pane-keys", "");
+      p.textContent = KEYS;
+      nav.appendChild(p);
+    });
+  }
+  document.addEventListener("DOMContentLoaded", ready);
+  // A rebuilt workspace (section 9) or a swapped-in one is a new list.
+  document.addEventListener("htmx:load", ready);
 })();
