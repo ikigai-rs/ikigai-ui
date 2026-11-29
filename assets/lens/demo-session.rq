@@ -1,0 +1,9 @@
+PREFIX log: <https://ikigai-rs.dev/ns/log#>
+PREFIX prov: <http://www.w3.org/ns/prov#>
+SELECT ?focus ?item ?time ?tool ?outcome ?duration ?digest WHERE {
+  GRAPH ?focus {
+    ?item a log:ToolCall ; log:session <urn:agent:session:id:demo> ;
+      prov:startedAtTime ?time ; log:calledTool ?tool ; log:outcome ?outcome ;
+      log:durationMs ?duration ; log:argumentsDigest ?digest .
+  }
+} ORDER BY ?time ?item

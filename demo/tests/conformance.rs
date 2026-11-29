@@ -108,6 +108,10 @@ fn conforms() {
         "ui-lens-demo-tree-query",
         "ui-lens-demo-timeline",
         "ui-lens-demo-timeline-query",
+        "ui-lens-demo-map",
+        "ui-lens-demo-map-query",
+        "ui-lens-demo-session",
+        "ui-lens-demo-session-query",
         "ui-lens-demo-graph",
         "ui-lens-demo-instance",
         // Lenses 4 (ledger #3521).
@@ -190,7 +194,11 @@ fn conforms() {
         ))
         // The workspace's Sinks (ledger #3952): a revert to version 1 is always accepted; an
         // edit is made against the latest version, which each accepted edit moves on.
-        .fixture(Fixture::new("uidemo-workspace-revert", Verb::Sink).arg("content", "to-version=1"))
+        .fixture(
+            Fixture::new("uidemo-workspace-revert", Verb::Sink)
+                .binding("name", "contacts")
+                .arg("content", "to-version=1"),
+        )
         .opt_out_check(
             "uidemo-workspace-edit",
             Check::Resolves,
@@ -198,11 +206,47 @@ fn conforms() {
              moves the latest on, so no fixed body is accepted twice. demo/tests/door.rs posts \
              real edits through the door and reads every version back.",
         )
+        // Another person's partition (ledger #3954): its Sinks need that person's write, which
+        // this host never grants, so the demo's viewer copies instead and the owner's atom is
+        // never written. demo/tests/door.rs posts to them and sees the refusal.
+        .opt_out_check(
+            "uidemo-shared-edit",
+            Check::Resolves,
+            "Needs the owner's write (urn:cap:ui:workspace:write:person:urn:person:alice), which \
+             no grant here holds: demo/tests/door.rs checks it is refused and nothing written.",
+        )
+        .opt_out_check(
+            "uidemo-shared-revert",
+            Check::Resolves,
+            "Needs the owner's write, which no grant here holds: demo/tests/door.rs checks it.",
+        )
+        // A copy writes version 1 of a new name each time it is called (ledger #3954).
+        .fixture(
+            Fixture::new("uidemo-workspace-copy", Verb::Sink)
+                .binding("who", "urn:person:alice")
+                .binding("name", "contacts")
+                .arg("content", "label=Probe"),
+        )
         // A saved version is never rewritten (ledger #4483): each `n` answers the same atom for
         // as long as it exists.
-        .fixture(Fixture::new("uidemo-workspace-version", Verb::Source).binding("n", "1"))
+        .fixture(
+            Fixture::new("uidemo-workspace-version", Verb::Source)
+                .binding("who", "urn:person:demo")
+                .binding("name", "contacts")
+                .binding("n", "1"),
+        )
         .pure("uidemo-workspace-version")
+        .fixture(
+            Fixture::new("uidemo-workspace", Verb::Source)
+                .binding("who", "urn:person:demo")
+                .binding("name", "contacts"),
+        )
         // The addable list is a compiled-in constant.
+        .fixture(
+            Fixture::new("uidemo-workspace-addable", Verb::Source)
+                .binding("who", "urn:person:demo")
+                .binding("name", "contacts"),
+        )
         .pure("uidemo-workspace-addable")
         .fixture(Fixture::new("ui-page-uidemo", Verb::Source).binding("name", "gallery"))
         .pure("uidemo-header")
@@ -330,6 +374,20 @@ fn conforms() {
         .pure("ui-criterion-element")
         .pure("ui-shape-criterion")
         .vocabulary(ikigai_ui::criterion::SHAPE)
+        // Terms used by the fictional trail, declared by ikigai-log's published vocabulary.
+        .vocabulary(
+            r#"@prefix log: <https://ikigai-rs.dev/ns/log#> .
+            @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+            @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+            log:ToolCall a rdfs:Class .
+            log:session a rdf:Property .
+            log:calledTool a rdf:Property .
+            log:outcome a rdf:Property .
+            log:durationMs a rdf:Property .
+            log:argumentsDigest a rdf:Property .
+            log:argumentsText a rdf:Property .
+            log:resultText a rdf:Property ."#,
+        )
         // ikigai-ui's own vocabularies, as its tests/conformance.rs registers them.
         .namespace("urn:iki:ui:token:")
         .namespace("urn:iki:ui:kind:")
