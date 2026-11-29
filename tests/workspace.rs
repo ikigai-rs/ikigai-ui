@@ -32,6 +32,18 @@ fn lensed(lens: &str, resource: &str, selected: &str) -> String {
     )
 }
 
+/// [`lensed`], for a pane that emits `role` (ledger #3955).
+fn emitting(lens: &str, resource: &str, selected: &str, role: &str) -> String {
+    let chosen = BTreeMap::from([
+        ("selected".to_string(), selected.to_string()),
+        (ikigai_ui::lens::EMITS.to_string(), role.to_string()),
+    ]);
+    format!(
+        "urn:iki:ui:screen:name:{}",
+        ikigai_ui::lens::screen_name(lens, resource, &chosen)
+    )
+}
+
 fn kinds<'a>(n: &'a Node, kind: &str, out: &mut Vec<&'a Node>) {
     if n.kind == kind {
         out.push(n);
@@ -218,8 +230,11 @@ fn a_selection_never_writes() {
         .map(|r| text(r, "resource"))
         .collect();
     assert!(refs.contains(&lensed("session", chosen, chosen).as_str()));
-    // The pinned pane does not move, and is given no selection to mark (ledger #3942).
-    assert!(refs.contains(&"urn:iki:ui:screen:name:lens:dashboard:resource:urn:iki:ledger:default"));
+    // The pinned pane does not move, and is given no selection to mark (ledger #3942); it
+    // emits `item`, so it reads its screen with `emits=item` (ledger #3955).
+    assert!(refs.contains(
+        &"urn:iki:ui:screen:name:lens:dashboard:facets:emits=item:resource:urn:iki:ledger:default"
+    ));
 
     // Every form that writes is an edit form (the "Layout" form, each pane's "Pane" menu, ledger
     // #3952, and its Collapse toggle, ledger #3953), posting to the edit Sink: 1 + 4 × (move,
@@ -290,9 +305,11 @@ fn a_selection_never_writes_through_the_face() {
     // where it was.
     let read = |iri: String| seen.iter().any(|(_, i)| *i == iri);
     assert!(read(lensed("session", chosen, chosen)));
-    assert!(read(lensed("item", chosen, chosen)));
+    // The panes that emit `item` read their screens with `emits=item` (ledger #3955).
+    assert!(read(emitting("item", chosen, chosen, "item")));
     assert!(read(
-        "urn:iki:ui:screen:name:lens:dashboard:resource:urn:iki:ledger:default".to_string()
+        "urn:iki:ui:screen:name:lens:dashboard:facets:emits=item:resource:urn:iki:ledger:default"
+            .to_string()
     ));
     assert_eq!(html.matches("A pane&#39;s content.").count(), 4, "{html}");
 
@@ -340,7 +357,7 @@ fn the_html_face_renders_the_layout_hints() {
     let html = String::from_utf8(rep.bytes).unwrap();
     for part in [
         r##"<div class="ui-split ui-split-row" role="group" aria-label="Side by side: Dashboard, Session">"##,
-        r##"<div class="ui-share ui-share-300"><section class="ui-group ui-pane" id="pane-dashboard" aria-label="Dashboard" data-ui-drop="left right above below tabs" data-ui-collapsed="false">"##,
+        r##"<div class="ui-share ui-share-300"><section class="ui-group ui-pane" id="pane-dashboard" aria-label="Dashboard" data-ui-drop="left right above below tabs" data-ui-collapsed="false" data-ui-follows="">"##,
         r##"<div class="ui-share ui-share-700"><div class="ui-split ui-split-column""##,
         r##"<div class="ui-tabs" data-ui-tabs role="group""##,
         r##"<div role="tablist" aria-label="Tabs: Item, Trail">"##,
@@ -632,7 +649,9 @@ fn the_workspace_is_an_ordinary_screen() {
         .map(|r| text(r, "resource"))
         .collect();
     assert!(refs.contains(&lensed("trail", "urn:x:other", "urn:x:other").as_str()));
-    assert!(refs.contains(&"urn:iki:ui:screen:name:lens:dashboard:resource:urn:iki:ledger:default"));
+    assert!(refs.contains(
+        &"urn:iki:ui:screen:name:lens:dashboard:facets:emits=item:resource:urn:iki:ledger:default"
+    ));
 
     // The "Layout" form posts one resize to the edit Sink, with if-version.
     let form = all(&screen, "form").into_iter().last().unwrap();
@@ -1668,7 +1687,7 @@ fn the_html_face_renders_the_pane_menu() {
     let html = face_html();
     assert!(
         html.contains(
-            r#"id="pane-session" aria-label="Session" data-ui-drop="left right above below tabs" data-ui-collapsed="false">"#
+            r#"id="pane-session" aria-label="Session" data-ui-drop="left right above below tabs" data-ui-collapsed="false" data-ui-follows="item">"#
         ),
         "{html}"
     );

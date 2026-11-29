@@ -333,6 +333,101 @@ async fn the_door_serves_the_workspace_as_a_page() {
     assert!(!refused.starts_with("HTTP/1.1 200"), "{refused}");
 }
 
+/// The section of `page` whose id is `pane-{key}`, to its end.
+fn pane_section<'a>(page: &'a str, key: &str) -> &'a str {
+    let at = page
+        .find(&format!(
+            "<section class=\"ui-group ui-pane\" id=\"pane-{key}\""
+        ))
+        .unwrap_or_else(|| panic!("no pane {key} in {page}"));
+    let rest = &page[at..];
+    let end = rest
+        .match_indices("<section class=\"ui-group ui-pane\"")
+        .nth(1)
+        .map(|(i, _)| i)
+        .unwrap_or(rest.len());
+    &rest[..end]
+}
+
+/// Selection in the address (ledger #3955, design section 3), with no script: the pane that
+/// emits `part` renders its results' links as links to the same workspace with
+/// `select.part=` changed (the rest of the address kept), each with the resource's home beside
+/// it as "Open"; each pane says the roles it follows; and following one is a GET of the whole
+/// workspace, where the panes that follow `part` show the new part: the part pane, and the
+/// emitting pane too, which follows `part` and marks the selected one (decided 2026-11-29: the
+/// shell's boosted swap matches this).
+#[tokio::test(flavor = "current_thread")]
+async fn a_selection_link_is_a_get_of_the_workspace_with_the_role_changed() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(ikigai_ui_demo::serve(listener, Store::default()));
+    let path = format!("/workspace/{}", ikigai_ui_demo::SELECTION_WORKSPACE);
+    let email = "urn:iki:ui:example:graph:contact:email";
+    let name = "urn:iki:ui:example:graph:contact:name";
+
+    let page = call(addr, "GET", &path, "").await;
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(page.contains("<h1>Selection workspace</h1>"), "{page}");
+    assert!(
+        !page.contains("is not shown under your capability"),
+        "{page}"
+    );
+    let parts = pane_section(&page, "parts");
+    assert!(parts.contains("data-ui-follows=\"graph part\""), "{parts}");
+    let select = format!(
+        "<a href=\"{path}?select.part=urn%3Aiki%3Aui%3Aexample%3Agraph%3Acontact%3Aemail#pane-parts\" data-ui-select=\"part\">email</a>"
+    );
+    assert!(parts.contains(&select), "{select} not in {parts}");
+    assert!(
+        parts.contains("class=\"ui-select-open\" href=\"/ui/view/resource/"),
+        "{parts}"
+    );
+    assert!(
+        parts.contains("aria-label=\"Open email\">Open</a>"),
+        "{parts}"
+    );
+    // The saved part, shown by the pane that follows it; the field table follows only graph.
+    let part = pane_section(&page, "part");
+    assert!(part.contains("data-ui-follows=\"part\""), "{part}");
+    assert!(part.contains(&format!("follows part: {name}")), "{part}");
+    let fields = pane_section(&page, "fields");
+    assert!(fields.contains("data-ui-follows=\"graph\""), "{fields}");
+    assert!(!fields.contains("data-ui-select"), "{fields}");
+
+    // The link, followed with no script: the whole workspace, the part pane on email.
+    let target = attribute(&select, "href").replace("#pane-parts", "");
+    let moved = call(addr, "GET", &target, "").await;
+    assert!(moved.starts_with("HTTP/1.1 200"), "{moved}");
+    let part = pane_section(&moved, "part");
+    assert!(part.contains(&format!("follows part: {email}")), "{part}");
+    assert!(part.contains(">email<"), "{part}");
+    // The emitting pane follows part too: it marks the selected part, and no longer the old one.
+    let parts = pane_section(&moved, "parts");
+    assert!(parts.contains(">email (selected)</a>"), "{parts}");
+    assert!(!parts.contains(">name (selected)</a>"), "{parts}");
+    // Another selection link of the same pane now keeps select.part= out of the way of its own:
+    // it sets only its own part.
+    assert!(
+        parts.contains(&format!(
+            "href=\"{path}?select.part=urn%3Aiki%3Aui%3Aexample%3Agraph%3Acontact%3Aname#pane-parts\""
+        )),
+        "{parts}"
+    );
+    // The field table, which does not follow part, shows the same graph; only its Maximize
+    // form, which keeps the address, carries the new part.
+    let fields = pane_section(&moved, "fields");
+    assert!(
+        fields.contains("follows graph: urn:iki:ui:example:graph:contact, now"),
+        "{fields}"
+    );
+    assert!(
+        fields.contains(&format!(
+            "<input type=\"hidden\" name=\"select.part\" value=\"{email}\">"
+        )),
+        "{fields}"
+    );
+}
+
 /// The panes' ids in the page's order: the DOM's reading order.
 fn pane_order(page: &str) -> Vec<&str> {
     page.match_indices("<section class=\"ui-group ui-pane\" id=\"pane-")
