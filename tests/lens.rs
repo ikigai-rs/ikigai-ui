@@ -904,7 +904,7 @@ fn timeline_days_and_rows_follow_time() {
 #[test]
 fn every_structured_renderer_says_when_its_graph_is_withheld() {
     let mut space = host_lenses();
-    for renderer in ["thread", "board", "tree", "timeline"] {
+    for renderer in ["thread", "board", "tree", "timeline", "map"] {
         space = lens(
             space,
             &format!("secret-{renderer}"),
@@ -915,7 +915,7 @@ fn every_structured_renderer_says_when_its_graph_is_withheld() {
         );
     }
     let kernel = common::host_with(None, vec![Arc::new(space)]);
-    for renderer in ["thread", "board", "tree", "timeline"] {
+    for renderer in ["thread", "board", "tree", "timeline", "map"] {
         let n = view(
             &kernel,
             &format!("secret-{renderer}"),
@@ -1762,6 +1762,30 @@ fn a_real_decision_trail_renders_through_the_answer_lens() {
     assert_eq!(of(&abstained, "list").len(), 1, "no citations");
 }
 
+// The map renderer (ledger #3887): points and regions from `geo:` URIs and WKT literals, with a
+// table of the same rows, the same links, as its accessible equivalent.
+
+fn map_screen() -> String {
+    format!("lens:demo-map:resource:{}", ikigai_ui::lens::DEMO_GRAPH)
+}
+
+/// The table's rows: (place, where in words, coordinates as given, href).
+fn map_rows(n: &Node) -> Vec<(String, String, String, String)> {
+    let table = of(n, "table")[0];
+    table.children[1..]
+        .iter()
+        .map(|row| {
+            let link = &row.children[0];
+            (
+                text(&link.properties["label"]),
+                text(&row.children[1].properties["content"]),
+                text(&row.children[2].properties["content"]),
+                link.properties.get("href").map(text).unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
 /// The description of each facet checkbox, by its value: its live count in words.
 fn counts(n: &Node) -> Vec<(String, Option<String>)> {
     of(n, "field")
@@ -1774,6 +1798,195 @@ fn counts(n: &Node) -> Vec<(String, Option<String>)> {
             )
         })
         .collect()
+}
+
+/// The hrefs of the map's places in the html, in order.
+fn map_hrefs(page: &str) -> Vec<String> {
+    page.split("<a class=\"ui-map-place\" href=\"")
+        .skip(1)
+        .map(|s| s[..s.find('"').unwrap()].replace("&amp;", "&"))
+        .collect()
+}
+
+#[test]
+fn a_map_lens_is_a_table_of_its_places_said_in_words() {
+    let n = demo_view(&common::host(None), "demo-map", &[]);
+    let rows = map_rows(&n);
+    let places: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+    assert_eq!(
+        places,
+        [
+            "Archive (address only)",
+            "Office",
+            "Park",
+            "River walk",
+            "Station"
+        ]
+    );
+    assert_eq!(rows[1].1, "A point at 48.2082° N, 16.3738° E");
+    assert_eq!(rows[4].1, "A point at 48.1855° N, 16.3755° E", "a geo: URI");
+    assert!(
+        rows[2].1.starts_with("A region from 48.21° N"),
+        "{}",
+        rows[2].1
+    );
+    assert!(
+        rows[3].1.starts_with("A line of 3 positions"),
+        "{}",
+        rows[3].1
+    );
+    assert!(
+        rows[0].1.starts_with("Not on the map: "),
+        "the row is kept and says why"
+    );
+    assert_eq!(rows[4].2, "geo:48.1855,16.3755", "the coordinates as given");
+    for r in &rows {
+        assert!(!r.3.is_empty(), "every place links: {r:?}");
+    }
+}
+
+#[test]
+fn the_html_map_links_each_place_where_its_row_links() {
+    let host = common::host(None);
+    let page = html(&host, &map_screen(), &[]);
+    let model = demo_view(&host, "demo-map", &[]);
+    let drawn: Vec<String> = map_rows(&model)
+        .into_iter()
+        .filter(|r| !r.1.starts_with("Not on the map"))
+        .map(|r| r.3)
+        .collect();
+    assert_eq!(
+        map_hrefs(&page),
+        drawn,
+        "the map selects what the rows select"
+    );
+    for href in &drawn {
+        assert!(
+            page.contains(&format!("<a href=\"{}\">", href.replace('&', "&amp;"))),
+            "the table links {href} too"
+        );
+    }
+    assert!(page.contains("<figure class=\"ui-map\">"));
+    assert!(page.contains("4 places drawn on the map"));
+    assert!(page.contains("1 row has no coordinates the map can draw"));
+    // The map is aria-hidden and takes no tab stop; the table, linked from its caption, is the
+    // way in.
+    assert!(page.contains("aria-hidden=\"true\" focusable=\"false\""));
+    assert_eq!(
+        page.matches("tabindex=\"-1\"").count(),
+        drawn.len(),
+        "every map link is out of the tab order"
+    );
+    let id = page
+        .split("<a class=\"ui-map-text\" href=\"#")
+        .nth(1)
+        .map(|s| &s[..s.find('"').unwrap()])
+        .unwrap();
+    let table_at = page
+        .find(&format!("id=\"{id}\""))
+        .expect("the table's container");
+    assert!(page[table_at..].contains("<table class=\"ui-table\">"));
+    assert!(
+        !page.contains("<image"),
+        "no base map unless the host configures one"
+    );
+    assert!(
+        !page.contains("http://") && !page.contains("https://"),
+        "no third-party URL"
+    );
+}
+
+fn tiles_host(config: &str) -> ikigai_core::Kernel {
+    common::host_with(
+        None,
+        vec![Arc::new(EndpointSpace::new().bind(
+            Exact::new(ikigai_ui::map::TILES),
+            fixed("host-map-tiles", "application/json", config.into()),
+        ))],
+    )
+}
+
+#[test]
+fn the_base_map_is_the_hosts_configured_tiles() {
+    let page = html(
+        &tiles_host(
+            r#"{"template": "/tiles/{z}/{x}/{y}.png", "attribution": "Demo tiles", "max_zoom": 16}"#,
+        ),
+        &map_screen(),
+        &[],
+    );
+    let tiles = page
+        .matches("<image class=\"ui-map-tile\" href=\"/tiles/")
+        .count();
+    assert!(
+        (1..=ikigai_ui::map::MAX_TILES).contains(&tiles),
+        "{tiles}: {page}"
+    );
+    assert!(page.contains("Base map: Demo tiles."));
+    // A template off this origin is refused, said in words, and the places are still drawn.
+    let page = html(
+        &tiles_host(
+            r#"{"template": "https://tiles.example.org/{z}/{x}/{y}.png", "attribution": "x"}"#,
+        ),
+        &map_screen(),
+        &[],
+    );
+    assert!(!page.contains("<image") && !page.contains("tiles.example.org"));
+    assert!(page.contains("No base map: urn:iki:ui:map:tiles: the template"));
+    assert_eq!(map_hrefs(&page).len(), 4);
+}
+
+#[test]
+fn a_face_that_does_not_claim_the_map_hints_keeps_the_table() {
+    let dir = common::scratch("map-unclaimed");
+    std::fs::create_dir_all(dir.join("target")).unwrap();
+    let mut descriptor: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../assets/target/html.json")).unwrap();
+    descriptor["hints"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|h| h != "urn:iki:ui:hint:map:");
+    std::fs::write(
+        dir.join("target/html.json"),
+        serde_json::to_vec(&descriptor).unwrap(),
+    )
+    .unwrap();
+    let page = html(&common::host(Some(&dir)), &map_screen(), &[]);
+    assert!(!page.contains("<svg") && !page.contains("ui-map"), "{page}");
+    assert!(page.contains("A point at 48.2082° N, 16.3738° E"), "{page}");
+}
+#[test]
+fn session_trail_exposes_recorded_call_details_in_time_order() {
+    let n = demo_view(&common::host(None), "demo-session", &[]);
+    let words = said(&n);
+    for detail in [
+        "read",
+        "ok",
+        "125",
+        "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "write",
+        "refused",
+        "30",
+        "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    ] {
+        assert!(words.contains(detail), "missing {detail}: {words}");
+    }
+    assert!(words.find("read").unwrap() < words.find("write").unwrap());
+}
+
+#[test]
+fn session_html_contains_the_text_equivalent_without_a_live_region() {
+    let host = common::host(None);
+    let screen = format!("lens:demo-session:resource:{}", ikigai_ui::lens::DEMO_GRAPH);
+    let page = html(&host, &screen, &[]);
+    assert!(page.contains("Arguments digest:"));
+    assert!(page.contains("urn:log:tool:name:read"));
+    assert!(!page.contains("fixture-secret-args"));
+    assert!(!page.contains("fixture-secret-result"));
+    assert!(
+        !page.contains("aria-live"),
+        "session activity must stay quiet: {page}"
+    );
 }
 
 /// Ledger #3945: each facet value says how many rows it would select, counted by the lens's

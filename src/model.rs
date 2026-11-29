@@ -311,10 +311,14 @@ pub fn is_columns(node: &Node) -> bool {
 pub const ROLE_HINTS: &str = "urn:iki:ui:hint:role:";
 /// The visual role a node plays, one of [`ROLES`]: `danger` (a SHACL violation,
 /// drawn in the palette's danger color with a solid danger rule), `asserted` (a solid rule),
-/// `derived` (a dashed rule), or `cited` (highlighted passage text).
+/// `derived` (a dashed rule), `cited` (highlighted passage text), or, for the rows of a
+/// difference between two contexts (`context::diff`), `added` (a solid rule), `removed` (a
+/// dashed rule) or `changed` (a double rule).
 pub const ROLE: &str = "urn:iki:ui:hint:role:mark";
 /// The roles [`ROLE`] names.
-pub const ROLES: [&str; 4] = ["danger", "asserted", "derived", "cited"];
+pub const ROLES: [&str; 7] = [
+    "danger", "asserted", "derived", "cited", "added", "removed", "changed",
+];
 
 /// The role `node` plays when it carries [`ROLE`] with one of
 /// [`ROLES`]; anything else is no role.
@@ -323,6 +327,19 @@ pub fn role(node: &Node) -> Option<&'static str> {
         Some(Hint::Plain(Value::Text(r))) => ROLES.iter().find(|x| **x == r).copied(),
         _ => None,
     }
+}
+
+/// A list item, a table row or a node that holds an IRI of the request's selection (ledger
+/// #3942), value `selected`: set by a lens's expansion, never by a query, and orthogonal to
+/// [`ROLE`] (a violation can be selected). The node's own text says "(selected)", so a face
+/// that drops the hint loses a rule, never the meaning.
+pub const SELECTED: &str = "urn:iki:ui:hint:role:selected";
+/// The words a selected link or text says after its label (ledger #3942).
+pub const SELECTED_WORDS: &str = " (selected)";
+
+/// Whether `node` carries [`SELECTED`].
+pub fn is_selected(node: &Node) -> bool {
+    node.hint.get(SELECTED) == Some(&Hint::Plain(Value::Text("selected".into())))
 }
 
 /// The most hints one node carries.

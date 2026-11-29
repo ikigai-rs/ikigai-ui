@@ -285,3 +285,186 @@ pub async fn in_force(inv: &Invocation<'_>) -> Result<Option<Context>, Error> {
         Err(e) => Err(e),
     }
 }
+
+/// The columns [`diff`] adds to a lens result's own, which its query may not project.
+pub const DIFF_COLUMNS: [&str; 7] = [
+    "key",
+    "change",
+    "role",
+    "before",
+    "after",
+    "beforeJson",
+    "afterJson",
+];
+
+/// Compare one SELECT lens result in two contexts. `request` is its Source result request,
+/// including any selected facets; `key` names a projected variable uniquely identifying rows.
+/// Both reads use the viewer's grant narrowed independently by the respective context. The
+/// answer is SPARQL results JSON with `key` (the row's key value), `change` (`Added`,
+/// `Removed` or `Changed`, in words), `role` (`added`, `removed` or `changed`), the original
+/// columns (from the new row, or the old row for a removal), `before` and `after` (each
+/// row's bindings as readable text, `name: value; ...` in projection order, `None` when
+/// absent), and `beforeJson` and `afterJson` (the complete SPARQL bindings as JSON text,
+/// including RDF term types).
+///
+/// Unbound, duplicate, or blank-node keys, different projected columns, reserved column
+/// names ([`DIFF_COLUMNS`]), non-SELECT results and truncated answer windows are refused:
+/// they cannot be compared reliably. A query's own LIMIT still defines its answer, as it does for ordinary lens results.
+pub async fn diff(
+    kernel: &Kernel,
+    request: Request,
+    viewer: &Capability,
+    before: &Context,
+    after: &Context,
+    key: &str,
+) -> Result<Representation, Error> {
+    use serde_json::{json, Value};
+    use std::collections::{BTreeMap, BTreeSet};
+    let bad = |detail: String| Error::InvalidArgument {
+        name: "diff".into(),
+        detail,
+    };
+    let target = request.target.as_str();
+    let name = target
+        .strip_prefix(crate::lens::NAME)
+        .and_then(|s| s.split_once(":focus:"))
+        .map(|(name, _)| name)
+        .filter(|name| !name.is_empty() && !name.contains(':'))
+        .ok_or_else(|| bad("expected a lens result request".into()))?;
+    if request.verb != Verb::Source {
+        return Err(bad("expected a Source request".into()));
+    }
+    let lens_request = Request::new(
+        Verb::Source,
+        Iri::parse(format!("{}{name}", crate::lens::NAME))
+            .map_err(|e| bad(format!("invalid lens name: {e}")))?,
+    );
+    let first_lens = issue(kernel, lens_request.clone(), viewer, before).await?;
+    let second_lens = issue(kernel, lens_request, viewer, after).await?;
+    let l1 = crate::lens::Lens::parse(&first_lens.bytes, name)?;
+    let l2 = crate::lens::Lens::parse(&second_lens.bytes, name)?;
+    if first_lens.bytes != second_lens.bytes {
+        return Err(bad("lens definitions differ between contexts".into()));
+    }
+    let a = issue(kernel, request.clone(), viewer, before).await?;
+    let b = issue(kernel, request, viewer, after).await?;
+    fn read(
+        rep: &Representation,
+        bound: usize,
+        key: &str,
+    ) -> Result<(Vec<String>, BTreeMap<String, Value>), Error> {
+        let bad = |detail: String| Error::InvalidArgument {
+            name: "diff".into(),
+            detail,
+        };
+        if rep.repr_type.media_type != crate::lens::RESULTS {
+            return Err(bad("only SELECT results can be compared".into()));
+        }
+        let doc: Value =
+            serde_json::from_slice(&rep.bytes).map_err(|e| bad(format!("invalid result: {e}")))?;
+        let vars: Vec<String> = doc
+            .pointer("/head/vars")
+            .and_then(Value::as_array)
+            .ok_or_else(|| bad("missing projected variables".into()))?
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| bad("invalid variable".into()))
+            })
+            .collect::<Result<_, _>>()?;
+        let unique: BTreeSet<_> = vars.iter().collect();
+        if unique.len() != vars.len()
+            || !vars.iter().any(|v| v == key)
+            || vars.iter().any(|v| DIFF_COLUMNS.contains(&v.as_str()))
+        {
+            return Err(bad(format!(
+                "key must be projected, variables unique, and {} reserved",
+                DIFF_COLUMNS.join(", ")
+            )));
+        }
+        let bindings = doc
+            .pointer("/results/bindings")
+            .and_then(Value::as_array)
+            .ok_or_else(|| bad("only SELECT results can be compared".into()))?;
+        if bindings.len() > bound {
+            return Err(bad(
+                "lens answer exceeds its bound; comparison would be incomplete".into(),
+            ));
+        }
+        let mut rows = BTreeMap::new();
+        for row in bindings {
+            let obj = row.as_object().ok_or_else(|| bad("invalid row".into()))?;
+            if obj.keys().any(|v| !vars.contains(v)) {
+                return Err(bad("unprojected binding".into()));
+            }
+            let term = obj
+                .get(key)
+                .and_then(Value::as_object)
+                .ok_or_else(|| bad("unbound key".into()))?;
+            if !matches!(
+                term.get("type").and_then(Value::as_str),
+                Some("uri" | "literal" | "typed-literal")
+            ) || term.get("value").and_then(Value::as_str).is_none()
+            {
+                return Err(bad(
+                    "key must be a bound IRI or literal, never a blank node".into(),
+                ));
+            }
+            let identity = serde_json::to_string(term).expect("JSON term");
+            if rows.insert(identity, row.clone()).is_some() {
+                return Err(bad("duplicate key".into()));
+            }
+        }
+        Ok((vars, rows))
+    }
+    let (vars, old) = read(&a, l1.bound, key)?;
+    let (other_vars, new) = read(&b, l2.bound, key)?;
+    if vars != other_vars {
+        return Err(bad("projected variables differ between contexts".into()));
+    }
+    let keys: BTreeSet<_> = old.keys().chain(new.keys()).collect();
+    let mut changes = Vec::new();
+    for k in keys {
+        let (left, right) = (old.get(k), new.get(k));
+        let change = match (left, right) {
+            (None, Some(_)) => "Added",
+            (Some(_), None) => "Removed",
+            (Some(x), Some(y)) if x != y => "Changed",
+            _ => continue,
+        };
+        let mut row = right.or(left).unwrap().as_object().unwrap().clone();
+        let readable = |side: Option<&Value>| match side {
+            None => "None".to_string(),
+            Some(r) => vars
+                .iter()
+                .filter_map(|v| {
+                    let value = r.get(v)?.get("value")?.as_str()?;
+                    Some(format!("{v}: {value}"))
+                })
+                .collect::<Vec<_>>()
+                .join("; "),
+        };
+        let key_value = row[key]["value"].as_str().unwrap_or_default().to_string();
+        for (column, value) in [
+            ("key", key_value),
+            ("change", change.to_string()),
+            ("role", change.to_lowercase()),
+            ("before", readable(left)),
+            ("after", readable(right)),
+            ("beforeJson", left.map(Value::to_string).unwrap_or_default()),
+            ("afterJson", right.map(Value::to_string).unwrap_or_default()),
+        ] {
+            row.insert(column.into(), json!({"type":"literal", "value":value}));
+        }
+        changes.push(Value::Object(row));
+    }
+    let mut columns: Vec<String> = DIFF_COLUMNS[..3].iter().map(|c| c.to_string()).collect();
+    columns.extend(vars);
+    columns.extend(DIFF_COLUMNS[3..].iter().map(|c| c.to_string()));
+    Ok(Representation::new(
+        ReprType::new(crate::lens::RESULTS),
+        serde_json::to_vec(&json!({"head":{"vars":columns},"results":{"bindings":changes}}))
+            .expect("diff JSON"),
+    ))
+}
