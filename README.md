@@ -189,7 +189,11 @@ cli door's path), and a view that says what it shows refetches itself on a cut:
 
 `data-ui-push` holds the paths the view shows (empty: its own `hx-get`). The shell script opens
 one `EventSource` for every such view on the page, sends `ikigai:cut` to the views a cut's
-`paths` name (all of them on a `resync`), keeps the refetch quiet and keeps focus. A cut that
+`paths` name (all of them on a `resync`), keeps the refetch quiet and keeps focus. Each view
+refetches at most once per second by default, coalescing cuts into a trailing whole-view refetch.
+Set `data-ui-push-rate` to a non-negative integer number of milliseconds to choose another
+minimum interval (0 disables the limit); invalid values use the default. Keep that attribute on
+the replacement when using `outerHTML`. A cut that
 lands while a view's own request is in flight is sent again once it settles (tracked on the
 view, so an `hx-indicator` elsewhere does not hide it); a view that swaps `outerHTML` wants an
 `id`, which is how its replacement is found. When a swap changes the declared paths the stream
@@ -353,11 +357,37 @@ when the process stops. `demo/tests/door.rs` drives the door end to end.
 
 ## Lenses
 
+A host can compare the same SELECT lens result in two named contexts with
+`context::diff`. Pass the lens result Source request, the viewer's capability, the
+before and after contexts, and a projected variable that uniquely identifies each
+row. It issues each read in its own context and returns SPARQL results JSON, with
+`key`, `change` and `role` columns, the original columns, `before` and `after` as
+readable text (`name: value; ...`), and the complete bindings as JSON text in
+`beforeJson` and `afterJson`. Added, removed and changed rows are named in words.
+The `diff` renderer shows the key first, then the change, before and after, and
+marks the rows. Hosts can parse the
+result with `lens::rows` and render it with `lens::expand` and that renderer.
+Duplicate, unbound or blank-node keys, incompatible result shapes and answers past
+the lens's bound are refused; a query's own LIMIT defines its answer. Projected
+context variables are compared too, so omit them when they are not part of a row's
+meaning.
+
 A lens pairs a read-only SPARQL query with a named renderer template. The templates
 are JSON data, expanded into ordinary core nodes; HTML and GPUI use the same screen,
 radio lens chooser, linked selection, and checkbox facets. Queries still run under
 the caller's capability and the store's time and answer budgets. A denied graph is
 reported as withheld in words.
+
+Each facet checkbox says how many rows choosing it would select (ledger #3945), as its
+description: "Selects 4 rows.", "Selects no rows.", or "Selects more than {bound} rows."
+past the answer window. A count is the very result request the view makes when that value
+is chosen (the facet's choice replaced, the other facets kept), so it runs the same query
+under the caller's capability and context and is the same cached result. A value over what
+the caller may not read is never counted: it says "Not counted: you may not read what this
+lens reads.", and a view whose result is denied asks for no counts at all. A count never
+fails the view: one that cannot be read (a time budget, a malformed answer) says "Not
+counted: the count could not be read." A render counts at most 64 values; the rest say "Not
+counted: too many facet values to count." A `construct` lens shows no counts.
 
 A vocabulary lens can declare gestures in its JSON definition:
 
@@ -434,6 +464,13 @@ result item remains in the linked Selection list through the home mapping. Narro
 large answers with queries or facets. Board paging is a presentation parameter,
 not SPARQL text, and preserves selected facets.
 
+The `session` template renders a bounded, chronological list of recorded tool calls. Its
+query projects `time`, `tool`, `outcome`, `duration` (milliseconds), and `digest`;
+`demo-session` illustrates the mapping from ikigai-log's `ToolCall` vocabulary. The
+fixture is fictional. The renderer shows neither prompts nor argument or result text,
+and does not create a live announcement region. A host supplies the session trail,
+query and any live updates; the example reads a fixed session from the demo graph.
+
 The bounded template operations are documented in [`lens`](src/lens.rs): grouped
 repeats, distinct values, ordered UTC day groups, and an identity/parent hierarchy.
 `urn:iki:ui:hint:group:columns` asks a face to wrap a group's children as columns;
@@ -443,6 +480,30 @@ in GPUI. Renderer assets, example queries, and the demo fixture live in
 [`assets/renderer`](assets/renderer) and [`assets/lens`](assets/lens).
 
 ![The board after choosing page two and the Todo facet, showing its fourth task.](docs/screenshots/lens-board-page-2-light.webp)
+
+### The map renderer (ledger #3887)
+
+A lens whose renderer is `map` draws its rows' coordinates: each row's `?geo` a `geo:` URI
+(RFC 5870, WGS 84) or a WKT literal (`POINT`, `MULTIPOINT`, `LINESTRING`, `MULTILINESTRING`,
+`POLYGON`, `MULTIPOLYGON`, longitude first, optionally led by GeoSPARQL's CRS84 IRI; any other
+coordinate system is refused in words, never guessed). Its accessible equivalent is not an
+afterthought: the renderer IS a table of the same rows (`?item` as a link through the home
+mapping, where it is in words, the coordinates as given), and a face that claims
+`urn:iki:ui:hint:map:` (the html face) draws the map from that table, before it. Each point
+or region is a link to the same href as its row's link, so a click on the map selects what the
+row selects, in a lensed page or a workspace pane alike; the SVG is `aria-hidden` and its links
+take no tab stop, so keyboard and screen reader users meet each place once, in the table,
+which the map's caption links to. A row the map cannot draw stays in the table and says why.
+GPUI, and any face that does not claim the hint, shows the table alone.
+
+The base map's tiles are a resource the host binds at `urn:iki:ui:map:tiles`:
+`{"template": "/tiles/{z}/{x}/{y}.png", "attribution": "…", "max_zoom": 18}`. The template
+must be a path on the page's own origin (a host proxies a tile service there), so no
+third-party URL is ever written into a page; one that is not, or a missing attribution, is
+said under the map and the places are drawn on a plain ground. Unbound, there are no tiles.
+At most 10,000 positions are drawn and 24 tiles fetched. The demo lens is `demo-map`.
+
+![The demo map: an office, a station, a park drawn as a region and a river walk drawn as a line, then the table of the same five places, the archive saying it is not on the map.](docs/screenshots/lens-map-light.webp)
 
 ### A lensed view in a named context (ledger #3943)
 

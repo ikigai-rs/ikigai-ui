@@ -1,0 +1,6 @@
+{
+  "renderer": "session",
+  "bound": 50,
+  "legend": "Demo session",
+  "graphs": ["urn:iki:ui:example:graph:lenses"]
+}

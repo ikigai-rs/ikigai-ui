@@ -101,6 +101,18 @@ fn host() -> Kernel {
                 "<urn:o:1> <http://www.w3.org/2000/01/rdf-schema#label> \"other\" .".into(),
             ),
         );
+    let space = lens(
+        space,
+        "tight",
+        format!(r#"{{"renderer": "table", "bound": 1, "legend": "Tight", "graphs": ["{EVENTS}"], "as-of": "asOf"}}"#),
+        format!("{PREFIX}SELECT ?focus ?asOf ?label WHERE {{ GRAPH <{EVENTS}> {{ ?e rdfs:label ?label }} }} ORDER BY ?label"),
+    );
+    let space = lens(
+        space,
+        "blank",
+        format!(r#"{{"renderer": "table", "bound": 10, "legend": "Blank", "graphs": ["{EVENTS}"], "as-of": "asOf"}}"#),
+        format!("{PREFIX}SELECT ?focus ?asOf ?b ?label WHERE {{ GRAPH <{EVENTS}> {{ ?e rdfs:label ?label }} BIND (BNODE() AS ?b) }} ORDER BY ?label"),
+    );
     common::host_with(None, vec![Arc::new(space) as Arc<dyn Space>])
 }
 
@@ -428,4 +440,152 @@ fn a_lens_as_of_variable_is_a_variable_not_the_focus() {
     );
     let e = block_on(kernel.issue(view_request("bad"), &Capability::root())).unwrap_err();
     assert!(matches!(e, Error::InvalidArgument { .. }), "{e:?}");
+}
+
+#[test]
+fn a_lens_diff_is_a_result_with_explicit_changes() {
+    let kernel = host();
+    let before = ctx(r#"{"label":"March","as-of":"2026-03-01T00:00:00Z"}"#);
+    let after = ctx(r#"{"label":"July","as-of":"2026-07-01T00:00:00Z"}"#);
+    let result = block_on(context::diff(
+        &kernel,
+        view_result_request("history"),
+        &viewer(),
+        &before,
+        &after,
+        "label",
+    ))
+    .unwrap();
+    let rows = ikigai_ui::lens::rows(&result.bytes, 100).unwrap();
+    assert_eq!(rows.rows.len(), 2);
+    let added = rows.rows.iter().find(|r| r["label"] == "second").unwrap();
+    assert_eq!(added["change"], "Added");
+    assert_eq!(added["role"], "added");
+    assert_eq!(added["key"], "second");
+    assert_eq!(added["before"], "None");
+    assert_eq!(
+        added["after"],
+        "focus: urn:host:graph:events; asOf: 2026-07-01T00:00:00Z; label: second"
+    );
+    let changed = rows.rows.iter().find(|r| r["label"] == "first").unwrap();
+    assert_eq!(changed["change"], "Changed");
+    assert_eq!(changed["key"], "first");
+    assert_eq!(
+        changed["before"],
+        "focus: urn:host:graph:events; asOf: 2026-03-01T00:00:00Z; label: first"
+    );
+    assert_eq!(
+        changed["after"],
+        "focus: urn:host:graph:events; asOf: 2026-07-01T00:00:00Z; label: first"
+    );
+    assert!(changed["beforeJson"].contains("2026-03-01"));
+    assert!(changed["afterJson"].contains("2026-07-01"));
+    assert_eq!(
+        &rows.vars[..3],
+        ["key", "change", "role"].map(String::from).as_slice()
+    );
+    let reverse = block_on(context::diff(
+        &kernel,
+        view_result_request("history"),
+        &viewer(),
+        &after,
+        &before,
+        "label",
+    ))
+    .unwrap();
+    let reverse = ikigai_ui::lens::rows(&reverse.bytes, 100).unwrap();
+    assert!(reverse
+        .rows
+        .iter()
+        .any(|r| r["change"] == "Removed" && r["label"] == "second"));
+}
+
+fn view_result_request(lens: &str) -> Request {
+    Request::new(
+        Verb::Source,
+        Iri::parse(format!("urn:iki:ui:lens:name:{lens}:focus:{EVENTS}")).unwrap(),
+    )
+}
+
+#[test]
+fn a_diff_refuses_ambiguous_keys_and_withheld_results() {
+    let kernel = host();
+    let july = ctx(r#"{"label":"July","as-of":"2026-07-01T00:00:00Z"}"#);
+    let duplicate = block_on(context::diff(
+        &kernel,
+        view_result_request("history"),
+        &viewer(),
+        &july,
+        &july,
+        "asOf",
+    ));
+    assert!(
+        matches!(duplicate, Err(Error::InvalidArgument { name, detail }) if name == "diff" && detail.contains("duplicate key"))
+    );
+    let narrowed = ctx(r#"{"label":"Restricted","scopes":["urn:cap:host:else"]}"#);
+    let denied = block_on(context::diff(
+        &kernel,
+        view_result_request("history"),
+        &viewer(),
+        &july,
+        &narrowed,
+        "label",
+    ));
+    assert!(
+        denied.is_err(),
+        "a withheld answer must not become an empty result"
+    );
+}
+
+fn diff_of(
+    lens: &str,
+    before: &Context,
+    after: &Context,
+    key: &str,
+) -> Result<Representation, Error> {
+    block_on(context::diff(
+        &host(),
+        view_result_request(lens),
+        &viewer(),
+        before,
+        after,
+        key,
+    ))
+}
+
+fn refused_by_diff(r: Result<Representation, Error>, why: &str) {
+    assert!(
+        matches!(&r, Err(Error::InvalidArgument { name, detail }) if name == "diff" && detail.contains(why)),
+        "{r:?}"
+    );
+}
+
+#[test]
+fn a_diff_refuses_a_lens_answer_past_its_bound() {
+    let march = ctx(r#"{"label":"March","as-of":"2026-03-01T00:00:00Z"}"#);
+    let july = ctx(r#"{"label":"July","as-of":"2026-07-01T00:00:00Z"}"#);
+    refused_by_diff(
+        diff_of("tight", &march, &july, "label"),
+        "exceeds its bound",
+    );
+}
+
+#[test]
+fn a_diff_refuses_an_as_of_context_on_a_lens_without_an_as_of_variable() {
+    let march = ctx(r#"{"label":"March","as-of":"2026-03-01T00:00:00Z"}"#);
+    let plain = ctx(r#"{"label":"Plain"}"#);
+    for (before, after) in [(&march, &plain), (&plain, &march)] {
+        let r = diff_of("present", before, after, "label");
+        assert!(
+            matches!(&r, Err(Error::InvalidArgument { name, .. }) if name == "context"),
+            "the present was compared under an as-of context: {r:?}"
+        );
+    }
+}
+
+#[test]
+fn a_diff_refuses_a_blank_node_key() {
+    let march = ctx(r#"{"label":"March","as-of":"2026-03-01T00:00:00Z"}"#);
+    let july = ctx(r#"{"label":"July","as-of":"2026-07-01T00:00:00Z"}"#);
+    refused_by_diff(diff_of("blank", &march, &july, "b"), "never a blank node");
 }

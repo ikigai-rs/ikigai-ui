@@ -12,7 +12,7 @@
 //! | `urn:iki:ui:lens:instance:{iri}` | data (a host's) | a JSON list of lens names for one resource |
 //! | `urn:iki:ui:lens:dataset` | data (a host's) | a JSON list of lens names for the whole dataset |
 //! | `urn:iki:ui:lens:resource:{iri}` | data | `{iri}`'s lenses in precedence: instance, dataset, each type, then `graph` ([`precedence`]) |
-//! | `urn:iki:ui:renderer:name:{name}` | data | a renderer, a model template: `graph`, `table`, `list`, `thread`, `board`, `tree`, `timeline` (ledger #3519), `violations` and `split` (ledger #3521) are compiled in; a host's binding of the same name, placed first, wins. `construct` is no template and is never read here ([`CONSTRUCT`]) |
+//! | `urn:iki:ui:renderer:name:{name}` | data | a renderer, a model template: `graph`, `table`, `list`, `thread`, `board`, `tree`, `timeline` (ledger #3519), `map` (ledger #3887, [`crate::map`]), `violations` and `split` (ledger #3521) are compiled in; a host's binding of the same name, placed first, wins. `construct` is no template and is never read here ([`CONSTRUCT`]) |
 //! | `urn:iki:ui:view:lens:{lens}:resource:{iri}` | data | the lensed view: the legend, a radio chooser among `{iri}`'s lenses, the renderer filled with the result |
 //! | `urn:iki:ui:lens:title:lens:{lens}:resource:{iri}` | text | a lensed page's title: the legend and the resource; a family with [`crate::Pages::lenses`] serves `{base}page:lens:{lens}:resource:{iri}` in the shell, at the door's `/lens/name/{lens}/resource/{iri}` ([`html_href`]) |
 //! | `urn:iki:ui:lens:report:{graph}` | data | `{graph}`'s SHACL validation report, Turtle: `urn:shacl:validate` over `{graph}` (as Turtle, read through `urn:sparql:construct`) against `urn:iki:ui:lens:shapes:{graph}` (a host's binding), every read under the CALLER's capability; a lens joins it to the data by naming it in `graphs` (ledger #3521) |
@@ -89,6 +89,7 @@
 //! term is one IRI, filled from the set only when it holds exactly one.
 //!
 //! In any string, `{?v}` is the row's value of `?v`, `{home:?v}` its home link,
+//! `{geo:?v}` its coordinates in words ([`crate::map::describe`]),
 //! and `{lens:name:?v}` a link to the named lens for the row's IRI. The lens supplies
 //! `{lens}`, `{legend}`, `{focus}`, `{bound}`, and `{shown}`.
 //!
@@ -175,7 +176,8 @@ pub const RESULTS: &str = "application/sparql-results+json";
 /// A CONSTRUCT lens's result media type: the result graph, as node objects.
 pub const GRAPH: &str = "application/ld+json";
 
-/// Demo discussions, work items and concepts used by the four structured lenses.
+/// Demo discussions, work items, concepts and places used by the four structured lenses and
+/// the map.
 pub const DEMO_GRAPH: &str = "urn:iki:ui:example:graph:lenses";
 
 fn structured(renderer: &str) -> bool {
@@ -193,7 +195,7 @@ pub const DEFAULT_LENS: (&str, &str) = (
 /// Example lenses over the contact graph ([`crate::scene::EXAMPLE_GRAPH`]) and [`DEMO_GRAPH`]:
 /// (name, lens, query). Shipped by this crate, which owns that graph; a host places
 /// [`examples`].
-pub const EXAMPLES: [(&str, &str, &str); 16] = [
+pub const EXAMPLES: [(&str, &str, &str); 18] = [
     (
         "contact-part",
         include_str!("../assets/lens/contact-part.json"),
@@ -233,6 +235,16 @@ pub const EXAMPLES: [(&str, &str, &str); 16] = [
         "demo-timeline",
         include_str!("../assets/lens/demo-timeline.json"),
         include_str!("../assets/lens/demo-timeline.rq"),
+    ),
+    (
+        "demo-map",
+        include_str!("../assets/lens/demo-map.json"),
+        include_str!("../assets/lens/demo-map.rq"),
+    ),
+    (
+        "demo-session",
+        include_str!("../assets/lens/demo-session.json"),
+        include_str!("../assets/lens/demo-session.rq"),
     ),
     (
         "contact-dashboard",
@@ -287,14 +299,17 @@ pub const EXAMPLE_LOG: &str = "urn:iki:ui:example:graph:log";
 pub const EXAMPLE_LOG_JSON_LD: &str = include_str!("../assets/lens/log.jsonld");
 
 /// The compiled-in renderers, by name.
-pub const RENDERERS: [(&str, &str); 13] = [
+pub const RENDERERS: [(&str, &str); 16] = [
     ("graph", include_str!("../assets/renderer/graph.json")),
     ("table", include_str!("../assets/renderer/table.json")),
+    ("diff", include_str!("../assets/renderer/diff.json")),
     ("list", include_str!("../assets/renderer/list.json")),
     ("thread", include_str!("../assets/renderer/thread.json")),
     ("board", include_str!("../assets/renderer/board.json")),
     ("tree", include_str!("../assets/renderer/tree.json")),
     ("timeline", include_str!("../assets/renderer/timeline.json")),
+    ("map", include_str!("../assets/renderer/map.json")),
+    ("session", include_str!("../assets/renderer/session.json")),
     (
         "violations",
         include_str!("../assets/renderer/violations.json"),
@@ -978,6 +993,8 @@ fn sub(s: &str, fill: &Fill<'_>, row: Option<&Row>) -> String {
             k if k.starts_with("home:?") => {
                 Some(fill.home.href(&value(&k[6..])).unwrap_or_default())
             }
+            // The row's coordinates in words (ledger #3887): where it is, or why it is not drawn.
+            k if k.starts_with("geo:?") => Some(crate::map::describe(&value(&k[5..]))),
             k if k.starts_with('?') => Some(value(&k[1..])),
             _ => None,
         };
@@ -2070,22 +2087,19 @@ pub async fn lensed(
         .map_err(|e| refuse("renderer", format!("{renderer_at}: {e}")))?
     };
     // Each facet combination is its own request, so its own cached result.
-    let mut request = Request::new(
-        Verb::Source,
-        iri(&format!("{NAME}{name}:focus:{resource}"))?,
-    );
-    for (k, v) in chosen.iter().filter(|(k, _)| k.as_str() != "page") {
-        request = request.with_arg(k.clone(), ArgRef::Inline(v.clone().into_bytes()));
-    }
+    let request = result_request(name, resource, &chosen)?;
     let mut candidates = std::collections::BTreeSet::new();
     let refused = context
         .as_ref()
         .and_then(|c| context_refusal(c, &lens, resource));
-    let answer = match refused {
+    let answer = match refused.clone() {
         // Refused in words before anything runs: never the present in place of the past.
         Some(words) => Err(words),
         None => Ok(inv.issue(request).await),
     };
+    // A denied result is never counted, and its counts are never asked for: a denial is not
+    // cached, so each would be one more denied request a render.
+    let denied = matches!(answer, Ok(Err(Error::Denied(_))));
     let body = match answer {
         Err(words) => words_node(words),
         Ok(answer) => match answer {
@@ -2160,10 +2174,22 @@ pub async fn lensed(
         },
     };
     let mut controls = vec![chooser_node(&choices, name)];
+    let mut counted = 0;
     for f in &lens.facets {
         for v in &f.values {
             let mut field = json!({"kind": "field", "properties": {
                 "label": format!("{}: {v}", f.label), "name": f.name, "input": "checkbox", "value": v}});
+            if !construct && refused.is_none() {
+                let said = if denied {
+                    NOT_READABLE.to_string()
+                } else if counted >= MAX_COUNTS {
+                    "Not counted: too many facet values to count.".to_string()
+                } else {
+                    counted += 1;
+                    count(inv, name, resource, &lens, &chosen, f, v).await
+                };
+                field["properties"]["description"] = json!(said);
+            }
             if chosen.get(&f.name) == Some(v) {
                 field["hint"] = json!({ CHECKED: "checked", GPUI_CHECKED: "checked" });
             }
@@ -2320,6 +2346,73 @@ fn mark_selects(mut node: Node, role: &str, homes: &BTreeMap<String, String>) ->
         .replacement
         .map(|r| Box::new(mark_selects(*r, role, homes)));
     node
+}
+
+/// The request for a lensed view's result, `chosen` its facets: one resource per combination,
+/// so each is its own cached result. The column page is presentation, never part of it.
+fn result_request(name: &str, resource: &str, chosen: &Selection) -> Result<Request, Error> {
+    let mut request = Request::new(
+        Verb::Source,
+        iri(&format!("{NAME}{name}:focus:{resource}"))?,
+    );
+    for (k, v) in chosen.iter().filter(|(k, _)| k.as_str() != "page") {
+        request = request.with_arg(k.clone(), ArgRef::Inline(v.clone().into_bytes()));
+    }
+    Ok(request)
+}
+
+/// The most facet values one render counts: each count is a query, and a cut recomputes them.
+pub const MAX_COUNTS: usize = 64;
+
+/// What a facet value says when the caller may not read what the lens reads.
+const NOT_READABLE: &str = "Not counted: you may not read what this lens reads.";
+
+/// A facet value's live count in words (ledger #3945): how many rows the view would show with
+/// `value` chosen for `facet` in place of its current choice, the other facets kept. It is the
+/// same result request the view makes when that value is chosen, so the same query, context
+/// and the caller's capability, and the same cached result: a value over what the caller may
+/// not read is never counted, only said to be not counted. A count never fails the view: one
+/// that cannot be read for any other reason says so.
+async fn count(
+    inv: &Invocation<'_>,
+    name: &str,
+    resource: &str,
+    lens: &Lens,
+    chosen: &Selection,
+    facet: &Facet,
+    value: &str,
+) -> String {
+    const UNREAD: &str = "Not counted: the count could not be read.";
+    let mut with = chosen.clone();
+    with.insert(facet.name.clone(), value.to_string());
+    let Ok(request) = result_request(name, resource, &with) else {
+        return UNREAD.into();
+    };
+    let r = match inv.issue(request).await {
+        Ok(r) => r,
+        Err(Error::Denied(_)) => return NOT_READABLE.into(),
+        Err(_) => return UNREAD.into(),
+    };
+    // The bound the view reads the same result with.
+    let (bound, rows) = if r.repr_type.media_type.as_str() == GRAPH {
+        (lens.bound, graph_rows(&r.bytes, lens.bound).map(|(r, _)| r))
+    } else {
+        let bound = if structured(&lens.renderer) {
+            MAX_BOUND
+        } else {
+            lens.bound
+        };
+        (bound, rows(&r.bytes, bound))
+    };
+    let Ok(rows) = rows else {
+        return UNREAD.into();
+    };
+    match (rows.rows.len(), rows.past) {
+        (_, true) => format!("Selects more than {bound} rows."),
+        (0, _) => "Selects no rows.".into(),
+        (1, _) => "Selects 1 row.".into(),
+        (n, _) => format!("Selects {n} rows."),
+    }
 }
 
 /// The html face's hint that a checkbox starts checked.
@@ -2865,7 +2958,7 @@ pub(crate) fn renderer_endpoint() -> AsyncFnEndpoint {
     .with_description(
         Description::new("ui-renderer").input(ikigai_core::ArgSpec::new("name").summary("the renderer's name").class("http://www.w3.org/2001/XMLSchema#string").binding().example("graph"))
             .title("A renderer, a named template")
-            .summary("A model template that repeats, boundedly, over a lens's result rows: graph, table, list, thread, board, tree, timeline, violations, split, answer, passage, entity-card, disagreement-list. A lens whose renderer is construct has no template: its CONSTRUCT builds the model.")
+            .summary("A model template that repeats, boundedly, over a lens's result rows: graph, table, list, thread, board, tree, timeline, map, session, violations, split, answer, passage, entity-card, disagreement-list. A lens whose renderer is construct has no template: its CONSTRUCT builds the model.")
             .verb(Verb::Source)
             .output("application/json"),
     )
@@ -3092,7 +3185,7 @@ pub fn examples() -> EndpointSpace {
                 "ui-lens-demo-instance",
                 "Demo lenses",
                 "application/json",
-                r#"["demo-thread", "demo-board", "demo-tree", "demo-timeline"]"#,
+                r#"["demo-thread", "demo-board", "demo-tree", "demo-timeline", "demo-map"]"#,
             ),
         )
         .bind(
@@ -3318,6 +3411,44 @@ mod tests {
             out.insert(0, n.clone());
         }
         out
+    }
+
+    #[test]
+    fn diff_renderer_names_and_marks_each_change() {
+        let r = records(&[
+            json!({"key":"urn:e:1", "change":"Added", "role":"added", "before":"None", "after":"label: new"}),
+            json!({"key":"urn:e:2", "change":"Removed", "role":"removed", "before":"label: old", "after":"None"}),
+            json!({"key":"urn:e:3", "change":"Changed", "role":"changed", "before":"label: old", "after":"label: new"}),
+        ]);
+        let n = render("diff", &r, 10);
+        let table = &all(&n, "table")[0];
+        let header: Vec<_> = table.children[0]
+            .children
+            .iter()
+            .map(|c| c.properties["content"].clone())
+            .collect();
+        assert_eq!(
+            header,
+            ["Key", "Change", "Before", "After"].map(|h| model::Value::Text(h.into()))
+        );
+        let first = &table.children[1].children;
+        assert_eq!(
+            first[0].properties["content"],
+            model::Value::Text("urn:e:1".into())
+        );
+        assert_eq!(
+            first[3].properties["content"],
+            model::Value::Text("label: new".into())
+        );
+        let groups = all(&n, "group");
+        for role in ["added", "removed", "changed"] {
+            assert!(groups.iter().any(|n| model::role(n) == Some(role)));
+        }
+        let words = format!("{:?}", all(&n, "text"));
+        for change in ["Added", "Removed", "Changed"] {
+            assert!(words.contains(change));
+        }
+        model::parse(&serde_json::to_vec(&n).unwrap()).unwrap();
     }
 
     #[test]
