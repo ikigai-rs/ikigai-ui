@@ -1878,18 +1878,12 @@ pub async fn lensed(
         .map_err(|e| refuse("renderer", format!("{renderer_at}: {e}")))?
     };
     // Each facet combination is its own request, so its own cached result.
-    let mut request = Request::new(
-        Verb::Source,
-        iri(&format!("{NAME}{name}:focus:{resource}"))?,
-    );
-    for (k, v) in chosen.iter().filter(|(k, _)| k.as_str() != "page") {
-        request = request.with_arg(k.clone(), ArgRef::Inline(v.clone().into_bytes()));
-    }
+    let request = result_request(name, resource, &chosen)?;
     let mut candidates = std::collections::BTreeSet::new();
     let refused = context
         .as_ref()
         .and_then(|c| context_refusal(c, &lens, resource));
-    let answer = match refused {
+    let answer = match refused.clone() {
         // Refused in words before anything runs: never the present in place of the past.
         Some(words) => Err(words),
         None => Ok(inv.issue(request).await),
@@ -1972,6 +1966,10 @@ pub async fn lensed(
         for v in &f.values {
             let mut field = json!({"kind": "field", "properties": {
                 "label": format!("{}: {v}", f.label), "name": f.name, "input": "checkbox", "value": v}});
+            if !construct && refused.is_none() {
+                field["properties"]["description"] =
+                    json!(count(inv, name, resource, &lens, &chosen, f, v).await?);
+            }
             if chosen.get(&f.name) == Some(v) {
                 field["hint"] = json!({ CHECKED: "checked", GPUI_CHECKED: "checked" });
             }
@@ -2012,6 +2010,60 @@ pub async fn lensed(
     );
     model::validate(&view)?;
     Ok(view)
+}
+
+/// The request for a lensed view's result, `chosen` its facets: one resource per combination,
+/// so each is its own cached result. The column page is presentation, never part of it.
+fn result_request(name: &str, resource: &str, chosen: &Selection) -> Result<Request, Error> {
+    let mut request = Request::new(
+        Verb::Source,
+        iri(&format!("{NAME}{name}:focus:{resource}"))?,
+    );
+    for (k, v) in chosen.iter().filter(|(k, _)| k.as_str() != "page") {
+        request = request.with_arg(k.clone(), ArgRef::Inline(v.clone().into_bytes()));
+    }
+    Ok(request)
+}
+
+/// A facet value's live count in words (ledger #3945): how many rows the view would show with
+/// `value` chosen for `facet` in place of its current choice, the other facets kept. It is the
+/// same result request the view makes when that value is chosen, so the same query, context
+/// and the caller's capability, and the same cached result: a value over what the caller may
+/// not read is never counted, only said to be not counted.
+async fn count(
+    inv: &Invocation<'_>,
+    name: &str,
+    resource: &str,
+    lens: &Lens,
+    chosen: &Selection,
+    facet: &Facet,
+    value: &str,
+) -> Result<String, Error> {
+    let mut with = chosen.clone();
+    with.insert(facet.name.clone(), value.to_string());
+    let bound = if structured(&lens.renderer) {
+        MAX_BOUND
+    } else {
+        lens.bound
+    };
+    let r = match inv.issue(result_request(name, resource, &with)?).await {
+        Ok(r) => r,
+        Err(Error::Denied(_)) => {
+            return Ok("Not counted: you may not read what this lens reads.".into())
+        }
+        Err(e) => return Err(e),
+    };
+    let rows = if r.repr_type.media_type.as_str() == GRAPH {
+        graph_rows(&r.bytes, bound)?.0
+    } else {
+        rows(&r.bytes, bound)?
+    };
+    Ok(match (rows.rows.len(), rows.past) {
+        (_, true) => format!("Selects more than {bound} rows."),
+        (0, _) => "Selects no rows.".into(),
+        (1, _) => "Selects 1 row.".into(),
+        (n, _) => format!("Selects {n} rows."),
+    })
 }
 
 /// The html face's hint that a checkbox starts checked.

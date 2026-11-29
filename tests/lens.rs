@@ -1761,3 +1761,98 @@ fn a_real_decision_trail_renders_through_the_answer_lens() {
     assert!(said(&abstained).contains("2 claims were removed"));
     assert_eq!(of(&abstained, "list").len(), 1, "no citations");
 }
+
+/// The description of each facet checkbox, by its value: its live count in words.
+fn counts(n: &Node) -> Vec<(String, Option<String>)> {
+    of(n, "field")
+        .iter()
+        .filter(|f| text(&f.properties["input"]) == "checkbox")
+        .map(|f| {
+            (
+                text(&f.properties["value"]),
+                f.properties.get("description").map(text),
+            )
+        })
+        .collect()
+}
+
+/// Ledger #3945: each facet value says how many rows it would select, counted by the lens's
+/// own query with that value bound, so the count is the rows choosing it shows.
+#[test]
+fn each_facet_value_says_how_many_rows_it_selects() {
+    let host = common::host(None);
+    let all = view_with(&host, "shacl-violations", EXAMPLE_GRAPH, &[]).unwrap();
+    assert_eq!(
+        counts(&all),
+        [
+            (
+                "http://www.w3.org/ns/shacl#Violation".into(),
+                Some("Selects 4 rows.".into())
+            ),
+            (
+                "http://www.w3.org/ns/shacl#Warning".into(),
+                Some("Selects no rows.".into())
+            ),
+            (
+                "http://www.w3.org/ns/shacl#Info".into(),
+                Some("Selects no rows.".into())
+            ),
+        ]
+    );
+    // A value already chosen keeps its count, and the others say what choosing them instead
+    // would select: the facet's own choice is replaced, never added to.
+    let board = demo_view(
+        &host,
+        "demo-board",
+        &[("onlyStatus", "Todo"), ("page", "2")],
+    );
+    let unchosen = demo_view(&host, "demo-board", &[]);
+    assert_eq!(counts(&board), counts(&unchosen));
+    let said: Vec<Option<String>> = counts(&board).into_iter().map(|(_, d)| d).collect();
+    assert_eq!(
+        said,
+        [
+            Some("Selects 4 rows.".into()),
+            Some("Selects 1 row.".into()),
+            Some("Selects 1 row.".into())
+        ],
+        "{board:?}"
+    );
+}
+
+/// Ledger #3945: a count is read under the caller's capability, so a value over what the
+/// caller may not read is never counted, and the holder sees its count.
+#[test]
+fn a_facet_over_what_the_caller_may_not_read_is_never_counted() {
+    let space = lens(
+        host_lenses(),
+        "secret-faceted",
+        r#"{"renderer": "table", "bound": 5, "legend": "The secret, by object", "graphs": ["{focus}"], "facets": [{"name": "object", "label": "Only this object", "variable": "o", "type": "uri", "values": ["urn:c", "urn:d"]}]}"#,
+        "SELECT ?focus ?s ?o WHERE { GRAPH ?focus { ?s ?p ?o } }",
+    );
+    let kernel = common::host_with(None, vec![Arc::new(space)]);
+    let n = view(
+        &kernel,
+        "secret-faceted",
+        SECRET,
+        &Capability::scoped(["urn:cap:nothing"]),
+    )
+    .unwrap();
+    assert!(said(&n).contains("withheld"), "{}", said(&n));
+    for (value, description) in counts(&n) {
+        let d = description.unwrap_or_default();
+        assert!(
+            !d.contains("Selects"),
+            "{value}: counted without the grant: {d}"
+        );
+        assert!(d.contains("Not counted"), "{value}: {d}");
+    }
+    let n = view(&kernel, "secret-faceted", SECRET, &Capability::root()).unwrap();
+    assert_eq!(
+        counts(&n),
+        [
+            ("urn:c".into(), Some("Selects 1 row.".into())),
+            ("urn:d".into(), Some("Selects no rows.".into()))
+        ]
+    );
+}
