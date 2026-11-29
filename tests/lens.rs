@@ -1452,6 +1452,7 @@ fn a_role_the_query_leaves_empty_is_no_hint() {
         rows: &rows,
         edges: &Default::default(),
         home: &Default::default(),
+        selected: &Default::default(),
     };
     let n = ikigai_ui::lens::expand(&template, &fill).unwrap();
     assert_eq!(role(&n.children[0]), Some("danger"));

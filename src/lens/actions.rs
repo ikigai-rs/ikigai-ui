@@ -272,7 +272,22 @@ pub(crate) async fn controls(
     if lens.actions.is_empty() {
         return Ok(Vec::new());
     }
-    let selected = selection.clone();
+    // `selected=` is a set (ledger #3942). A gesture's first term is one IRI, so the form is
+    // filled from it only when the set holds exactly one; with more, the person picks the term
+    // below, and no IRI goes into an action unless the form shows it.
+    let mut selected = selection.clone();
+    let set = match selection.get("selected") {
+        Some(v) => selected_set(v)?,
+        None => Vec::new(),
+    };
+    match set.as_slice() {
+        [one] => {
+            selected.insert("selected".into(), one.clone());
+        }
+        _ => {
+            selected.remove("selected");
+        }
+    }
     for value in selected.values() {
         graph_term(value)?;
     }
@@ -286,8 +301,9 @@ pub(crate) async fn controls(
             field.properties.remove("value");
         }
     }
-    let links: Vec<Json> = selected
-        .values()
+    let links: Vec<Json> = set
+        .iter()
+        .chain(selected.get("target").filter(|t| !set.contains(t)))
         .map(|v| json!({"kind":"link", "properties":{"label":v,"href":home.href(v)}}))
         .collect();
     out.push(

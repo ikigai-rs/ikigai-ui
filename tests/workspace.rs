@@ -19,6 +19,16 @@ use ikigai_ui::workspace::{self, Layout};
 const ITEM: &[u8] = include_bytes!("fixtures/workspace/item.json");
 const WORKSPACE: &str = "urn:iki:ui:workspace:person:urn:person:alice:name:item";
 
+/// A lensed pane's content screen as the workspace composes it: the lens at `resource`, given
+/// the whole selection as its `selected=` set (ledger #3942).
+fn lensed(lens: &str, resource: &str, selected: &str) -> String {
+    let chosen = BTreeMap::from([("selected".to_string(), selected.to_string())]);
+    format!(
+        "urn:iki:ui:screen:name:{}",
+        ikigai_ui::lens::screen_name(lens, resource, &chosen)
+    )
+}
+
 fn kinds<'a>(n: &'a Node, kind: &str, out: &mut Vec<&'a Node>) {
     if n.kind == kind {
         out.push(n);
@@ -170,10 +180,9 @@ fn a_selection_never_writes() {
         .iter()
         .map(|r| text(r, "resource"))
         .collect();
-    assert!(
-        refs.contains(&format!("urn:iki:ui:screen:name:lens:session:resource:{chosen}").as_str())
-    );
-    assert!(refs.contains(&"urn:iki:ui:screen:name:lens:dashboard:resource:urn:iki:ledger:default"));
+    assert!(refs.contains(&lensed("session", chosen, chosen).as_str()));
+    // The pinned pane does not move; it is given the selection to mark (ledger #3942).
+    assert!(refs.contains(&lensed("dashboard", "urn:iki:ledger:default", chosen).as_str()));
 
     // Every form that writes is an edit form (the "Layout" form, each pane's "Pane" menu, ledger
     // #3952, and its Collapse toggle, ledger #3953), posting to the edit Sink: 1 + 4 × (move,
@@ -227,15 +236,9 @@ fn a_selection_never_writes_through_the_face() {
     // The references the face resolved: the following panes at the selection, the pinned one
     // where it was.
     let read = |iri: String| seen.iter().any(|(_, i)| *i == iri);
-    assert!(read(format!(
-        "urn:iki:ui:screen:name:lens:session:resource:{chosen}"
-    )));
-    assert!(read(format!(
-        "urn:iki:ui:screen:name:lens:item:resource:{chosen}"
-    )));
-    assert!(read(
-        "urn:iki:ui:screen:name:lens:dashboard:resource:urn:iki:ledger:default".to_string()
-    ));
+    assert!(read(lensed("session", chosen, chosen)));
+    assert!(read(lensed("item", chosen, chosen)));
+    assert!(read(lensed("dashboard", "urn:iki:ledger:default", chosen)));
     assert_eq!(html.matches("A pane&#39;s content.").count(), 4, "{html}");
 
     // The Layout form, the "Pane" menus' forms (ledger #3952) and the Collapse toggles (ledger
@@ -545,12 +548,17 @@ fn the_workspace_is_an_ordinary_screen() {
         .iter()
         .find(|r| text(r, "label") == "Session")
         .unwrap();
-    let content = "urn:iki:ui:screen:name:lens:session:resource:urn:iki:ledger:default:item:3941";
+    let item = "urn:iki:ledger:default:item:3941";
+    let content = lensed("session", item, item);
     assert_eq!(text(session, "allow"), content);
     assert_eq!(text(all(session, "reference")[0], "resource"), content);
     assert_eq!(
         text(all(session, "link")[0], "href"),
-        "/lens/name/session/resource/urn:iki:ledger:default:item:3941"
+        ikigai_ui::lens::html_href(
+            "session",
+            item,
+            &BTreeMap::from([("selected".to_string(), item.to_string())])
+        )
     );
 
     // The address's selection is over the saved one.
@@ -560,8 +568,8 @@ fn the_workspace_is_an_ordinary_screen() {
         .iter()
         .map(|r| text(r, "resource"))
         .collect();
-    assert!(refs.contains(&"urn:iki:ui:screen:name:lens:trail:resource:urn:x:other"));
-    assert!(refs.contains(&"urn:iki:ui:screen:name:lens:dashboard:resource:urn:iki:ledger:default"));
+    assert!(refs.contains(&lensed("trail", "urn:x:other", "urn:x:other").as_str()));
+    assert!(refs.contains(&lensed("dashboard", "urn:iki:ledger:default", "urn:x:other").as_str()));
 
     // The "Layout" form posts one resize to the edit Sink, with if-version.
     let form = all(&screen, "form").into_iter().last().unwrap();

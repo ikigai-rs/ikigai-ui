@@ -4,7 +4,7 @@
 // paint. It touches only <html> while it runs; everything else waits for htmx's events, which
 // bubble to `document`.
 //
-// It does nine things htmx does not (2 includes riding out a restart: a GET that gets a 502,
+// It does ten things htmx does not (2 includes riding out a restart: a GET that gets a 502,
 // 503 or 504 or no answer is sent again, with backoff, before it is shown; see 2a):
 // 1. The theme (D12). `theme=` in the URL wins and is remembered; with none, a remembered choice
 //    replaces the server's `auto`. A chooser is a real <select name="theme" data-ui-theme> in a
@@ -60,6 +60,14 @@
 //    `move` or `reorder` edit; the layout then rebuilt around the panes' own elements. The
 //    menu's Collapse, Expand, Close and "Open in a new pane", and the "Add pane" form (ledger
 //    #3953), are sent the same way; focus goes to the pane the Sink's answer links back to.
+// 10. Linked selection (ledger #3942): a page that arrives with a selection in its address
+//    (`select.{role}=` on a workspace, `selected=` on a lensed page) says once, politely in
+//    #status, how many of the selection each view holds, from each view's [data-ui-holds]
+//    paragraph (its text says the same on screen, so with no script nothing is lost): "2
+//    selected. Contacts holds 2 of them; Fields holds 1 of them." A view in a pane is named by
+//    its pane. Opening a page with only its saved selection says nothing, and neither does a
+//    swap or a live refetch (D9); a page that arrives with its own sentence ([data-ui-announce])
+//    keeps #status empty, so that sentence is heard once.
 (function () {
   "use strict";
   var KEY = "ikigai-ui:theme";
@@ -1517,5 +1525,57 @@
   });
   document.addEventListener("htmx:load", function (e) {
     ready(e.target);
+  });
+})();
+
+// ---- 10. linked selection (ledger #3942) --------------------------------------------------------
+(function () {
+  "use strict";
+  // "2 selected. Contacts holds 2 of them; Topics holds 1 of them; Board holds none of them."
+  function sentence(root) {
+    var views = root.querySelectorAll("main [data-ui-holds]");
+    if (!views.length) return "";
+    var of = 0;
+    var parts = [];
+    Array.prototype.forEach.call(views, function (p) {
+      var nums = (p.getAttribute("data-ui-holds") || "").split(" ");
+      var n = parseInt(nums[0], 10);
+      var m = parseInt(nums[1], 10);
+      if (!(n >= 0) || !(m > 0)) return;
+      if (m > of) of = m;
+      var pane = p.closest("section.ui-pane[aria-label]");
+      var name = (pane && pane.getAttribute("aria-label")) || p.getAttribute("data-ui-view") || "A view";
+      parts.push(name + " holds " + (n === 0 ? "none" : n) + " of them");
+    });
+    if (!parts.length) return "";
+    return of + " selected. " + parts.join("; ") + ".";
+  }
+  // Whether the address names a selection: a `select.{role}` or `selected` parameter.
+  function addressed() {
+    var names = [];
+    try {
+      new URLSearchParams(window.location.search).forEach(function (v, k) {
+        if (v) names.push(k);
+      });
+    } catch (e) {
+      return false;
+    }
+    return names.some(function (k) {
+      return k === "selected" || k.indexOf("select.") === 0;
+    });
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    if (!addressed() || document.querySelector("main [data-ui-announce]")) return;
+    var text = sentence(document);
+    var area = document.getElementById("status");
+    if (!text || !area) return;
+    // After a frame, so the live region is in the tree before it changes (ledger #3565).
+    window.setTimeout(function () {
+      area.textContent = "";
+      var p = document.createElement("p");
+      p.className = "ui-sr-only";
+      p.textContent = text;
+      area.appendChild(p);
+    }, 100);
   });
 })();

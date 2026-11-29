@@ -21,7 +21,9 @@
 //! carrying [`SPLIT`] (its axis and shares, `row 300 700`), each tabs node a `group` carrying
 //! [`TABS`] (the active pane's key), and each pane a [`crate::region`] labeled with the pane's
 //! label, allowed to read only its content screen and attenuated by its `scopes`, whose child is
-//! a [`crate::reference`] to that screen with the selection put in. A face that does not claim
+//! a [`crate::reference`] to that screen with the selection put in (a lensed pane is also given
+//! the whole selection as its `selected=` set, so every lensed pane marks and counts the same
+//! IRIs, ledger #3942). A face that does not claim
 //! [`HINTS`] drops the hints and keeps the panes in reading order: the linear form.
 //!
 //! ## No authority (decision 10)
@@ -593,6 +595,12 @@ pub fn selection(
 }
 
 /// A pane's content screen with the selection put in, or the role it is still waiting for.
+///
+/// A lensed pane (`lens:{lens}…:resource:{iri}`, any lens but `operations`) is also given the
+/// whole selection as its request-local `selected=` set (ledger #3942): every role's IRI, each
+/// once, after any the pane's own content names. Its renderer marks the rows and nodes that hold
+/// one, and the view says how many of the selection it holds. A pane that follows no role is
+/// given it too, so every lensed view on the screen marks the same selection.
 pub fn content(pane: &Pane, selection: &BTreeMap<String, String>) -> Result<String, String> {
     let mut out = pane.content.clone();
     for role in pane.followed() {
@@ -602,11 +610,38 @@ pub fn content(pane: &Pane, selection: &BTreeMap<String, String>) -> Result<Stri
             out = out.replace(&slot, iri);
         }
     }
-    if out.starts_with("urn:iki:ui:screen:name:") {
-        Ok(out)
-    } else {
-        Ok(format!("urn:iki:ui:screen:name:{out}"))
+    let bare = out
+        .strip_prefix("urn:iki:ui:screen:name:")
+        .unwrap_or(&out)
+        .to_string();
+    let bare = with_selected(&bare, selection);
+    Ok(format!("urn:iki:ui:screen:name:{bare}"))
+}
+
+/// `screen` with the selection's IRIs added to its `selected=` set, when it is a lensed screen
+/// (not the operations lens) and the selection names any; else `screen` as it is.
+fn with_selected(screen: &str, selection: &BTreeMap<String, String>) -> String {
+    if selection.is_empty() {
+        return screen.to_string();
     }
+    let Some(Ok((lens, mut chosen, resource))) = crate::lens::parse_screen(screen) else {
+        return screen.to_string();
+    };
+    if lens == "operations" {
+        return screen.to_string();
+    }
+    let mut set: Vec<&str> = chosen
+        .get("selected")
+        .map(|v| v.split_ascii_whitespace().collect())
+        .unwrap_or_default();
+    for iri in selection.values() {
+        if !set.contains(&iri.as_str()) {
+            set.push(iri);
+        }
+    }
+    let set = set.join(" ");
+    chosen.insert("selected".into(), set);
+    crate::lens::screen_name(&lens, &resource, &chosen)
 }
 
 fn text(name: &str, value: impl Into<String>) -> (String, Value) {
@@ -1111,6 +1146,11 @@ fn alone_href(screen: &str) -> String {
                 return format!("/lens/name/{lens}/resource/{resource}");
             }
         }
+    }
+    // A lensed pane with facets (its `selected=` set among them, ledger #3942) opens as the
+    // same lensed page, its facets in the query.
+    if let Some(Ok((lens, chosen, resource))) = crate::lens::parse_screen(screen) {
+        return crate::lens::html_href(&lens, &resource, &chosen);
     }
     format!("/ui/html:screen:{screen}")
 }

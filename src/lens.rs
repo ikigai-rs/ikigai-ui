@@ -72,6 +72,19 @@
 //!
 //! `{"when":"v","each":...}` includes its template only when the row binds `?v`.
 //!
+//! **Linked selection (ledger #3942).** A lensed screen's request-local `selected=` is a SET of
+//! IRIs ([`selected_set`]: space-separated, at most [`MAX_SELECTED`], each an RDF IRI). The
+//! expansion marks what holds one, in every renderer, the host's included, without the template
+//! saying so: a `link` whose `href` is `{home:?v}` or `{lens:name:?v}` and whose `?v` is selected
+//! says "(selected)" after its label ([`model::SELECTED_WORDS`]) and carries
+//! [`model::SELECTED`]; so does each row instance (`repeat: rows` without `group`, `repeat:
+//! group`, and a hierarchy's node) whose row binds one. The focus is never marked (the view is
+//! about it). The view then says how many of the selection it holds (the focus and what its
+//! answer binds), as a `text` carrying [`HOLDS`]. The words carry the selection; the hint only
+//! repeats it, so color never does. A workspace gives every lensed pane the whole selection
+//! ([`crate::workspace::content`]). The vocabulary gestures' first term is one IRI, filled from
+//! the set only when it holds exactly one.
+//!
 //! In any string, `{?v}` is the row's value of `?v`, `{home:?v}` its home link,
 //! and `{lens:name:?v}` a link to the named lens for the row's IRI. The lens supplies
 //! `{lens}`, `{legend}`, `{focus}`, `{bound}`, and `{shown}`.
@@ -852,6 +865,47 @@ pub struct Fill<'a> {
     pub edges: &'a Rows,
     /// The home mapping.
     pub home: &'a Home,
+    /// The request's selection (ledger #3942): the IRIs a row, a link or a node is marked
+    /// for, never the focus (the view is about it, said in its heading).
+    pub selected: &'a std::collections::BTreeSet<String>,
+}
+
+impl Fill<'_> {
+    /// Whether `value` is one of the selection's IRIs, and not the focus.
+    fn is_selected(&self, value: &str) -> bool {
+        value != self.focus && self.selected.contains(value)
+    }
+
+    /// Whether a row binds any of the selection's IRIs.
+    fn holds(&self, row: &Row) -> bool {
+        !self.selected.is_empty() && row.values().any(|v| self.is_selected(v))
+    }
+}
+
+/// Mark every node in `nodes` as holding the selection ([`model::SELECTED`]).
+fn mark(nodes: &mut [Json]) {
+    for n in nodes {
+        if let Some(o) = n.as_object_mut().filter(|o| o.contains_key("kind")) {
+            let hint = o.entry("hint").or_insert_with(|| json!({}));
+            if let Some(h) = hint.as_object_mut() {
+                h.insert(model::SELECTED.into(), json!("selected"));
+            }
+        }
+    }
+}
+
+/// The variable a link template's `href` links: `{home:?v}` or `{lens:name:?v}`, whole.
+fn linked_var(template: &serde_json::Map<String, Json>) -> Option<&str> {
+    let href = template.get("properties")?.get("href")?.as_str()?;
+    let inner = href.strip_prefix('{')?.strip_suffix('}')?;
+    if inner.contains(['{', '}']) {
+        return None;
+    }
+    inner.strip_prefix("home:?").or_else(|| {
+        inner
+            .strip_prefix("lens:")
+            .and_then(|r| r.split_once(":?").map(|(_, v)| v))
+    })
 }
 
 fn sub(s: &str, fill: &Fill<'_>, row: Option<&Row>) -> String {
@@ -1017,9 +1071,12 @@ fn hierarchy(t: &Json, fill: &Fill<'_>, count: &mut usize) -> Result<Vec<Json>, 
                 result.push(json!({"kind":"list", "properties":{"label":format!("Under {key}")}, "children":nested}));
             }
             *self.count += 1;
-            Ok(vec![
-                json!({"kind":"group", "properties":{"label":key}, "children":result}),
-            ])
+            let mut wrapper =
+                vec![json!({"kind":"group", "properties":{"label":key}, "children":result})];
+            if self.fill.holds(&row) {
+                mark(&mut wrapper);
+            }
+            Ok(wrapper)
         }
     }
     let roots: Vec<String> = nodes
@@ -1065,7 +1122,11 @@ fn hierarchy(t: &Json, fill: &Fill<'_>, count: &mut usize) -> Result<Vec<Json>, 
             for k in &kept {
                 let mut row = nodes[k].clone();
                 row.insert("count".into(), descendants(k, &children).len().to_string());
-                replies.extend(walk(each, fill, Some(&row), &[], tree.count)?);
+                let mut reply = walk(each, fill, Some(&row), &[], tree.count)?;
+                if fill.holds(&row) {
+                    mark(&mut reply);
+                }
+                replies.extend(reply);
             }
             replies.push(json!({"kind":"text", "properties":{"content":format!("{} replies in this answer; collapsed to the first and last replies.", below.len())}}));
             *tree.count += 2;
@@ -1253,6 +1314,13 @@ fn walk(
             {
                 return Err(refuse("renderer", "a repeat passes the lens's bound"));
             }
+            // A row instance (not a group of rows, a column or a cell) that binds a selected IRI
+            // is marked as holding the selection (ledger #3942).
+            let rowwise = match o["repeat"].as_str() {
+                Some("rows") => !o.contains_key("group"),
+                Some("group") => true,
+                _ => false,
+            };
             let mut out = Vec::new();
             for (r, members) in over {
                 let mut metadata = r.clone();
@@ -1261,7 +1329,11 @@ fn walk(
                     "pages".into(),
                     members.len().div_ceil(fill.bound.max(1)).to_string(),
                 );
-                out.extend(walk(each, fill, Some(&metadata), &members, count)?);
+                let mut instance = walk(each, fill, Some(&metadata), &members, count)?;
+                if rowwise && fill.holds(r) {
+                    mark(&mut instance);
+                }
+                out.extend(instance);
             }
             Ok(out)
         }
@@ -1273,7 +1345,22 @@ fn walk(
             }
             if n.contains_key("kind") {
                 *count += 1;
-                Ok(vec![tidy(Json::Object(n))])
+                // A link to a selected IRI says so in its label and carries the mark, so the
+                // words, not a color, say which (ledger #3942).
+                let selected = o.get("kind").and_then(Json::as_str) == Some("link")
+                    && linked_var(o)
+                        .and_then(|v| row.and_then(|r| r.get(v)))
+                        .is_some_and(|v| fill.is_selected(v));
+                let mut n = vec![tidy(Json::Object(n))];
+                if selected {
+                    for key in ["label", "content"] {
+                        if let Some(Json::String(l)) = n[0]["properties"].get_mut(key) {
+                            l.push_str(model::SELECTED_WORDS);
+                        }
+                    }
+                    mark(&mut n);
+                }
+                Ok(n)
             } else {
                 Ok(vec![Json::Object(n)])
             }
@@ -1841,6 +1928,10 @@ pub async fn lensed(
         return actions::operations(inv, resource, chosen).await;
     }
     let lens = read_lens(inv, name).await?;
+    let selected: std::collections::BTreeSet<String> = match chosen.get("selected") {
+        Some(v) => selected_set(v)?.into_iter().collect(),
+        None => Default::default(),
+    };
     let selection: Selection = chosen
         .iter()
         .filter(|(k, _)| matches!(k.as_str(), "selected" | "target"))
@@ -1886,6 +1977,11 @@ pub async fn lensed(
         request = request.with_arg(k.clone(), ArgRef::Inline(v.clone().into_bytes()));
     }
     let mut candidates = std::collections::BTreeSet::new();
+    // The selection's IRIs this view holds: the focus, and any its answer binds.
+    let mut held = std::collections::BTreeSet::new();
+    if selected.contains(resource) {
+        held.insert(resource.to_string());
+    }
     let refused = context
         .as_ref()
         .and_then(|c| context_refusal(c, &lens, resource));
@@ -1950,7 +2046,11 @@ pub async fn lensed(
                     rows: &rows,
                     edges: &edges,
                     home: &home,
+                    selected: &selected,
                 };
+                for row in &rows.rows {
+                    held.extend(row.values().filter(|v| selected.contains(*v)).cloned());
+                }
                 if rows.rows.is_empty() {
                     words_node(format!(
                         "{}: the query found nothing for {resource}.",
@@ -2004,6 +2104,9 @@ pub async fn lensed(
         // for their whole one.
         children.push(json!({"kind": "text", "properties": {"content": c.words()}}));
     }
+    if !selected.is_empty() {
+        children.push(holds_node(&lens.legend, &selected, &held));
+    }
     let view = json!({"kind": "group", "properties": {"label": lens.legend}, "children": children});
     let mut view: Node = serde_json::from_value(view).map_err(|e| refuse("lens", e))?;
     view.children.push(body);
@@ -2012,6 +2115,59 @@ pub async fn lensed(
     );
     model::validate(&view)?;
     Ok(view)
+}
+
+/// The most IRIs one `selected=` set holds (ledger #3942): a workspace's roles, one IRI each
+/// ([`crate::workspace::MAX_ROLES`]).
+pub const MAX_SELECTED: usize = crate::workspace::MAX_ROLES;
+/// A view's sentence of how many of the selection it holds (ledger #3942), value
+/// `{held} {of} {view}`: the html face carries it as `data-ui-holds` and `data-ui-view`, and the shell's script says every
+/// view's count in one `#status` sentence when the page arrives.
+pub const HOLDS: &str = "urn:iki:ui:hint:role:holds";
+
+/// A request-local `selected=` set (ledger #3942): IRIs separated by spaces (as a URL's `+` or
+/// `%20`), each one RDF IRI, at most [`MAX_SELECTED`], in the order given, each once. An empty
+/// value is the empty set.
+pub fn selected_set(value: &str) -> Result<Vec<String>, Error> {
+    let mut out: Vec<String> = Vec::new();
+    for v in value.split_ascii_whitespace() {
+        actions::graph_term(v)?;
+        if !out.iter().any(|o| o == v) {
+            out.push(v.to_string());
+        }
+    }
+    if out.len() > MAX_SELECTED {
+        return Err(refuse(
+            "selected",
+            format!(
+                "{} IRIs are selected; a selection holds at most {MAX_SELECTED}",
+                out.len()
+            ),
+        ));
+    }
+    Ok(out)
+}
+
+/// The words a view says about the selection: how many of it the view holds, and which.
+fn holds_node(
+    legend: &str,
+    selected: &std::collections::BTreeSet<String>,
+    held: &std::collections::BTreeSet<String>,
+) -> Json {
+    let of = selected.len();
+    let n = held.len();
+    let which = if n == 0 {
+        String::new()
+    } else {
+        format!(": {}", held.iter().cloned().collect::<Vec<_>>().join(", "))
+    };
+    // The hint's text is bounded; the view's name in it is cut at a character, never mid one.
+    let mut hint = format!("{n} {of} {legend}");
+    while hint.len() > model::MAX_HINT_BYTES {
+        hint.pop();
+    }
+    json!({"kind": "text", "hint": {HOLDS: hint}, "properties": {"content":
+        format!("{legend} holds {n} of {of} selected{which}.")}})
 }
 
 /// The html face's hint that a checkbox starts checked.
@@ -2949,6 +3105,7 @@ mod tests {
                 rows,
                 edges: &Rows::default(),
                 home: &home,
+                selected: &Default::default(),
             },
         )
         .unwrap()
@@ -3020,6 +3177,7 @@ mod tests {
                 rows: &r,
                 edges: &Rows::default(),
                 home: &home,
+                selected: &Default::default(),
             },
         );
         assert!(matches!(e, Err(Error::InvalidArgument { .. })));
@@ -3034,6 +3192,7 @@ mod tests {
                 rows: &r,
                 edges: &Rows::default(),
                 home: &home,
+                selected: &Default::default(),
             },
         );
         assert!(matches!(e, Err(Error::InvalidArgument { .. })));
