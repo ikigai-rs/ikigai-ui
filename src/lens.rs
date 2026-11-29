@@ -294,9 +294,10 @@ pub const EXAMPLE_LOG: &str = "urn:iki:ui:example:graph:log";
 pub const EXAMPLE_LOG_JSON_LD: &str = include_str!("../assets/lens/log.jsonld");
 
 /// The compiled-in renderers, by name.
-pub const RENDERERS: [(&str, &str); 15] = [
+pub const RENDERERS: [(&str, &str); 16] = [
     ("graph", include_str!("../assets/renderer/graph.json")),
     ("table", include_str!("../assets/renderer/table.json")),
+    ("diff", include_str!("../assets/renderer/diff.json")),
     ("list", include_str!("../assets/renderer/list.json")),
     ("thread", include_str!("../assets/renderer/thread.json")),
     ("board", include_str!("../assets/renderer/board.json")),
@@ -3275,6 +3276,44 @@ mod tests {
             out.insert(0, n.clone());
         }
         out
+    }
+
+    #[test]
+    fn diff_renderer_names_and_marks_each_change() {
+        let r = records(&[
+            json!({"key":"urn:e:1", "change":"Added", "role":"added", "before":"None", "after":"label: new"}),
+            json!({"key":"urn:e:2", "change":"Removed", "role":"removed", "before":"label: old", "after":"None"}),
+            json!({"key":"urn:e:3", "change":"Changed", "role":"changed", "before":"label: old", "after":"label: new"}),
+        ]);
+        let n = render("diff", &r, 10);
+        let table = &all(&n, "table")[0];
+        let header: Vec<_> = table.children[0]
+            .children
+            .iter()
+            .map(|c| c.properties["content"].clone())
+            .collect();
+        assert_eq!(
+            header,
+            ["Key", "Change", "Before", "After"].map(|h| model::Value::Text(h.into()))
+        );
+        let first = &table.children[1].children;
+        assert_eq!(
+            first[0].properties["content"],
+            model::Value::Text("urn:e:1".into())
+        );
+        assert_eq!(
+            first[3].properties["content"],
+            model::Value::Text("label: new".into())
+        );
+        let groups = all(&n, "group");
+        for role in ["added", "removed", "changed"] {
+            assert!(groups.iter().any(|n| model::role(n) == Some(role)));
+        }
+        let words = format!("{:?}", all(&n, "text"));
+        for change in ["Added", "Removed", "Changed"] {
+            assert!(words.contains(change));
+        }
+        model::parse(&serde_json::to_vec(&n).unwrap()).unwrap();
     }
 
     #[test]

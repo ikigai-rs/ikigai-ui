@@ -357,6 +357,21 @@ when the process stops. `demo/tests/door.rs` drives the door end to end.
 
 ## Lenses
 
+A host can compare the same SELECT lens result in two named contexts with
+`context::diff`. Pass the lens result Source request, the viewer's capability, the
+before and after contexts, and a projected variable that uniquely identifies each
+row. It issues each read in its own context and returns SPARQL results JSON, with
+`key`, `change` and `role` columns, the original columns, `before` and `after` as
+readable text (`name: value; ...`), and the complete bindings as JSON text in
+`beforeJson` and `afterJson`. Added, removed and changed rows are named in words.
+The `diff` renderer shows the key first, then the change, before and after, and
+marks the rows. Hosts can parse the
+result with `lens::rows` and render it with `lens::expand` and that renderer.
+Duplicate, unbound or blank-node keys, incompatible result shapes and answers past
+the lens's bound are refused; a query's own LIMIT defines its answer. Projected
+context variables are compared too, so omit them when they are not part of a row's
+meaning.
+
 A lens pairs a read-only SPARQL query with a named renderer template. The templates
 are JSON data, expanded into ordinary core nodes; HTML and GPUI use the same screen,
 radio lens chooser, linked selection, and checkbox facets. Queries still run under
