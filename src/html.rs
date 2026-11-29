@@ -110,9 +110,10 @@ pub const HINT_TEMPLATE_PREFIX: &str = "urn:iki:ui:template:hint:";
 /// one-button form, Restore's describing the sentence the maximized page says, which is
 /// rendered at load as `#ui-said` (not a live change) and marked for the shell's script to move
 /// focus to Restore, so a screen reader says its name, role and the sentence once (ledger
-/// #3953); and a shared workspace's note, marked `data-ui-shared`, and the note of a workspace
-/// the viewer may write neither nor copy, marked `data-ui-write-note` (ledger #3954).
-pub const HINT_TEMPLATES: [crate::Artifact; 15] = [
+/// #3953); a shared workspace's note, marked `data-ui-shared`, and the note of a workspace
+/// the viewer may write neither nor copy, marked `data-ui-write-note` (ledger #3954); and a
+/// view's count of the selection it holds (ledger #3942).
+pub const HINT_TEMPLATES: [crate::Artifact; 16] = [
     crate::Artifact {
         iri: "urn:iki:ui:template:hint:choice-radio",
         id: "ui-template-hint",
@@ -217,6 +218,13 @@ pub const HINT_TEMPLATES: [crate::Artifact; 15] = [
         file: "template/hint/text-write-off.html",
         media_type: crate::HTML,
         bytes: include_bytes!("../assets/template/hint/text-write-off.html"),
+    },
+    crate::Artifact {
+        iri: "urn:iki:ui:template:hint:text-holds",
+        id: "ui-template-hint",
+        file: "template/hint/text-holds.html",
+        media_type: crate::HTML,
+        bytes: include_bytes!("../assets/template/hint/text-holds.html"),
     },
 ];
 
@@ -657,6 +665,8 @@ async fn view(
         // One the viewer may write neither nor copy: its note, the one the shell's script
         // points every structural control at as it disables them.
         "text" if hint_text(node, crate::workspace::WRITE_OFF).is_some() => "text-write-off",
+        // A view's count of the selection it holds (ledger #3942), for the shell's one sentence.
+        "text" if holds(node).is_some() => "text-holds",
         // A read-only form without a Sink resource navigates. Enhancing it with
         // hx-target=this would put the returned page inside the controls alone.
         "form"
@@ -924,6 +934,16 @@ pub fn form_method(node: &Node) -> Result<String, Error> {
     }
 }
 
+/// A view's [`crate::lens::HOLDS`] hint (`{held} {of} {view}`): two numbers, `held <= of`, and
+/// the view's name, else none.
+fn holds(node: &Node) -> Option<(usize, usize, &str)> {
+    let mut parts = hint_text(node, crate::lens::HOLDS)?.splitn(3, ' ');
+    let n = parts.next()?.parse().ok()?;
+    let of = parts.next()?.parse().ok()?;
+    let view = parts.next().unwrap_or_default();
+    (n <= of && of > 0).then_some((n, of, view))
+}
+
 pub(crate) fn property_endpoint() -> AsyncFnEndpoint {
     AsyncFnEndpoint::new(
         "ui-html-property",
@@ -952,6 +972,10 @@ pub(crate) fn property_endpoint() -> AsyncFnEndpoint {
                         .filter(|a| ["row", "column"].contains(a))
                         .map(str::to_string),
                     ("group", "pane-key") => Some(pane_key(node)?.to_string()),
+                    // How many of the selection a view holds, and of how many (ledger #3942):
+                    // two numbers only enter markup.
+                    ("text", "holds") => holds(node).map(|(n, of, _)| format!("{n} {of}")),
+                    ("text", "holds-view") => holds(node).map(|(_, _, view)| view.to_string()),
                     // Collapsed to its header (ledger #3953): a fixed word, never the hint's text.
                     ("group", "collapsed") => Some(
                         if node.hint.contains_key(crate::workspace::COLLAPSED) {
@@ -1120,9 +1144,18 @@ pub(crate) fn child_endpoint() -> AsyncFnEndpoint {
                     // An item's or a row's role (ledger #3521): a class from a fixed set, kept
                     // by [`screen`] only when the descriptor claims the role hints. Its text
                     // says the same, so the class is never the only carrier.
-                    let class = model::role(child)
-                        .map(|r| format!(" class=\"ui-role-{r}\""))
-                        .unwrap_or_default();
+                    // A row that holds the selection (ledger #3942) adds `ui-selected`: its
+                    // text says "(selected)" too.
+                    let classes: Vec<String> = model::role(child)
+                        .map(|r| format!("ui-role-{r}"))
+                        .into_iter()
+                        .chain(model::is_selected(child).then(|| "ui-selected".to_string()))
+                        .collect();
+                    let class = if classes.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" class=\"{}\"", classes.join(" "))
+                    };
                     match node.kind.as_str() {
                         "list" | "nav" => {
                             out.push_str(&format!("<li{class}>"));
