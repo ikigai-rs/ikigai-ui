@@ -110,8 +110,10 @@ pub const HINT_TEMPLATE_PREFIX: &str = "urn:iki:ui:template:hint:";
 /// one-button form, Restore's describing the sentence the maximized page says, which is
 /// rendered at load as `#ui-said` (not a live change) and marked for the shell's script to move
 /// focus to Restore, so a screen reader says its name, role and the sentence once (ledger
-/// #3953).
-pub const HINT_TEMPLATES: [crate::Artifact; 14] = [
+/// #3953); a shared workspace's note, marked `data-ui-shared`, and the note of a workspace
+/// the viewer may write neither nor copy, marked `data-ui-write-note` (ledger #3954); and a
+/// view's count of the selection it holds (ledger #3942).
+pub const HINT_TEMPLATES: [crate::Artifact; 16] = [
     crate::Artifact {
         iri: "urn:iki:ui:template:hint:choice-radio",
         id: "ui-template-hint",
@@ -202,6 +204,20 @@ pub const HINT_TEMPLATES: [crate::Artifact; 14] = [
         file: "template/hint/text-said.html",
         media_type: crate::HTML,
         bytes: include_bytes!("../assets/template/hint/text-said.html"),
+    },
+    crate::Artifact {
+        iri: "urn:iki:ui:template:hint:text-shared",
+        id: "ui-template-hint",
+        file: "template/hint/text-shared.html",
+        media_type: crate::HTML,
+        bytes: include_bytes!("../assets/template/hint/text-shared.html"),
+    },
+    crate::Artifact {
+        iri: "urn:iki:ui:template:hint:text-write-off",
+        id: "ui-template-hint",
+        file: "template/hint/text-write-off.html",
+        media_type: crate::HTML,
+        bytes: include_bytes!("../assets/template/hint/text-write-off.html"),
     },
     crate::Artifact {
         iri: "urn:iki:ui:template:hint:text-holds",
@@ -643,6 +659,12 @@ async fn view(
         }
         "form" if hint_text(node, crate::workspace::TOGGLE).is_some() => "form-toggle",
         "text" if hint_text(node, crate::workspace::SAID).is_some() => "text-said",
+        // A workspace that is not the viewer's to write (ledger #3954): its note, marked
+        // `data-ui-shared` for the shell's script, which then copies before the first change.
+        "text" if hint_text(node, crate::workspace::SHARED).is_some() => "text-shared",
+        // One the viewer may write neither nor copy: its note, the one the shell's script
+        // points every structural control at as it disables them.
+        "text" if hint_text(node, crate::workspace::WRITE_OFF).is_some() => "text-write-off",
         // A view's count of the selection it holds (ledger #3942), for the shell's one sentence.
         "text" if holds(node).is_some() => "text-holds",
         // A read-only form without a Sink resource navigates. Enhancing it with

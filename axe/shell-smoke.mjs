@@ -1273,14 +1273,26 @@ await check("saves go one at a time, in order, each against the version the one 
 });
 
 await check("a refused save puts the layout back and says why once", async (page) => {
-  await workspacePage(page, { status: 409, body: "refused: this workspace changed in another window" });
+  await workspacePage(page, { status: 422, body: "refused: a share is under 50" });
   await mouseDrag(page, await pixels(page, 100), () => page.mouse.up());
   await page.waitForFunction(() => /not saved/.test(document.getElementById("status").textContent), null, { timeout: 3000 });
   const st = await splitState(page);
-  if (st.status !== "The layout was not saved: refused: this workspace changed in another window.") return `#status says ${JSON.stringify(st.status)}`;
+  if (st.status !== "The layout was not saved: refused: a share is under 50.") return `#status says ${JSON.stringify(st.status)}`;
   if (st.now !== 400) return `the splitter stayed at ${st.now}`;
   const field = await page.locator('form input[name="share.0"]').inputValue();
   if (field !== "400") return `the Layout form says ${field}`;
+});
+
+// A save made against a version that is no longer the latest (ledger #3954): a 409, so the
+// splitter goes back, the page shows the latest layout, and #status says the one sentence.
+await check("a save refused as a conflict shows the latest and says so once", async (page) => {
+  await workspacePage(page, { status: 409, body: "This workspace changed in another window. Showing the latest; your last change was not saved." });
+  await mouseDrag(page, await pixels(page, 100), () => page.mouse.up());
+  await page.waitForFunction(() => /another window/.test(document.getElementById("status").textContent), null, { timeout: 5000 });
+  await page.waitForTimeout(300);
+  const st = await splitState(page);
+  if (st.status !== "This workspace changed in another window. Showing the latest; your last change was not saved.") return `#status says ${JSON.stringify(st.status)}`;
+  if (st.now !== 400) return `the splitter stayed at ${st.now}`;
 });
 
 await check("an aria-disabled splitter does nothing", async (page) => {
