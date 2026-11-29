@@ -37,7 +37,9 @@
 //    paths, or empty for its own hx-get) is subscribed, one path= each, on ONE EventSource. A
 //    `cut` sends "ikigai:cut" to the elements that declared one of its `paths`, and a `resync`
 //    sends it to all of them, so a live view says hx-trigger="ikigai:cut" and htmx refetches
-//    it. Its own requests are quiet, like [data-ui-quiet]'s, and focus is kept (4). A cut that
+//    it. Cuts are coalesced per element to at most one refetch per second by default;
+//    data-ui-push-rate sets the minimum interval in milliseconds (0 disables the limit).
+//    It refetches the whole view. Its own requests are quiet, like [data-ui-quiet]'s, and focus is kept (4). A cut that
 //    arrives while the element's request is in flight is not dropped: it is sent again once
 //    that request settles. In flight is tracked on the element itself, from htmx:beforeSend to
 //    htmx:afterRequest, not only by htmx's htmx-request class, which htmx puts on the
@@ -463,6 +465,8 @@
   var pending = [];
   // In flight, kept on the element itself (htmx's htmx-request class goes on the INDICATOR).
   var inFlight = new WeakSet();
+  var rates = new WeakMap();
+  var replacements = new WeakMap();
   var sentBy = new WeakMap();
   var refusalSaid = false;
   // Set at pagehide when a stream was open: if the page comes back from the back-forward cache,
@@ -498,9 +502,38 @@
     var elt = (d.xhr && sentBy.get(d.xhr)) || d.elt;
     if (elt) inFlight["delete"](elt);
   });
+  // Milliseconds between push refetches; invalid values use the one-second default.
+  function interval(el) {
+    var value = el.getAttribute("data-ui-push-rate");
+    return value !== null && /^\d+$/.test(value) && Number.isSafeInteger(Number(value))
+      ? Number(value) : 1000;
+  }
   function cut(el) {
+    var state = rates.get(el);
+    if (!state) { state = { last: -Infinity, timer: null, ready: true }; rates.set(el, state); }
+    if (!state.ready) { hold(el, declared(el)); return; }
+    var delay = state.last + interval(el) - performance.now();
+    if (delay > 0) {
+      hold(el, declared(el));
+      if (state.timer === null) state.timer = window.setTimeout(function () {
+        state.timer = null;
+        flush(null);
+      }, Math.min(delay, 2147483647));
+      return;
+    }
+    state.last = performance.now();
     el.dispatchEvent(new CustomEvent("ikigai:cut"));
   }
+  // An outerHTML swap creates a new element. Carry its clock and any held cut to that
+  // element, but wait for afterSettle before dispatching, when htmx has wired it.
+  document.addEventListener("htmx:afterSwap", function (e) {
+    var old = e.detail && e.detail.xhr && sentBy.get(e.detail.xhr);
+    var next = e.target;
+    if (!old || document.contains(old) || !next.hasAttribute || !next.hasAttribute("data-ui-push")) return;
+    var state = rates.get(old);
+    if (state) { state.ready = false; rates.set(next, state); }
+    replacements.set(old, next);
+  });
   // Every view that declared one of `paths` (every view, for null) is refetched now, or once its
   // request in flight settles. What is held is the VIEW, not its paths: holding paths would
   // send the cut again to every other view on them, whose refetch would hold it again, a loop
@@ -515,7 +548,9 @@
     });
   }
   function hold(el, paths) {
-    for (var i = 0; i < pending.length; i += 1) if (pending[i].el === el) return;
+    for (var i = 0; i < pending.length; i += 1) {
+      if (pending[i].el === el || (rates.get(el) && rates.get(el) === rates.get(pending[i].el))) return;
+    }
     pending.push({ el: el, paths: paths });
   }
   function subscribe() {
@@ -582,6 +617,12 @@
     held.forEach(function (h) {
       if (busy(h.el)) return pending.push(h);
       if (document.contains(h.el)) return cut(h.el);
+      var replacement = replacements.get(h.el);
+      if (replacement && document.contains(replacement)) {
+        if (!settled || (settled !== replacement && settled !== h.el && settled.id !== h.el.id)) return pending.push(h);
+        h.el = replacement;
+        return cut(replacement);
+      }
       if (!h.el.id) {
         // Without an id the replacement cannot be told apart: after a settle, its paths are
         // refetched, which may refetch a neighbor too. Refetching too much is safe.
@@ -601,6 +642,8 @@
     }, 0);
   });
   document.addEventListener("htmx:afterSettle", function (e) {
+    var state = rates.get(e.target);
+    if (state) state.ready = true;
     sweep();
     flush((e.detail && e.detail.target) || null);
     subscribe();
