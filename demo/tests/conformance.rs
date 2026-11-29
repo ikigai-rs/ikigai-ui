@@ -110,6 +110,8 @@ fn conforms() {
         "ui-lens-demo-timeline-query",
         "ui-lens-demo-map",
         "ui-lens-demo-map-query",
+        "ui-lens-demo-session",
+        "ui-lens-demo-session-query",
         "ui-lens-demo-graph",
         "ui-lens-demo-instance",
         // Lenses 4 (ledger #3521).
@@ -372,6 +374,20 @@ fn conforms() {
         .pure("ui-criterion-element")
         .pure("ui-shape-criterion")
         .vocabulary(ikigai_ui::criterion::SHAPE)
+        // Terms used by the fictional trail, declared by ikigai-log's published vocabulary.
+        .vocabulary(
+            r#"@prefix log: <https://ikigai-rs.dev/ns/log#> .
+            @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+            @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+            log:ToolCall a rdfs:Class .
+            log:session a rdf:Property .
+            log:calledTool a rdf:Property .
+            log:outcome a rdf:Property .
+            log:durationMs a rdf:Property .
+            log:argumentsDigest a rdf:Property .
+            log:argumentsText a rdf:Property .
+            log:resultText a rdf:Property ."#,
+        )
         // ikigai-ui's own vocabularies, as its tests/conformance.rs registers them.
         .namespace("urn:iki:ui:token:")
         .namespace("urn:iki:ui:kind:")

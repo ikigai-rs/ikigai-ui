@@ -1,0 +1,15 @@
+{
+  "kind": "group",
+  "properties": {"label": "{legend}"},
+  "children": [
+    {"kind": "text", "properties": {"content": "Recorded tool calls in time order. Prompts and tool results are not shown. Only recorded activity appears here."}},
+    {"kind": "list", "properties": {"label": "Tool calls"}, "children": [
+      {"repeat": "rows", "order": "time", "each": {
+        "kind": "group", "properties": {"label": "Tool call"}, "children": [
+          {"kind": "text", "properties": {"content": "Time: {?time}. Tool: {?tool}. Outcome: {?outcome}. Duration: {?duration} ms. Arguments digest: {?digest}."}}
+        ]
+      }}
+    ]},
+    {"past": "Showing the first {shown} of more calls; the lens's bound is {bound}. Narrow the query for the rest."}
+  ]
+}
