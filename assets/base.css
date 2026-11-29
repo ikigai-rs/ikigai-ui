@@ -128,7 +128,7 @@ ul, ol { margin: 0 0 1rem; padding-left: 1.25rem; }
 li { margin: 0.125rem 0; }
 li > p { margin: 0; }
 nav ul { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; padding: 0; list-style: none; }
-.ui-pane-keys { margin: 0.25rem 0 0; font-size: 0.875rem; } /* the pane keys, shell.js section 10 */
+.ui-pane-keys { margin: -0.5rem 0 1rem; font-size: 0.875rem; } /* the pane keys, shell.js section 10 */
 
 /* --- tables ----------------------------------------------------------------------------- */
 

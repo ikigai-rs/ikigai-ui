@@ -92,7 +92,7 @@ test("Alt+Shift+Arrow Right and Left move between the shown panes' headings, wra
   expect(await focused(page)).toBe("pane-list");
 
   // A focused heading is announced as the pane's heading, inside its named region.
-  await expect(page.getByRole("region", { name: "Contacts" }).getByRole("heading", { name: "Contacts" })).toBeFocused();
+  await expect(page.getByRole("region", { name: "Contacts", exact: true }).getByRole("heading", { name: "Contacts", exact: true, level: 2 })).toBeFocused();
   expect(await status(page), "nothing said in #status").toBe("");
   expect(posts, "nothing sent").toEqual([]);
   expect(page.url(), "the address is unchanged").toBe(url);
