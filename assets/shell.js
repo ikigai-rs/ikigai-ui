@@ -62,6 +62,15 @@
 //    #3953), are sent the same way; focus goes to the pane the Sink's answer links back to.
 // 10. Keyboard movement between panes (ledger #3956): Alt+Shift+Arrow Right and Left move focus to
 //    the next and the previous pane's heading, as the "Panes" list says.
+// 11. Linked selection (ledger #3942): a page that arrives with a selection in its address
+//    (`select.{role}=` on a workspace, `selected=` on a lensed page) says once, politely in
+//    #status, how many of the selection each view holds, from each view's [data-ui-holds]
+//    paragraph (its text says the same on screen, so with no script nothing is lost): "2
+//    selected. Contacts holds 2 of them; Fields holds 1 of them." A view in a pane is named by
+//    its pane; a pane is given only the roles it follows, so views given sets of different
+//    sizes each say their own ("Fields holds 2 of its 2 selected"). Opening a page with only its saved selection says nothing, and neither does a
+//    swap or a live refetch (D9); a page that arrives with its own sentence ([data-ui-announce])
+//    keeps #status empty, so that sentence is heard once.
 (function () {
   "use strict";
   var KEY = "ikigai-ui:theme";
@@ -1617,4 +1626,62 @@
   document.addEventListener("DOMContentLoaded", ready);
   // A rebuilt workspace (section 9) or a swapped-in one is a new list.
   document.addEventListener("htmx:load", ready);
+})();
+
+// ---- 11. linked selection (ledger #3942) --------------------------------------------------------
+(function () {
+  "use strict";
+  // "2 selected. Contacts holds 2 of them; Topics holds 1 of them; Board holds none of them."
+  // On a workspace each pane is given only the roles it follows, so when the views were given
+  // sets of different sizes each says its own: "Fields holds 2 of its 2 selected; Trail holds
+  // none of its 1 selected."
+  function sentence(root) {
+    var views = root.querySelectorAll("main [data-ui-holds]");
+    if (!views.length) return "";
+    var counted = [];
+    Array.prototype.forEach.call(views, function (p) {
+      var nums = (p.getAttribute("data-ui-holds") || "").split(" ");
+      var n = parseInt(nums[0], 10);
+      var m = parseInt(nums[1], 10);
+      if (!(n >= 0) || !(m > 0)) return;
+      var pane = p.closest("section.ui-pane[aria-label]");
+      var name = (pane && pane.getAttribute("aria-label")) || p.getAttribute("data-ui-view") || "A view";
+      counted.push({ name: name, n: n === 0 ? "none" : String(n), m: m });
+    });
+    if (!counted.length) return "";
+    var of = counted[0].m;
+    var same = counted.every(function (c) { return c.m === of; });
+    var parts = counted.map(function (c) {
+      return c.name + " holds " + c.n + (same ? " of them" : " of its " + c.m + " selected");
+    });
+    return (same ? of + " selected. " : "") + parts.join("; ") + ".";
+  }
+  // Whether the address names a selection: a `select.{role}` or `selected` parameter.
+  function addressed() {
+    var names = [];
+    try {
+      new URLSearchParams(window.location.search).forEach(function (v, k) {
+        if (v) names.push(k);
+      });
+    } catch (e) {
+      return false;
+    }
+    return names.some(function (k) {
+      return k === "selected" || k.indexOf("select.") === 0;
+    });
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    if (!addressed() || document.querySelector("main [data-ui-announce]")) return;
+    var text = sentence(document);
+    var area = document.getElementById("status");
+    if (!text || !area) return;
+    // After a frame, so the live region is in the tree before it changes (ledger #3565).
+    window.setTimeout(function () {
+      area.textContent = "";
+      var p = document.createElement("p");
+      p.className = "ui-sr-only";
+      p.textContent = text;
+      area.appendChild(p);
+    }, 100);
+  });
 })();
