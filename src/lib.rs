@@ -1335,7 +1335,9 @@ pub fn pages(family: &str, base: &str) -> Result<Alias, PagesError> {
 /// `hx-get`. It subscribes with one `path=` per path; a `cut` event's `paths` are matched to
 /// the elements that declared them, and a `resync` matches all of them. A matched element is
 /// sent the `ikigai:cut` event, so it declares `hx-trigger="ikigai:cut"` (with `hx-swap` as its
-/// answer needs, often `outerHTML`). Its own requests are quiet (no status message, no note,
+/// answer needs, often `outerHTML`). Cuts are coalesced per element to one whole-view refetch
+/// per second by default; `data-ui-push-rate` sets the minimum interval in milliseconds (0
+/// disables the limit). Keep that attribute on an `outerHTML` replacement. Its own requests are quiet (no status message, no note,
 /// so nothing stacks), and focus is kept: a swap that took the focused element gives focus to
 /// the element with the same id. The subscription follows the page: after every swap the
 /// script re-reads the declared paths and reopens the stream when they changed. With no push

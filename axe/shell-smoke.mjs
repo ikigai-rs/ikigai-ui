@@ -649,6 +649,39 @@ await check("a live view subscribes to what it shows, and only its own cut refet
   if (where !== "elsewhere") return `focus moved to ${where}`;
 });
 
+await check("a burst of cuts is coalesced across whole-view swaps", async (page) => {
+  await page.goto(live);
+  if (!(await subscribed(["/_live/count"]))) return "no stream";
+  site.live.views.rate = { push: "/_live/count" };
+  site.live.reads.rate = 0;
+  await add(page, '<div id="rate" hx-get="/_live/view/rate" hx-trigger="ikigai:cut" hx-swap="outerHTML" data-ui-push="/_live/count">rate 0</div>');
+  site.push.cut(["/_live/count"]);
+  await page.waitForFunction(() => document.querySelector("#rate").textContent === "rate 1");
+  await page.waitForTimeout(100);
+  site.push.cut(["/_live/count"]);
+  site.push.cut(["/_live/count"]);
+  await page.waitForTimeout(350);
+  if (site.live.reads.rate !== 1) return `burst made ${site.live.reads.rate} reads within one second`;
+  await page.waitForFunction(() => document.querySelector("#rate").textContent === "rate 2", null, { timeout: 3000 });
+  await page.waitForTimeout(200);
+  if (site.live.reads.rate !== 2) return `burst made ${site.live.reads.rate} reads`;
+});
+
+await check("each live view can choose its own refetch interval", async (page) => {
+  await page.goto(live);
+  if (!(await subscribed(["/_live/count"]))) return "no stream";
+  site.live.views.fast = { push: "/_live/count", attrs: 'data-ui-push-rate="0"' };
+  site.live.reads.fast = 0;
+  await add(page, '<div id="fast" hx-get="/_live/view/fast" hx-trigger="ikigai:cut" hx-swap="outerHTML" data-ui-push="/_live/count" data-ui-push-rate="0">fast 0</div>');
+  const before = site.live.count;
+  site.push.cut(["/_live/count"]);
+  await page.waitForFunction(() => document.querySelector("#fast").textContent === "fast 1");
+  await page.waitForTimeout(100);
+  site.push.cut(["/_live/count"]);
+  await page.waitForFunction(() => document.querySelector("#fast").textContent === "fast 2", null, { timeout: 600 });
+  if (site.live.count - before !== 1) return "the default-rate neighbor did not keep its own interval";
+});
+
 await check("focus inside a live view is kept across its refetch", async (page) => {
   await page.goto(live);
   if (!(await subscribed(["/_live/count"]))) return "no stream";
@@ -725,8 +758,9 @@ for (const [name, indicator] of [["self", ""], ["elsewhere", 'hx-indicator="#spi
     site.push.cut(["/_live/count"]);
     await page.waitForTimeout(300);
     // The neighbor on the same path takes that cut once; a held cut never loops through it.
-    const neighbor = site.live.count - counted;
     site.live.release(id);
+    if (await until(() => site.live.count > counted, "x")) return "the neighbor did not refetch";
+    const neighbor = site.live.count - counted;
     if (neighbor !== 1) return `the neighbor view refetched ${neighbor} times for one cut`;
     if (await until(() => site.live.reads[id] >= 2, "x")) return `the held cut was dropped: ${site.live.reads[id]} read(s)`;
   });

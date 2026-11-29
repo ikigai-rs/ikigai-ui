@@ -189,7 +189,11 @@ cli door's path), and a view that says what it shows refetches itself on a cut:
 
 `data-ui-push` holds the paths the view shows (empty: its own `hx-get`). The shell script opens
 one `EventSource` for every such view on the page, sends `ikigai:cut` to the views a cut's
-`paths` name (all of them on a `resync`), keeps the refetch quiet and keeps focus. A cut that
+`paths` name (all of them on a `resync`), keeps the refetch quiet and keeps focus. Each view
+refetches at most once per second by default, coalescing cuts into a trailing whole-view refetch.
+Set `data-ui-push-rate` to a non-negative integer number of milliseconds to choose another
+minimum interval (0 disables the limit); invalid values use the default. Keep that attribute on
+the replacement when using `outerHTML`. A cut that
 lands while a view's own request is in flight is sent again once it settles (tracked on the
 view, so an `hx-indicator` elsewhere does not hide it); a view that swaps `outerHTML` wants an
 `id`, which is how its replacement is found. When a swap changes the declared paths the stream
