@@ -553,13 +553,25 @@ screen (SC 1.3.2).
   goes to, `a[data-ui-focus-pane]`. With no script, the same answer is the page the form
   returns to, and its link goes back to the workspace or on to the copy.
 
-  The workspace screen says, before anything is changed, when the viewer's capability does not
-  satisfy the owner's write (`workspace::compose_viewed`): a note under the heading marked
-  `data-ui-shared`, and no "Revert to version {m}". The shell's script then calls `:copy`
-  FIRST and sends the edit to the copy's `:edit` with `if-version=1`; the owner's `:edit` is
-  never called. A viewer whose write lapses (the session's `writeSeconds` reaching 0) has the
-  workspace's structural controls marked `data-ui-write` by the shell and disabled, with one
-  note under the heading; Maximize, the tabs and the pane list still work.
+  The workspace screen decides, before anything is changed, what the viewer may write
+  (`workspace::Viewer`, `workspace::compose_viewed`):
+
+  | The caller's capability | The page |
+  |---|---|
+  | satisfies the owner's write | the owner's: every control, "Revert to version {m}" and "Save as" |
+  | lacks the owner's write, and `:copy` is offered: its contract (a `Meta`, answered by the kernel from the description, so nothing is copied) declares a `Sink` whose every required scope the caller holds | shared: a note under the heading marked `data-ui-shared` (`workspace::SHARED_NOTE`), no "Revert to version {m}" |
+  | lacks both (no `:copy` bound, or one the caller cannot invoke, as when the viewer's OWN write has lapsed) | write-off: a note under the heading marked `data-ui-write-note` (`workspace::WRITE_OFF_NOTE`), neither Revert nor "Save as"; never marked shared |
+
+  On a shared page the shell's script calls `:copy` FIRST and sends the edit to the copy's
+  `:edit` with `if-version=1`; every later edit (a resize queued while the copy was in flight
+  too) reads its form when its turn comes, so it goes to the copy's `:edit`. A shared page
+  with no copy form refuses a change in `#status` ("…: this workspace is not yours, and this
+  page offers no copy of it to save the change in.") and posts nothing. The owner's `:edit`
+  is never called. On a write-off page the shell disables the structural controls from the
+  start, each pointing at that note. A viewer whose write lapses later (the session's
+  `writeSeconds` reaching 0) has the workspace's structural controls marked `data-ui-write`
+  by the shell and disabled, with one note under the heading; Maximize, the tabs and the pane
+  list still work.
 - **Cost.** One version per gesture is many versions a day for a busy person. Decision 4 has the
   store keep them all. This should be measured on the first target before anyone adds coalescing,
   and coalescing, if it is wanted, is the host store's choice, not the edit's.

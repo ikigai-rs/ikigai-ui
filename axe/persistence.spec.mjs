@@ -23,6 +23,14 @@
 //    aria-disabled and moves neither by key nor by drag, a pane's heading drags nothing, the
 //    Collapse toggle and the "Pane" menu do nothing, one note under the heading says why, and
 //    no edit is POSTed. Maximize and the tabs still work. Axe there too.
+// 8. Alice's workspace, a second resize queued while the copy the first one makes is still in
+//    flight: both edits go to the COPY's edit Sink (the Layout form read when each edit's turn
+//    comes, never the one captured when it was queued), Alice's is never posted to.
+// 9. Alice's workspace on a page that offers no copy: a change is refused, said once, and
+//    nothing is POSTed (the owner's edit Sink is never called).
+// 10. A page composed with the write-off note (a viewer who may write neither the workspace
+//    nor a copy of it): its structural controls are disabled from the start, pointing at that
+//    note, and nothing is POSTed.
 import { test, expect } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
 
@@ -40,6 +48,8 @@ const MODES = [
 ];
 const CHANGED = "This workspace changed in another window. Showing the latest; your last change was not saved.";
 const SHARED_NOTE = "This workspace is shared with you, not yours to change. Your first change makes your own copy and is saved there; this one stays as it is.";
+const NO_COPY = "this workspace is not yours, and this page offers no copy of it to save the change in";
+const WRITE_OFF_NOTE = "This session cannot change this workspace or save a copy of it: it does not hold the write. Sign in with write access to make changes; you can still read.";
 const WRITE_NEVER = "This session cannot write: its sign-in only reads. Sign in with write access to make changes.";
 
 async function revert(request) {
@@ -226,6 +236,112 @@ test("someone else's workspace: the first change makes your own copy, said once;
   await expect.poll(() => status(page), { timeout: 10000 }).toEqual(["Expanded Contacts."]);
   expect(edits).toEqual(["copy", "edit", "edit"]);
   expect((await latest(request, SHARED)).version).toBe(alice.version);
+  expect(errors).toEqual([]);
+});
+
+test("someone else's workspace: a resize queued while the copy is in flight goes to the copy, never to theirs", async ({ page, request }) => {
+  const posted = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST") posted.push(decodeURIComponent(r.url()));
+  });
+  // The copy held until the second resize is queued behind it.
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  let copying = false;
+  await page.route((url) => decodeURIComponent(url.pathname).endsWith(SHARED + ":copy"), async (route) => {
+    copying = true;
+    await held;
+    await route.continue();
+  });
+  const { errors, edits } = await open(page, "/workspace/" + SHARED);
+  const alice = await latest(request, SHARED);
+  const sep = splitter(page);
+  await expect(sep).toHaveAttribute("aria-valuenow", "400");
+  await sep.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => copying, { timeout: 10000 }).toBe(true);
+  // The second resize, on the page as it was, queued (a second after its key) behind the copy.
+  await page.keyboard.press("ArrowRight");
+  await expect(sep).toHaveAttribute("aria-valuenow", "420");
+  await page.waitForTimeout(1500);
+  expect(edits).toEqual(["copy"]);
+  release();
+  await page.waitForURL(/name:alice-s-contacts-copy(-\d+)?$/, { timeout: 30000 });
+  const copy = decodeURIComponent(new URL(page.url()).pathname).replace(/^\/workspace\//, "");
+  await expect.poll(() => edits, { timeout: 30000 }).toEqual(["copy", "edit", "edit"]);
+  // Each edit to the copy's edit Sink; nothing to Alice's.
+  const sent = posted.filter((u) => /:edit$/.test(u));
+  expect(sent.length).toBe(2);
+  for (const u of sent) expect(u.endsWith(copy + ":edit"), u).toBe(true);
+  expect(posted.some((u) => u.endsWith(SHARED + ":edit"))).toBe(false);
+  // The copy: version 1 the copy, 2 the first resize, 3 the second; shown as saved.
+  await expect.poll(async () => (await latest(request, copy)).version, { timeout: 10000 }).toBe(3);
+  expect((await latest(request, copy)).atom.layout.children[0].share).toBe(420);
+  await expect(splitter(page)).toHaveAttribute("aria-valuenow", "420");
+  await expect(page.locator("main p[data-ui-not-saved]")).toHaveCount(0);
+  const after = await latest(request, SHARED);
+  expect(after.version).toBe(alice.version);
+  expect(after.atom).toEqual(alice.atom);
+  expect(errors).toEqual([]);
+});
+
+test("someone else's workspace with no copy offered: a change is refused, said once, never posted", async ({ page, request }) => {
+  await page.route((url) => decodeURIComponent(url.pathname) === "/workspace/" + SHARED, async (route) => {
+    const response = await route.fetch();
+    // The page as a host that offers no copy Sink would compose it: no "Save as" form.
+    const body = (await response.text()).replace(/<form[^>]*action="[^"]*%3Acopy"[\s\S]*?<\/form>/, "");
+    await route.fulfill({ response, body });
+  });
+  const { errors, edits } = await open(page, "/workspace/" + SHARED);
+  const alice = await latest(request, SHARED);
+  await expect(page.locator("main p[data-ui-shared]")).toHaveText(SHARED_NOTE);
+  await expect(page.locator('main form input[name="label"]')).toHaveCount(0);
+  await page.locator("#pane-list > form.ui-pane-toggle > button[aria-expanded]").click();
+  await expect.poll(() => status(page), { timeout: 10000 }).toEqual([`The layout was not changed: ${NO_COPY}.`]);
+  await expect(page.locator("main p[data-ui-not-saved]")).toHaveText("Not saved");
+  await expect(page.locator("#pane-list")).toHaveAttribute("data-ui-collapsed", "false");
+  // A resize: put back, said, not sent.
+  const sep = splitter(page);
+  await sep.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => status(page), { timeout: 10000 }).toEqual([`The layout was not saved: ${NO_COPY}.`]);
+  await expect(sep).toHaveAttribute("aria-valuenow", "400");
+  await page.waitForTimeout(500);
+  expect(edits, "nothing posted").toEqual([]);
+  expect(page.url()).toContain(encodeURIComponent(SHARED).replace(/%3A/gi, ":"));
+  expect((await latest(request, SHARED)).version).toBe(alice.version);
+  expect(errors).toEqual([]);
+});
+
+test("a page composed with the write-off note: the controls disabled from the start, nothing sent", async ({ page, request }) => {
+  await page.route((url) => url.pathname === PATH, async (route) => {
+    const response = await route.fetch();
+    // As the workspace screen composes it for a viewer with neither the write nor the copy.
+    const body = (await response.text()).replace(
+      /(<section class="ui-group"[^>]*><h1>[^<]*<\/h1>)/,
+      `$1<p class="ui-note" data-ui-write-note id="ui-write-note-0">${WRITE_OFF_NOTE}</p>`,
+    );
+    await route.fulfill({ response, body });
+  });
+  const before = await latest(request);
+  const { errors, edits } = await open(page);
+  const sep = splitter(page);
+  await expect(sep).toHaveAttribute("aria-disabled", "true", { timeout: 10000 });
+  const note = page.locator("main p[data-ui-write-note]");
+  await expect(note).toHaveCount(1);
+  await expect(note).toHaveText(WRITE_OFF_NOTE);
+  expect((await sep.getAttribute("aria-describedby")) || "").toContain("ui-write-note-0");
+  await sep.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(sep).toHaveAttribute("aria-valuenow", "400");
+  const toggle = page.locator("#pane-list > form.ui-pane-toggle > button[aria-expanded]");
+  await expect(toggle).toHaveAttribute("aria-disabled", "true");
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(1500);
+  expect(edits, "no edit sent").toEqual([]);
+  expect((await latest(request)).version, "nothing written").toBe(before.version);
+  await axe(page, "a workspace composed with the write-off note");
   expect(errors).toEqual([]);
 });
 

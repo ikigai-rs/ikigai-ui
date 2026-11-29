@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use common::lens_actions::{issue, operations_host, CALL, INVOKE};
 use futures::executor::block_on;
 use ikigai_core::{
-    ArgRef, Capability, Description, EndpointSpace, Error, Exact, FnEndpoint, Invocation, Iri,
-    Kernel, ReprType, Representation, Request, UriTemplate, Verb,
+    ActionSpec, ArgRef, Capability, Description, EndpointSpace, Error, Exact, FnEndpoint,
+    Invocation, Iri, Kernel, ReprType, Representation, Request, UriTemplate, Verb,
 };
 use ikigai_ui::lens::actions;
 use ikigai_ui::model::{self, Hint, Node, Value};
@@ -18,6 +18,9 @@ use ikigai_ui::workspace::{self, Layout};
 
 const ITEM: &[u8] = include_bytes!("fixtures/workspace/item.json");
 const WORKSPACE: &str = "urn:iki:ui:workspace:person:urn:person:alice:name:item";
+/// The test viewer's (Bob's) own write: what the hosts' copy Sink requires, as a copy is
+/// written in the caller's own partition (ledger #3954).
+const VIEWER_WRITE: &str = "urn:cap:ui:workspace:write:person:urn:person:bob";
 
 fn kinds<'a>(n: &'a Node, kind: &str, out: &mut Vec<&'a Node>) {
     if n.kind == kind {
@@ -91,7 +94,25 @@ fn recorder(id: &'static str, seen: Seen, body: Vec<u8>, media: &'static str) ->
     )
 }
 
+/// `{WORKSPACE}:copy` (ledger #3954): a Sink requiring `write`, which answers nothing (the
+/// screen asks only its contract, a `Meta` the kernel answers from the description).
+fn copy_sink(write: &str) -> FnEndpoint {
+    FnEndpoint::new("copy", |_: &Invocation<'_>| {
+        Err(Error::Denied("this test copies nothing".into()))
+    })
+    .with_description(
+        Description::new("copy")
+            .title("copy")
+            .summary("Copies a workspace into the caller's own partition.")
+            .verb(Verb::Sink)
+            .verb(Verb::Meta)
+            .action(ActionSpec::new(Verb::Sink).requires(write.to_string()))
+            .output("text/html"),
+    )
+}
+
 fn workspace_host() -> (Kernel, Seen) {
+    let copy_write = VIEWER_WRITE;
     let seen = Seen::default();
     let pane = serde_json::to_vec(&serde_json::json!({
         "kind": "text", "properties": {"content": "A pane's content."}
@@ -103,6 +124,10 @@ fn workspace_host() -> (Kernel, Seen) {
             recorder("atom", seen.clone(), ITEM.to_vec(), "application/json"),
         )
         .bind(
+            Exact::new(workspace::copy(WORKSPACE)),
+            copy_sink(copy_write),
+        )
+        .bind(
             UriTemplate::parse("urn:iki:ui:screen:name:lens:{rest}").unwrap(),
             recorder("panes", seen.clone(), pane, model::MEDIA_TYPE),
         );
@@ -112,6 +137,11 @@ fn workspace_host() -> (Kernel, Seen) {
 /// [`workspace_host`] with its spaces AHEAD of ikigai-ui's, so the panes' lensed screens are
 /// the recorder's and not ikigai-ui's lensed door: the face's reads of them are seen.
 fn face_host() -> (Kernel, Seen) {
+    face_host_copying(VIEWER_WRITE)
+}
+
+/// [`face_host`] whose copy Sink requires `copy_write`.
+fn face_host_copying(copy_write: &str) -> (Kernel, Seen) {
     let seen = Seen::default();
     let pane = serde_json::to_vec(&serde_json::json!({
         "kind": "text", "properties": {"content": "A pane's content."}
@@ -121,6 +151,10 @@ fn face_host() -> (Kernel, Seen) {
         .bind(
             Exact::new(WORKSPACE),
             recorder("atom", seen.clone(), ITEM.to_vec(), "application/json"),
+        )
+        .bind(
+            Exact::new(workspace::copy(WORKSPACE)),
+            copy_sink(copy_write),
         )
         .bind(
             UriTemplate::parse("urn:iki:ui:screen:name:lens:{rest}").unwrap(),
@@ -144,7 +178,10 @@ fn workspace_screen(kernel: &Kernel, select: &[(&str, &str)]) -> Result<Node, Er
             ArgRef::Inline(iri.as_bytes().to_vec()),
         );
     }
-    let rep = block_on(kernel.issue(request, &Capability::scoped(["urn:cap:test:read"])))?;
+    let rep = block_on(kernel.issue(
+        request,
+        &Capability::scoped(["urn:cap:test:read", VIEWER_WRITE]),
+    ))?;
     model::parse(&rep.bytes)
 }
 
@@ -1812,8 +1849,16 @@ fn the_workspace_offers_revert_and_save_as() {
 #[test]
 fn a_shared_workspace_says_so_before_the_first_change() {
     let ws = workspace::validate(ITEM).unwrap();
-    let shared =
-        workspace::compose_viewed(&ws, WORKSPACE, 12, &BTreeMap::new(), None, &[], true).unwrap();
+    let shared = workspace::compose_viewed(
+        &ws,
+        WORKSPACE,
+        12,
+        &BTreeMap::new(),
+        None,
+        &[],
+        workspace::Viewer::Shared,
+    )
+    .unwrap();
     model::validate(&shared).unwrap();
     assert_eq!(shared.children[0].kind, "heading");
     let note = &shared.children[1];
@@ -1830,8 +1875,16 @@ fn a_shared_workspace_says_so_before_the_first_change() {
     assert!(forms
         .iter()
         .any(|f| text(f, "resource") == workspace::edit(WORKSPACE)));
-    let own =
-        workspace::compose_viewed(&ws, WORKSPACE, 12, &BTreeMap::new(), None, &[], false).unwrap();
+    let own = workspace::compose_viewed(
+        &ws,
+        WORKSPACE,
+        12,
+        &BTreeMap::new(),
+        None,
+        &[],
+        workspace::Viewer::Owner,
+    )
+    .unwrap();
     assert!(all(&own, "text")
         .iter()
         .all(|t| !t.hint.contains_key(workspace::SHARED)));
@@ -1840,14 +1893,19 @@ fn a_shared_workspace_says_so_before_the_first_change() {
         "urn:cap:ui:workspace:write:person:urn:person:alice"
     );
 
-    // Through the face, under a capability without the owner's write: the note, marked.
+    // Through the face, under a capability without the owner's write and with the copy
+    // Sink's (the viewer's own): the note, marked.
     let (kernel, _) = face_host();
     let face = format!(
         "urn:iki:ui:html:screen:{}",
         workspace::face_name(WORKSPACE, &BTreeMap::new())
     );
     let request = Request::new(Verb::Source, Iri::parse(face.as_str()).unwrap());
-    let rep = block_on(kernel.issue(request, &Capability::scoped(["urn:cap:test:read"]))).unwrap();
+    let rep = block_on(kernel.issue(
+        request,
+        &Capability::scoped(["urn:cap:test:read", VIEWER_WRITE]),
+    ))
+    .unwrap();
     let html = String::from_utf8(rep.bytes).unwrap();
     assert!(
         html.contains(&format!(
@@ -1856,4 +1914,94 @@ fn a_shared_workspace_says_so_before_the_first_change() {
         )),
         "{html}"
     );
+}
+
+/// A viewer whose OWN write has lapsed (re-review of #110): Alice, on her own workspace, with
+/// neither her write nor what the copy Sink requires (her write too: a copy is written in the
+/// caller's partition). The page is not marked shared, which would have the shell's script
+/// copy; it says the write-off note under the heading (`data-ui-write-note`, which the script
+/// points every structural control at as it disables them), and offers neither Revert nor
+/// "Save as". With the copy Sink unbound, the same.
+#[test]
+fn a_viewer_whose_own_write_has_lapsed_sees_the_write_off_note_not_shared() {
+    let alice = workspace::write_scope("urn:person:alice");
+    let face = format!(
+        "urn:iki:ui:html:screen:{}",
+        workspace::face_name(WORKSPACE, &BTreeMap::new())
+    );
+    let lapsed = Capability::scoped(["urn:cap:test:read"]);
+    let (kernel, seen) = face_host_copying(&alice);
+    let request = Request::new(Verb::Source, Iri::parse(face.as_str()).unwrap());
+    let html = String::from_utf8(block_on(kernel.issue(request, &lapsed)).unwrap().bytes).unwrap();
+    assert!(!html.contains("data-ui-shared"), "{html}");
+    assert!(
+        html.contains(&format!(
+            "<h1>Item 3941</h1><p class=\"ui-note\" data-ui-write-note id=\"ui-write-note-0\">{}</p>",
+            workspace::WRITE_OFF_NOTE
+        )),
+        "{html}"
+    );
+    assert!(
+        !html.contains(">Save as a new workspace</button>"),
+        "{html}"
+    );
+    assert!(!html.contains(">Revert to version"), "{html}");
+    // Asking whether the copy is offered copied nothing: only reads entered an endpoint.
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .all(|(verb, _)| *verb == Verb::Source),
+        "{seen:?}"
+    );
+
+    // Her write back: her own page, with neither note, and its "Save as".
+    let (kernel, _) = face_host_copying(&alice);
+    let request = Request::new(Verb::Source, Iri::parse(face.as_str()).unwrap());
+    let cap = Capability::scoped(["urn:cap:test:read", alice.as_str()]);
+    let html = String::from_utf8(block_on(kernel.issue(request, &cap)).unwrap().bytes).unwrap();
+    assert!(!html.contains("data-ui-shared"), "{html}");
+    assert!(!html.contains("data-ui-write-note"), "{html}");
+    assert!(html.contains(">Save as a new workspace</button>"), "{html}");
+
+    // A host that binds no copy Sink: nothing to copy into, so the write-off note too.
+    let (kernel, _) = workspace_host_without_copy();
+    let request = Request::new(
+        Verb::Source,
+        Iri::parse(workspace::screen(WORKSPACE)).unwrap(),
+    );
+    let node = model::parse(
+        &block_on(kernel.issue(
+            request,
+            &Capability::scoped(["urn:cap:test:read", VIEWER_WRITE]),
+        ))
+        .unwrap()
+        .bytes,
+    )
+    .unwrap();
+    let note = &node.children[1];
+    assert_eq!(text(note, "content"), workspace::WRITE_OFF_NOTE);
+    assert!(note.hint.contains_key(workspace::WRITE_OFF));
+    assert!(all(&node, "form")
+        .iter()
+        .all(|f| text(f, "resource") != workspace::copy(WORKSPACE)));
+}
+
+/// [`workspace_host`] with no copy Sink bound.
+fn workspace_host_without_copy() -> (Kernel, Seen) {
+    let seen = Seen::default();
+    let pane = serde_json::to_vec(&serde_json::json!({
+        "kind": "text", "properties": {"content": "A pane's content."}
+    }))
+    .unwrap();
+    let space = EndpointSpace::new()
+        .bind(
+            Exact::new(WORKSPACE),
+            recorder("atom", seen.clone(), ITEM.to_vec(), "application/json"),
+        )
+        .bind(
+            UriTemplate::parse("urn:iki:ui:screen:name:lens:{rest}").unwrap(),
+            recorder("panes", seen.clone(), pane, model::MEDIA_TYPE),
+        );
+    (common::host_with(None, vec![Arc::new(space)]), seen)
 }

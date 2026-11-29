@@ -767,8 +767,21 @@
         // No answer, or not JSON: the host reports nothing, so nothing changes.
       });
   }
-  document.addEventListener("DOMContentLoaded", readSession);
+  // A page composed for a viewer who may write neither the workspace nor a copy of it (ledger
+  // #3954, section 5A "A viewer who cannot write") says so in its own note, under the heading
+  // (p[data-ui-write-note]): write is off from the start, that note the one every structural
+  // control points at.
+  function composedOff(scope) {
+    if (writeOff || !scope || !scope.querySelector) return;
+    var p = scope.querySelector("p[data-ui-write-note]");
+    if (p && p.textContent) lapse(p.textContent);
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    composedOff(document);
+    readSession();
+  });
   document.addEventListener("htmx:load", function (e) {
+    composedOff(e.target);
     markWrite(e.target);
   });
   // A timer does not run while a machine sleeps: the deadline is checked when the page is seen.
@@ -882,6 +895,7 @@
   if (!window.fetch || !window.Promise || !window.URLSearchParams || !window.DOMParser) return;
   var CHANGED = "This workspace changed in another window. Showing the latest; your last change was not saved.";
   var PREFIX = "urn:iki:ui:workspace:person:";
+  var NO_COPY = "this workspace is not yours, and this page offers no copy of it to save the change in";
   var LEAVE = 8; // the most edits sent on the way out
   var tail = Promise.resolve();
   var waiting = []; // edits not yet sent, in order
@@ -1073,7 +1087,16 @@
     });
     var n = version();
     body.set("if-version", String(n));
-    var sent = shared() && copyForm() ? adopt(url, body, leaving) : post(url, body, leaving);
+    // Someone else's workspace, and no way to a copy of it: refused here, never posted to the
+    // owner's edit Sink (section 5A "A shared workspace").
+    if (shared() && !copyForm()) {
+      var refused = new Error(NO_COPY);
+      if (job.fail) job.fail(refused);
+      note("data-ui-not-saved", "Not saved");
+      say((job.what || "The layout was not saved") + ": " + NO_COPY + ".", true);
+      return Promise.resolve();
+    }
+    var sent = shared() ? adopt(url, body, leaving) : post(url, body, leaving);
     return sent.then(function (answer) {
       if (!answer.ok) throw failure(answer);
       bump((answer.version || n) + 1);
@@ -1284,35 +1307,63 @@
   }
   // One resize, through the page's one edit queue (section 10): the Layout form's own fields
   // with the new shares, its if-version read when its turn comes.
+  // The split at `path` in the page's workspace now: `split` while it is on the page, else
+  // the one a rebuild put in its place (a copy made by an earlier edit rebuilds the workspace,
+  // its Layout form then posting to the copy's edit Sink).
+  function live(split, path, edits) {
+    if (split.isConnected) return split;
+    var r = edits.root();
+    if (!r) return null;
+    var all = r.querySelectorAll(".ui-split");
+    for (var i = 0; i < all.length; i++) {
+      if (pathOf(all[i]) === path) return all[i];
+    }
+    return null;
+  }
   function save(split, values, keepalive) {
-    var form = formOf(split);
     var edits = window.ikigaiUiEdits;
-    if (!form || !edits) return;
+    if (!formOf(split) || !edits) return;
+    var path = pathOf(split);
     var before = null;
+    // The split and its Layout form read when the edit's turn comes, as `send` reads its form:
+    // never the form captured when it was queued, which may be the owner's.
+    var at = null;
+    var form = null;
     edits.enqueue({
       url: function () {
         return form.action;
       },
       body: function () {
-        before = (split.uiSaved || saved(split) || values).slice();
+        at = live(split, path, edits);
+        form = at && formOf(at);
+        if (!form) return null;
+        before = (at.uiSaved || saved(at) || values).slice();
         values.forEach(function (v, i) {
-          var f = field(form, split, i);
+          var f = field(form, at, i);
           if (f) f.value = String(v);
         });
         return new URLSearchParams(new FormData(form));
       },
       then: function () {
-        split.uiSaved = values.slice();
+        var now = live(split, path, edits) || at;
+        now.uiSaved = values.slice();
+        // A split a rebuild put in place shows the layout before this edit: shown as saved.
+        if (now !== split) {
+          now.uiShares = values.slice();
+          show(now, values);
+        }
       },
       fail: function () {
         // The screen never shows a layout that is not stored.
-        if (!before) return;
+        var now = live(split, path, edits) || at;
+        if (!before || !now) return;
+        var f0 = formOf(now);
         before.forEach(function (v, i) {
-          var f = field(form, split, i);
+          var f = f0 && field(f0, now, i);
           if (f) f.value = String(v);
         });
-        split.uiShares = before.slice();
-        show(split, before);
+        now.uiShares = before.slice();
+        show(now, before);
       },
       latest: function () {
         return edits.rebuild ? edits.rebuild() : null;

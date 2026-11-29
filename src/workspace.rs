@@ -73,6 +73,11 @@ pub const SAID: &str = "urn:iki:ui:hint:layout:said";
 /// a note under its heading, [`SHARED_NOTE`], marked `data-ui-shared`, which tells the shell's
 /// script to make the viewer's own copy BEFORE the first change is applied.
 pub const SHARED: &str = "urn:iki:ui:hint:layout:shared";
+/// The viewer may write neither the workspace nor a copy of it (ledger #3954, section 5A "A
+/// viewer who cannot write"): a note under its heading, [`WRITE_OFF_NOTE`], marked
+/// `data-ui-write-note` on the html face, which the shell's script points every structural
+/// control at as it disables them, as it does when a session's write lapses.
+pub const WRITE_OFF: &str = "urn:iki:ui:hint:layout:write-off";
 
 /// The most panes in one workspace.
 pub const MAX_PANES: usize = 16;
@@ -1402,15 +1407,38 @@ pub fn compose_with(
     maximize: Option<&str>,
     offers: &[Offer],
 ) -> Result<Node, Error> {
-    compose_viewed(workspace, iri, version, address, maximize, offers, false)
+    compose_viewed(
+        workspace,
+        iri,
+        version,
+        address,
+        maximize,
+        offers,
+        Viewer::Owner,
+    )
 }
 
-/// [`compose_with`], for a viewer who may not write the workspace when `shared` (its owner's
-/// [`write_scope`] is not in their capability; section 5A "A shared workspace", decision 5):
-/// the heading is followed by [`SHARED_NOTE`] (hinted [`SHARED`], `data-ui-shared` on the html
-/// face), so the viewer is told before changing anything and the shell's script copies FIRST,
-/// and there is no "Revert to version {m}", which would write the owner's history. Every
-/// other control stays: the first change goes to the viewer's own copy.
+/// What the viewer may write of a workspace (section 5A "A shared workspace", "A viewer who
+/// cannot write"), as the workspace screen decides it from the caller's capability.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Viewer {
+    /// The owner's write ([`write_scope`]) is the caller's: every control, Revert too.
+    Owner,
+    /// Someone else's, and the copy Sink ([`copy`]) is offered under the caller's capability:
+    /// [`SHARED_NOTE`], and the first change makes the viewer's own copy.
+    Shared,
+    /// Neither the owner's write nor the copy (a viewer whose own write has lapsed, or who
+    /// only reads): [`WRITE_OFF_NOTE`], no Revert and no "Save as".
+    ReadOnly,
+}
+
+/// [`compose_with`], for `viewer` (section 5A "A shared workspace", decision 5). A
+/// [`Viewer::Shared`] page's heading is followed by [`SHARED_NOTE`] (hinted [`SHARED`],
+/// `data-ui-shared` on the html face), so the viewer is told before changing anything and the
+/// shell's script copies FIRST, and there is no "Revert to version {m}", which would write the
+/// owner's history; every other control stays: the first change goes to the viewer's own copy.
+/// A [`Viewer::ReadOnly`] page's heading is followed by [`WRITE_OFF_NOTE`] (hinted
+/// [`WRITE_OFF`], `data-ui-write-note`), and it has neither Revert nor "Save as".
 pub fn compose_viewed(
     workspace: &Workspace,
     iri: &str,
@@ -1418,7 +1446,7 @@ pub fn compose_viewed(
     address: &BTreeMap<String, String>,
     maximize: Option<&str>,
     offers: &[Offer],
-    shared: bool,
+    viewer: Viewer,
 ) -> Result<Node, Error> {
     let selection = selection(workspace, address)?;
     let max_label = match maximize {
@@ -1479,13 +1507,18 @@ pub fn compose_viewed(
         ),
         node("nav", vec![text("label", "Panes")], list),
     ];
-    if shared {
+    let note = match viewer {
+        Viewer::Owner => None,
+        Viewer::Shared => Some((SHARED_NOTE, SHARED, "shared")),
+        Viewer::ReadOnly => Some((WRITE_OFF_NOTE, WRITE_OFF, "write-off")),
+    };
+    if let Some((content, hint, value)) = note {
         children.insert(
             1,
             hinted(
-                node("text", vec![text("content", SHARED_NOTE)], vec![]),
-                SHARED,
-                "shared",
+                node("text", vec![text("content", content)], vec![]),
+                hint,
+                value,
             ),
         );
     }
@@ -1515,7 +1548,7 @@ pub fn compose_viewed(
         _ => children.push(compose_layout(&workspace.layout, &whole, &selection, false)),
     }
     // After the layout, so the panes keep their place on the screen (ledger #3954).
-    children.extend(version_forms(&whole, shared));
+    children.extend(version_forms(&whole, viewer));
     children.push(layout_form(workspace, iri, version));
     Ok(node(
         "group",
@@ -1603,10 +1636,7 @@ pub(crate) fn screen_endpoint() -> ikigai_core::AsyncFnEndpoint {
                 }
                 let workspace = validate(&atom.bytes)?;
                 let offered = readable_offers(inv, &iri, &workspace, &address).await?;
-                // Someone else's (ledger #3954): the caller's capability does not satisfy the
-                // owner's write, as the edit Sink's `requires` would be decided at dispatch.
-                let shared = parse_name(&iri)
-                    .is_some_and(|(person, _)| !inv.capability.satisfies(&write_scope(person)));
+                let viewer = viewer(inv, &iri).await?;
                 let node = compose_viewed(
                     &workspace,
                     &iri,
@@ -1614,7 +1644,7 @@ pub(crate) fn screen_endpoint() -> ikigai_core::AsyncFnEndpoint {
                     &address,
                     maximize.as_deref(),
                     &offered,
-                    shared,
+                    viewer,
                 )?;
                 crate::model::validate(&node)?;
                 let bytes = serde_json::to_vec(&node).map_err(|e| refuse(e.to_string()))?;
@@ -1691,6 +1721,43 @@ async fn readable_offers(
         }
     }
     Ok(out)
+}
+
+/// What the caller may write of workspace `iri` (ledger #3954). The owner's write
+/// ([`write_scope`]) in the caller's capability, as the edit Sink's `requires` would be decided
+/// at dispatch: [`Viewer::Owner`]. Else [`Viewer::Shared`] only when the copy Sink ([`copy`])
+/// is offered under the caller's capability: its contract (a `Meta`, which the kernel answers
+/// from the description and never enters the endpoint, so nothing is copied) declares a `Sink`
+/// whose every required scope the caller holds. Else (no copy Sink bound, or one the caller
+/// cannot invoke, as when the viewer's own write has lapsed) [`Viewer::ReadOnly`]. A name that
+/// is not a workspace's bare name is the owner's, as before.
+async fn viewer(inv: &ikigai_core::Invocation<'_>, iri: &str) -> Result<Viewer, Error> {
+    use ikigai_core::{ArgRef, Description, Request, Verb};
+    let Some((person, _)) = parse_name(iri) else {
+        return Ok(Viewer::Owner);
+    };
+    if inv.capability.satisfies(&write_scope(person)) {
+        return Ok(Viewer::Owner);
+    }
+    let at = Iri::parse(copy(iri)).map_err(|e| refuse(e.to_string()))?;
+    let request =
+        Request::new(Verb::Meta, at).with_arg("as", ArgRef::Inline(b"application/json".to_vec()));
+    let contract = match inv.issue(request).await {
+        Ok(answer) => serde_json::from_slice::<Description>(&answer.bytes).ok(),
+        Err(e) if withheld(&e) => None,
+        Err(e) => return Err(e),
+    };
+    let offered = contract.is_some_and(|d| {
+        d.verbs.contains(&Verb::Sink)
+            && d.required_scopes(Verb::Sink)
+                .iter()
+                .all(|scope| inv.capability.satisfies(scope))
+    });
+    Ok(if offered {
+        Viewer::Shared
+    } else {
+        Viewer::ReadOnly
+    })
 }
 
 /// The screen an offer's filled `content` opens, as a pane's [`content`] names it.
@@ -2517,12 +2584,7 @@ pub fn apply(
 /// link back to the workspace at the pane that changed, marked `data-ui-focus-pane` with the
 /// pane's key (the one link the shell's script reads to know where focus goes, ledger #3953).
 pub fn edited_html(workspace: &str, pane: Option<&str>, sentence: &str) -> String {
-    fn esc(s: &str) -> String {
-        s.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-            .replace('"', "&quot;")
-    }
+    use ikigai_fn::html::{attr, html_text, url_reserved};
     let said = if sentence.is_empty() {
         "Saved."
     } else {
@@ -2535,8 +2597,8 @@ pub fn edited_html(workspace: &str, pane: Option<&str>, sentence: &str) -> Strin
         .unwrap_or_default();
     format!(
         "<p role=\"status\" data-ui-said>{}</p><p><a href=\"/workspace/{}{at}\"{marker}>Back to the workspace</a></p>",
-        esc(said),
-        esc(workspace)
+        html_text(said),
+        attr(&url_reserved(workspace))
     )
 }
 
@@ -2925,6 +2987,11 @@ pub fn apply_with(
 /// 5A "A shared workspace"), [`compose_viewed`]'s note.
 pub const SHARED_NOTE: &str = "This workspace is shared with you, not yours to change. Your first change makes your own copy and is saved there; this one stays as it is.";
 
+/// What a workspace's page says under its heading when the viewer may write neither it nor a
+/// copy of it (section 5A "A viewer who cannot write"), [`compose_viewed`]'s note for
+/// [`Viewer::ReadOnly`]: every structural control is disabled and points at it.
+pub const WRITE_OFF_NOTE: &str = "This session cannot change this workspace or save a copy of it: it does not hold the write. Sign in with write access to make changes; you can still read.";
+
 /// What `#status` says, once, when an edit was made against a version that is no longer the
 /// latest (section 5A "The edit"): the page then shows the latest layout.
 pub const CHANGED_ELSEWHERE: &str =
@@ -3050,10 +3117,10 @@ pub fn copied_html(copy: &str, sentence: &str) -> String {
 /// None at version 1 (nothing is earlier), and none on a shared workspace. The shell's script
 /// moves `to-version` to `v` itself once the page has saved a change (the version in force
 /// when the page was opened).
-fn version_forms(whole: &Whole<'_>, shared: bool) -> Vec<Node> {
+fn version_forms(whole: &Whole<'_>, viewer: Viewer) -> Vec<Node> {
     let mut out = Vec::new();
     let v = whole.version;
-    if !shared && v > 1 {
+    if viewer == Viewer::Owner && v > 1 {
         let m = (v - 1).to_string();
         out.push(node(
             "form",
@@ -3103,6 +3170,8 @@ fn version_forms(whole: &Whole<'_>, shared: bool) -> Vec<Node> {
             button("Save as a new workspace"),
         ],
     );
-    out.push(copy_form);
+    if viewer != Viewer::ReadOnly {
+        out.push(copy_form);
+    }
     out
 }
