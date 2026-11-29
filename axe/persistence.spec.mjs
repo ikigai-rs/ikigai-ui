@@ -270,13 +270,18 @@ test("a viewer who cannot write: the drag and the splitter are disabled, and not
   await page.mouse.move(to.x + to.width - 10, to.y + to.height / 2, { steps: 8 });
   await expect(page.locator(".ui-drop:not([hidden])")).toHaveCount(0);
   await page.mouse.up();
-  // The Collapse toggle and the "Pane" menu are disabled, and do nothing.
+  // The Collapse toggle and the "Pane" menu are disabled (still focusable), and do nothing when
+  // activated. By keyboard: Playwright's click() waits for an aria-disabled control to enable.
   const toggle = page.locator("#pane-list > form.ui-pane-toggle > button[aria-expanded]");
   await expect(toggle).toHaveAttribute("aria-disabled", "true");
-  await toggle.click();
+  await toggle.focus();
+  await expect(toggle).toBeFocused();
+  await page.keyboard.press("Enter");
   const menu = page.locator("#pane-list details[data-ui-pane-menu]");
-  await expect(menu.locator("summary")).toHaveAttribute("aria-disabled", "true");
-  await menu.locator("summary").click();
+  const summary = menu.locator("summary");
+  await expect(summary).toHaveAttribute("aria-disabled", "true");
+  await summary.focus();
+  await page.keyboard.press("Enter");
   await expect(menu).not.toHaveAttribute("open", "");
   // Maximize is a view, not a write: still offered.
   await expect(page.locator("#pane-list > form.ui-pane-toggle > button[aria-pressed]")).not.toHaveAttribute("aria-disabled", "true");
