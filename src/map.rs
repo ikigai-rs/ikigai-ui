@@ -24,6 +24,7 @@
 //! caption says so) and at most [`MAX_TILES`] tiles fetched; a geometry's text is read only up
 //! to [`MAX_GEOMETRY_BYTES`].
 
+use ikigai_fn::html::{attr, html_text, safe_href};
 use serde::Deserialize;
 
 use crate::model::{Hint, Node, Value};
@@ -106,8 +107,11 @@ pub fn parse(text: &str) -> Result<Geometry, String> {
     if text.is_empty() || text == "(none)" {
         return Err("it has no coordinates".into());
     }
-    if text.len() >= 4 && text[..4].eq_ignore_ascii_case("geo:") {
-        return geo_uri(&text[4..]);
+    if text
+        .get(..4)
+        .is_some_and(|p| p.eq_ignore_ascii_case("geo:"))
+    {
+        return geo_uri(text.get(4..).unwrap_or_default());
     }
     wkt(text)
 }
@@ -131,6 +135,14 @@ fn geo_uri(rest: &str) -> Result<Geometry, String> {
 }
 
 /// A WKT reader over the six drawable kinds.
+///
+/// Hand-written because no vetted crate serves: the `wkt` and `geo` crates parse every kind,
+/// GEOMETRYCOLLECTION included, recursively and without a bound on the input, and pull in a
+/// geometry stack this crate does not otherwise need. This reader is a fixed depth (at most
+/// three levels of parentheses, MULTIPOLYGON's), never recurses, refuses GEOMETRYCOLLECTION
+/// and the other kinds it does not draw by name, and only ever sees input [`parse`] has bounded
+/// to [`MAX_GEOMETRY_BYTES`] (64 KiB), so a deep or long value is refused in words, never a
+/// stack overflow or an unbounded allocation.
 struct Wkt<'a> {
     s: &'a str,
 }
@@ -305,7 +317,7 @@ fn at(lon: f64, lat: f64) -> String {
     format!("{}, {}", degrees(lat, 'N', 'S'), degrees(lon, 'E', 'W'))
 }
 
-fn centre(ps: &[(f64, f64)]) -> (f64, f64) {
+fn center(ps: &[(f64, f64)]) -> (f64, f64) {
     let (lo, la) = ps.iter().fold((0.0, 0.0), |(a, b), (x, y)| (a + x, b + y));
     (lo / ps.len() as f64, la / ps.len() as f64)
 }
@@ -316,12 +328,12 @@ pub fn describe(text: &str) -> String {
     match parse(text) {
         Ok(Geometry::Points(p)) if p.len() == 1 => format!("A point at {}", at(p[0].0, p[0].1)),
         Ok(Geometry::Points(p)) => {
-            let (lon, lat) = centre(&p);
+            let (lon, lat) = center(&p);
             format!("{} points around {}", p.len(), at(lon, lat))
         }
         Ok(g @ Geometry::Lines(_)) => {
             let ps = g.positions();
-            let (lon, lat) = centre(&ps);
+            let (lon, lat) = center(&ps);
             format!("A line of {} positions around {}", ps.len(), at(lon, lat))
         }
         Ok(Geometry::Regions(r)) => {
@@ -484,21 +496,6 @@ fn project((lon, lat): (f64, f64)) -> (f64, f64) {
     (x, y)
 }
 
-fn esc(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
 /// The map of `places` as HTML: a figure with its caption (how many places are drawn, a link
 /// to the table at `#{table_id}`, the tiles' attribution) and the inline SVG, every coordinate
 /// written by this function and every text escaped. `tiles` is the host's configuration or why
@@ -524,7 +521,7 @@ pub fn figure(
         }
     }
     // The fit: the extent of what is drawn, in world units, at the deepest whole zoom that
-    // holds it (a lone point at zoom 12), centred.
+    // holds it (a lone point at zoom 12), centered.
     let world: Vec<(f64, f64)> = drawn
         .iter()
         .flat_map(|(_, g)| g.positions())
@@ -578,7 +575,7 @@ pub fn figure(
                 svg.push_str(&format!(
                     "<image class=\"ui-map-tile\" href=\"{}\" x=\"{:.1}\" y=\"{:.1}\" \
                      width=\"{TILE}\" height=\"{TILE}\"/>",
-                    esc(&t.url(zoom, tx, ty)),
+                    attr(&t.url(zoom, tx, ty)),
                     f64::from(tx) * TILE - left,
                     f64::from(ty) * TILE - top
                 ));
@@ -623,11 +620,12 @@ pub fn figure(
                 }
             }
         }
-        let title = format!("<title>{}</title>", esc(&place.label));
-        match place.href.as_deref().filter(|h| !h.is_empty()) {
+        let title = format!("<title>{}</title>", html_text(&place.label));
+        // The same gate as the table's link: an href `safe_href` refuses is drawn unlinked.
+        match place.href.as_deref().and_then(safe_href) {
             Some(href) => svg.push_str(&format!(
                 "<a class=\"ui-map-place\" href=\"{}\" tabindex=\"-1\">{title}{shape}</a>",
-                esc(href)
+                attr(href)
             )),
             None => svg.push_str(&format!("<g class=\"ui-map-place\">{title}{shape}</g>")),
         }
@@ -636,12 +634,12 @@ pub fn figure(
     let mut caption = format!(
         "{}: {} drawn on the map. <a class=\"ui-map-text\" href=\"#{}\">The same places as a \
          table</a>, with the same links, follow.",
-        esc(label),
+        html_text(label),
         match drawn.len() {
             1 => "1 place".to_string(),
             n => format!("{n} places"),
         },
-        esc(table_id)
+        attr(table_id)
     );
     if not > 0 {
         caption.push_str(&format!(
@@ -660,9 +658,9 @@ pub fn figure(
     }
     match (&tiles, &tile_note) {
         (Some(t), _) if tiles_drawn > 0 => {
-            caption.push_str(&format!(" Base map: {}.", esc(&t.attribution)))
+            caption.push_str(&format!(" Base map: {}.", html_text(&t.attribution)))
         }
-        (_, Some(why)) => caption.push_str(&format!(" No base map: {}.", esc(why))),
+        (_, Some(why)) => caption.push_str(&format!(" No base map: {}.", html_text(why))),
         _ => {}
     }
     format!("<figure class=\"ui-map\"><figcaption>{caption}</figcaption>{svg}</figure>")
@@ -851,5 +849,52 @@ mod tests {
         );
         assert!(html.contains("1 place drawn"));
         assert!(html.contains("1 more past the map's"));
+    }
+
+    #[test]
+    fn a_multibyte_value_is_refused_never_a_panic() {
+        for text in ["aé€x", "é€", "geé:1,2", "€€"] {
+            assert!(parse(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_javascript_href_never_reaches_the_map() {
+        for bad in [
+            "javascript:alert(1)",
+            " JavaScript:alert(1)",
+            "data:text/html,x",
+            "//evil.example/",
+        ] {
+            let html = figure("P", &[place("A", bad, "geo:1,1")], None, "t");
+            assert!(!html.to_ascii_lowercase().contains("javascript:"), "{html}");
+            assert!(!html.contains("<a class=\"ui-map-place\""), "{html}");
+            assert!(
+                html.contains("<g class=\"ui-map-place\"><title>A</title><circle"),
+                "{html}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_geometry_past_64_kib_is_refused_in_words() {
+        let big = format!("LINESTRING({})", vec!["1 1"; 65 * 1024 / 4].join(","));
+        assert!(big.len() > MAX_GEOMETRY_BYTES);
+        let why = parse(&big).unwrap_err();
+        assert!(why.contains("longer than 65536 bytes"), "{why}");
+    }
+
+    #[test]
+    fn a_run_of_parentheses_is_refused_in_words() {
+        for kind in ["POLYGON", "MULTIPOLYGON", "POINT", "LINESTRING"] {
+            let deep = format!("{kind}{}", "(".repeat(10_000));
+            let why = parse(&deep).unwrap_err();
+            assert!(
+                why.starts_with("its WKT") || why.starts_with("a WKT"),
+                "{kind}: {why}"
+            );
+        }
+        let why = parse(&"(".repeat(10_000)).unwrap_err();
+        assert!(why.contains("not a geo: URI"), "{why}");
     }
 }
