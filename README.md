@@ -356,9 +356,11 @@ A host can compare the same SELECT lens result in two named contexts with
 `context::diff`. Pass the lens result Source request, the viewer's capability, the
 before and after contexts, and a projected variable that uniquely identifies each
 row. It issues each read in its own context and returns SPARQL results JSON, with
-`change` and `role` columns plus the original columns and complete `before` and
-`after` bindings as JSON text. Added, removed and changed rows are named in words.
-The `diff` renderer displays those words and marks the rows. Hosts can parse the
+`key`, `change` and `role` columns, the original columns, `before` and `after` as
+readable text (`name: value; ...`), and the complete bindings as JSON text in
+`beforeJson` and `afterJson`. Added, removed and changed rows are named in words.
+The `diff` renderer shows the key first, then the change, before and after, and
+marks the rows. Hosts can parse the
 result with `lens::rows` and render it with `lens::expand` and that renderer.
 Duplicate, unbound or blank-node keys, incompatible result shapes and answers past
 the lens's bound are refused; a query's own LIMIT defines its answer. Projected

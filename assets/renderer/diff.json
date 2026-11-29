@@ -1,11 +1,13 @@
 {"kind":"group","properties":{"label":"{legend}"},"children":[
   {"kind":"table","properties":{"caption":"{legend}"},"children":[
     {"kind":"group","properties":{"label":"Columns","header":"column"},"children":[
+      {"kind":"text","properties":{"content":"Key"}},
       {"kind":"text","properties":{"content":"Change"}},
       {"kind":"text","properties":{"content":"Before"}},
       {"kind":"text","properties":{"content":"After"}}
     ]},
     {"repeat":"rows","each":{"kind":"group","hint":{"urn:iki:ui:hint:role:mark":"{?role}"},"properties":{"label":"Change"},"children":[
+      {"kind":"text","properties":{"content":"{?key}"}},
       {"kind":"text","properties":{"content":"{?change}"}},
       {"kind":"text","properties":{"content":"{?before}"}},
       {"kind":"text","properties":{"content":"{?after}"}}

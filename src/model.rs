@@ -311,7 +311,9 @@ pub fn is_columns(node: &Node) -> bool {
 pub const ROLE_HINTS: &str = "urn:iki:ui:hint:role:";
 /// The visual role a node plays, one of [`ROLES`]: `danger` (a SHACL violation,
 /// drawn in the palette's danger color with a solid danger rule), `asserted` (a solid rule),
-/// `derived` (a dashed rule), or `cited` (highlighted passage text).
+/// `derived` (a dashed rule), `cited` (highlighted passage text), or, for the rows of a
+/// difference between two contexts (`context::diff`), `added` (a solid rule), `removed` (a
+/// dashed rule) or `changed` (a double rule).
 pub const ROLE: &str = "urn:iki:ui:hint:role:mark";
 /// The roles [`ROLE`] names.
 pub const ROLES: [&str; 7] = [

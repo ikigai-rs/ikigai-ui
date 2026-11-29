@@ -286,16 +286,30 @@ pub async fn in_force(inv: &Invocation<'_>) -> Result<Option<Context>, Error> {
     }
 }
 
+/// The columns [`diff`] adds to a lens result's own, which its query may not project.
+pub const DIFF_COLUMNS: [&str; 7] = [
+    "key",
+    "change",
+    "role",
+    "before",
+    "after",
+    "beforeJson",
+    "afterJson",
+];
+
 /// Compare one SELECT lens result in two contexts. `request` is its Source result request,
 /// including any selected facets; `key` names a projected variable uniquely identifying rows.
 /// Both reads use the viewer's grant narrowed independently by the respective context. The
-/// answer is SPARQL results JSON with `change`, `role`, `before`, and `after` columns and
-/// the original columns (from the new row, or the old row for a removal). `before` and
-/// `after` retain the complete SPARQL bindings as JSON text, including RDF term types.
+/// answer is SPARQL results JSON with `key` (the row's key value), `change` (`Added`,
+/// `Removed` or `Changed`, in words), `role` (`added`, `removed` or `changed`), the original
+/// columns (from the new row, or the old row for a removal), `before` and `after` (each
+/// row's bindings as readable text, `name: value; ...` in projection order, `None` when
+/// absent), and `beforeJson` and `afterJson` (the complete SPARQL bindings as JSON text,
+/// including RDF term types).
 ///
 /// Unbound, duplicate, or blank-node keys, different projected columns, reserved column
-/// names, non-SELECT results and truncated answer windows are refused: they cannot be compared
-/// reliably. A query's own LIMIT still defines its answer, as it does for ordinary lens results.
+/// names ([`DIFF_COLUMNS`]), non-SELECT results and truncated answer windows are refused:
+/// they cannot be compared reliably. A query's own LIMIT still defines its answer, as it does for ordinary lens results.
 pub async fn diff(
     kernel: &Kernel,
     request: Request,
@@ -362,11 +376,12 @@ pub async fn diff(
         let unique: BTreeSet<_> = vars.iter().collect();
         if unique.len() != vars.len()
             || !vars.iter().any(|v| v == key)
-            || vars
-                .iter()
-                .any(|v| ["change", "role", "before", "after"].contains(&v.as_str()))
+            || vars.iter().any(|v| DIFF_COLUMNS.contains(&v.as_str()))
         {
-            return Err(bad("key must be projected, variables unique, and change, role, before and after reserved".into()));
+            return Err(bad(format!(
+                "key must be projected, variables unique, and {} reserved",
+                DIFF_COLUMNS.join(", ")
+            )));
         }
         let bindings = doc
             .pointer("/results/bindings")
@@ -419,19 +434,34 @@ pub async fn diff(
             _ => continue,
         };
         let mut row = right.or(left).unwrap().as_object().unwrap().clone();
+        let readable = |side: Option<&Value>| match side {
+            None => "None".to_string(),
+            Some(r) => vars
+                .iter()
+                .filter_map(|v| {
+                    let value = r.get(v)?.get("value")?.as_str()?;
+                    Some(format!("{v}: {value}"))
+                })
+                .collect::<Vec<_>>()
+                .join("; "),
+        };
+        let key_value = row[key]["value"].as_str().unwrap_or_default().to_string();
         for (column, value) in [
+            ("key", key_value),
             ("change", change.to_string()),
             ("role", change.to_lowercase()),
-            ("before", left.map(Value::to_string).unwrap_or_default()),
-            ("after", right.map(Value::to_string).unwrap_or_default()),
+            ("before", readable(left)),
+            ("after", readable(right)),
+            ("beforeJson", left.map(Value::to_string).unwrap_or_default()),
+            ("afterJson", right.map(Value::to_string).unwrap_or_default()),
         ] {
             row.insert(column.into(), json!({"type":"literal", "value":value}));
         }
         changes.push(Value::Object(row));
     }
-    let mut columns = vec!["change".to_string(), "role".to_string()];
+    let mut columns: Vec<String> = DIFF_COLUMNS[..3].iter().map(|c| c.to_string()).collect();
     columns.extend(vars);
-    columns.extend(["before".into(), "after".into()]);
+    columns.extend(DIFF_COLUMNS[3..].iter().map(|c| c.to_string()));
     Ok(Representation::new(
         ReprType::new(crate::lens::RESULTS),
         serde_json::to_vec(&json!({"head":{"vars":columns},"results":{"bindings":changes}}))

@@ -2966,11 +2966,30 @@ mod tests {
     #[test]
     fn diff_renderer_names_and_marks_each_change() {
         let r = records(&[
-            json!({"change":"Added", "role":"added", "before":"", "after":"new"}),
-            json!({"change":"Removed", "role":"removed", "before":"old", "after":""}),
-            json!({"change":"Changed", "role":"changed", "before":"old", "after":"new"}),
+            json!({"key":"urn:e:1", "change":"Added", "role":"added", "before":"None", "after":"label: new"}),
+            json!({"key":"urn:e:2", "change":"Removed", "role":"removed", "before":"label: old", "after":"None"}),
+            json!({"key":"urn:e:3", "change":"Changed", "role":"changed", "before":"label: old", "after":"label: new"}),
         ]);
         let n = render("diff", &r, 10);
+        let table = &all(&n, "table")[0];
+        let header: Vec<_> = table.children[0]
+            .children
+            .iter()
+            .map(|c| c.properties["content"].clone())
+            .collect();
+        assert_eq!(
+            header,
+            ["Key", "Change", "Before", "After"].map(|h| model::Value::Text(h.into()))
+        );
+        let first = &table.children[1].children;
+        assert_eq!(
+            first[0].properties["content"],
+            model::Value::Text("urn:e:1".into())
+        );
+        assert_eq!(
+            first[3].properties["content"],
+            model::Value::Text("label: new".into())
+        );
         let groups = all(&n, "group");
         for role in ["added", "removed", "changed"] {
             assert!(groups.iter().any(|n| model::role(n) == Some(role)));
