@@ -44,4 +44,5 @@ ex:call-2 a log:ToolCall ; log:session <urn:agent:session:id:demo> ;
 ex:call-1 a log:ToolCall ; log:session <urn:agent:session:id:demo> ;
   prov:startedAtTime "2026-11-11T10:00:00Z"^^xsd:dateTime ;
   log:calledTool <urn:log:tool:name:read> ; log:outcome "ok" ;
-  log:durationMs 125 ; log:argumentsDigest "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" .
+  log:durationMs 125 ; log:argumentsDigest "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ;
+  log:argumentsText "fixture-secret-args" ; log:resultText "fixture-secret-result" .

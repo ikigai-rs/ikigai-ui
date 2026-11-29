@@ -1788,6 +1788,8 @@ fn session_html_contains_the_text_equivalent_without_a_live_region() {
     let page = html(&host, &screen, &[]);
     assert!(page.contains("Arguments digest:"));
     assert!(page.contains("urn:log:tool:name:read"));
+    assert!(!page.contains("fixture-secret-args"));
+    assert!(!page.contains("fixture-secret-result"));
     assert!(
         !page.contains("aria-live"),
         "session activity must stay quiet: {page}"
