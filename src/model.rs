@@ -329,6 +329,19 @@ pub fn role(node: &Node) -> Option<&'static str> {
     }
 }
 
+/// A list item, a table row or a node that holds an IRI of the request's selection (ledger
+/// #3942), value `selected`: set by a lens's expansion, never by a query, and orthogonal to
+/// [`ROLE`] (a violation can be selected). The node's own text says "(selected)", so a face
+/// that drops the hint loses a rule, never the meaning.
+pub const SELECTED: &str = "urn:iki:ui:hint:role:selected";
+/// The words a selected link or text says after its label (ledger #3942).
+pub const SELECTED_WORDS: &str = " (selected)";
+
+/// Whether `node` carries [`SELECTED`].
+pub fn is_selected(node: &Node) -> bool {
+    node.hint.get(SELECTED) == Some(&Hint::Plain(Value::Text("selected".into())))
+}
+
 /// The most hints one node carries.
 pub const MAX_HINTS: usize = 16;
 /// The longest hint key or text value, in bytes.

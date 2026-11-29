@@ -1,0 +1,5 @@
+PREFIX ex: <urn:iki:ui:example:lenses:>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+SELECT ?focus ?item ?label ?geo WHERE {
+ GRAPH ?focus { ?item a ex:Place ; rdfs:label ?label ; ex:where ?geo }
+} ORDER BY ?label ?item

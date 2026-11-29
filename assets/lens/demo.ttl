@@ -22,6 +22,11 @@ ex:thread a skos:Concept ; rdfs:label "Threads" ; skos:broader ex:structured .
 ex:board a skos:Concept ; rdfs:label "Boards" ; skos:broader ex:structured .
 ex:tree a skos:Concept ; rdfs:label "Trees" ; skos:broader ex:structured .
 ex:timeline a skos:Concept ; rdfs:label "Timelines" ; skos:broader ex:views .
+ex:office a ex:Place ; rdfs:label "Office" ; ex:where "POINT(16.3738 48.2082)" .
+ex:station a ex:Place ; rdfs:label "Station" ; ex:where <geo:48.1855,16.3755> .
+ex:park a ex:Place ; rdfs:label "Park" ; ex:where "POLYGON((16.3950 48.2100, 16.4150 48.2100, 16.4150 48.2200, 16.3950 48.2200, 16.3950 48.2100))" .
+ex:river a ex:Place ; rdfs:label "River walk" ; ex:where "LINESTRING(16.3600 48.2300, 16.3800 48.2200, 16.4000 48.2050)" .
+ex:archive a ex:Place ; rdfs:label "Archive (address only)" ; ex:where "Archive lane 4" .
 
 # This namespace belongs to this fixture, not to a host's vocabulary. Queries map
 # its columns onto the named templates; a host can use any predicates instead.
@@ -32,4 +37,19 @@ ex:participant a <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> ; rdfs:co
 ex:time a <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> ; rdfs:comment "An event time, in UTC in this fixture." .
 ex:status a <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> ; rdfs:comment "The task's board column." .
 ex:assignee a <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> ; rdfs:comment "The task owner's IRI." .
+ex:Place a rdfs:Class ; rdfs:comment "A place the map renderer draws." .
+ex:where a <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> ; rdfs:comment "Where a place is: a geo: URI or a WKT literal, in WGS 84." .
 ex:related a <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> ; rdfs:comment "An IRI linked from a task card." .
+
+# A fictional trail in ikigai-log's vocabulary. No argument or result text is recorded.
+@prefix log: <https://ikigai-rs.dev/ns/log#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+ex:call-2 a log:ToolCall ; log:session <urn:agent:session:id:demo> ;
+  prov:startedAtTime "2026-11-11T10:01:00Z"^^xsd:dateTime ;
+  log:calledTool <urn:log:tool:name:write> ; log:outcome "refused" ;
+  log:durationMs 30 ; log:argumentsDigest "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" .
+ex:call-1 a log:ToolCall ; log:session <urn:agent:session:id:demo> ;
+  prov:startedAtTime "2026-11-11T10:00:00Z"^^xsd:dateTime ;
+  log:calledTool <urn:log:tool:name:read> ; log:outcome "ok" ;
+  log:durationMs 125 ; log:argumentsDigest "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ;
+  log:argumentsText "fixture-secret-args" ; log:resultText "fixture-secret-result" .

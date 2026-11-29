@@ -54,6 +54,7 @@ See [native capture requirements](gpui/README.md#readme-images) before running t
 | `urn:iki:ui:element:name:{name}` | a custom element's definition (ledger #3358): its argument contract and its expansion, a model template over core kinds and other elements; a face renders an element natively when its descriptor claims it, else expands it (bounded by depth and nodes produced, a cycle refused), else its declared `replacement`, else its `fallback` text. `rating`, `card`, `key-value`, `tag-list`, `disclosure` and `meter` are this crate's, shown at `urn:iki:ui:screen:name:elements` (the demo's `/page/elements`); `disclosure` is native on both faces (HTML `<details>`/`<summary>` from `urn:iki:ui:template:element:disclosure`, GPUI a toggle whose state is the window's), `meter` is also native on both faces (HTML `<meter>` with an associated label, GPUI a palette bar with its numeric reading beside it); the others expand on every face |
 | `urn:iki:ui:hint:choice:radio` | a presentation hint on a `choice` (value `radio`, ledger #3537): a face whose descriptor claims `urn:iki:ui:hint:choice:` draws it as radio buttons, the html face a `<fieldset>` with its `<legend>` and one native radio per option (`urn:iki:ui:template:hint:choice-radio` and `:option-radio`; the arrow keys move within the group), the GPUI face a radio group (one tab stop, the arrows move the selection, the choice announced in the status line); a face that does not claim it keeps its select. The lens chooser, on a lensed view and on a resource's view, carries it |
 | `urn:iki:ui:hint:role:mark` | a presentation hint on a list item or a table row (value `danger`, `asserted` or `derived`, ledger #3521): a face whose descriptor claims `urn:iki:ui:hint:role:` draws a violation in the palette's danger color with a solid danger rule, an asserted row with a solid rule and a derived one with a dashed rule (the html face a `ui-role-{role}` class on the `<li>` or `<tr>`, the GPUI face the same rules natively); the row's own text always says the same, so a face that drops the hint loses a line, never the meaning. A lens's query states it per row as `?role` |
+| `selected=` on a lensed screen | linked selection (ledger #3942): a request-local set of at most 8 IRIs, space-separated. Every renderer marks the links, rows, items and nodes that hold one with "(selected)" after the label and `urn:iki:ui:hint:role:selected` (the html face a `ui-selected` class on the `<li>` or `<tr>`: a dotted outline and weight, never color alone), never the focus; the view says how many of the selection it holds, and the shell says every view's count in one polite `#status` sentence when a page arrives with a selection in its address. A workspace gives each lensed pane only the IRIs of the roles it follows (a pinned pane, nothing) |
 | `urn:iki:ui:lens:report:{graph}`, `urn:iki:ui:lens:inferred:{graph}` | graphs a lens joins to its data (ledger #3521): `{graph}`'s SHACL report (`urn:shacl:validate` against the host's `urn:iki:ui:lens:shapes:{graph}`), and what OWL 2 RL derives from it and it does not assert (`urn:reason:inferred`), both read under the CALLER's capability. A lens names them in `graphs` as `urn:iki:ui:lens:report:{focus}`. The example lenses `shacl-violations` (renderer `violations`: the failing nodes as a scene, as links and as a table, each in the danger role and saying its severity, message and shape; a checkbox per severity) and `asserted-vs-derived` (renderer `split`: a legend, and every triple as a row, asserted solid, derived dashed, its last cell saying which, OWL 2 RL or PROV-O) need `urn:shacl:validate` and `urn:reason:inferred` bound beside them |
 | `urn:iki:ui:scene:graph:{graph}` | an embedded 3D scene's DATUM (ledger #3514), `application/vnd.ikigai.ui.scene+json`: `{graph}`'s nodes (labels, types, positions), its edges (labels) and a camera; data, never code (no shaders, no scripts: the datum is closed). `{graph}` is read under the CALLER's capability, in its own face when that is JSON(-LD), else `as=application/ld+json` |
 | `urn:iki:ui:layout:graph:{graph}` | 3D positions for `{graph}`'s nodes: a force-directed layout from a fixed seed, fitted to the unit sphere; cacheable and golden-threaded from the graph, so an unchanged graph is laid out once and an edit to it cuts the layout |
@@ -188,7 +189,11 @@ cli door's path), and a view that says what it shows refetches itself on a cut:
 
 `data-ui-push` holds the paths the view shows (empty: its own `hx-get`). The shell script opens
 one `EventSource` for every such view on the page, sends `ikigai:cut` to the views a cut's
-`paths` name (all of them on a `resync`), keeps the refetch quiet and keeps focus. A cut that
+`paths` name (all of them on a `resync`), keeps the refetch quiet and keeps focus. Each view
+refetches at most once per second by default, coalescing cuts into a trailing whole-view refetch.
+Set `data-ui-push-rate` to a non-negative integer number of milliseconds to choose another
+minimum interval (0 disables the limit); invalid values use the default. Keep that attribute on
+the replacement when using `outerHTML`. A cut that
 lands while a view's own request is in flight is sent again once it settles (tracked on the
 view, so an `hx-indicator` elsewhere does not hide it); a view that swaps `outerHTML` wants an
 `id`, which is how its replacement is found. When a swap changes the declared paths the stream
@@ -448,6 +453,13 @@ result item remains in the linked Selection list through the home mapping. Narro
 large answers with queries or facets. Board paging is a presentation parameter,
 not SPARQL text, and preserves selected facets.
 
+The `session` template renders a bounded, chronological list of recorded tool calls. Its
+query projects `time`, `tool`, `outcome`, `duration` (milliseconds), and `digest`;
+`demo-session` illustrates the mapping from ikigai-log's `ToolCall` vocabulary. The
+fixture is fictional. The renderer shows neither prompts nor argument or result text,
+and does not create a live announcement region. A host supplies the session trail,
+query and any live updates; the example reads a fixed session from the demo graph.
+
 The bounded template operations are documented in [`lens`](src/lens.rs): grouped
 repeats, distinct values, ordered UTC day groups, and an identity/parent hierarchy.
 `urn:iki:ui:hint:group:columns` asks a face to wrap a group's children as columns;
@@ -457,6 +469,30 @@ in GPUI. Renderer assets, example queries, and the demo fixture live in
 [`assets/renderer`](assets/renderer) and [`assets/lens`](assets/lens).
 
 ![The board after choosing page two and the Todo facet, showing its fourth task.](docs/screenshots/lens-board-page-2-light.webp)
+
+### The map renderer (ledger #3887)
+
+A lens whose renderer is `map` draws its rows' coordinates: each row's `?geo` a `geo:` URI
+(RFC 5870, WGS 84) or a WKT literal (`POINT`, `MULTIPOINT`, `LINESTRING`, `MULTILINESTRING`,
+`POLYGON`, `MULTIPOLYGON`, longitude first, optionally led by GeoSPARQL's CRS84 IRI; any other
+coordinate system is refused in words, never guessed). Its accessible equivalent is not an
+afterthought: the renderer IS a table of the same rows (`?item` as a link through the home
+mapping, where it is in words, the coordinates as given), and a face that claims
+`urn:iki:ui:hint:map:` (the html face) draws the map from that table, before it. Each point
+or region is a link to the same href as its row's link, so a click on the map selects what the
+row selects, in a lensed page or a workspace pane alike; the SVG is `aria-hidden` and its links
+take no tab stop, so keyboard and screen reader users meet each place once, in the table,
+which the map's caption links to. A row the map cannot draw stays in the table and says why.
+GPUI, and any face that does not claim the hint, shows the table alone.
+
+The base map's tiles are a resource the host binds at `urn:iki:ui:map:tiles`:
+`{"template": "/tiles/{z}/{x}/{y}.png", "attribution": "…", "max_zoom": 18}`. The template
+must be a path on the page's own origin (a host proxies a tile service there), so no
+third-party URL is ever written into a page; one that is not, or a missing attribution, is
+said under the map and the places are drawn on a plain ground. Unbound, there are no tiles.
+At most 10,000 positions are drawn and 24 tiles fetched. The demo lens is `demo-map`.
+
+![The demo map: an office, a station, a park drawn as a region and a river walk drawn as a line, then the table of the same five places, the archive saying it is not on the map.](docs/screenshots/lens-map-light.webp)
 
 ### A lensed view in a named context (ledger #3943)
 

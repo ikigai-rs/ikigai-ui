@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use common::lens_actions::{issue, operations_host, CALL, INVOKE};
 use futures::executor::block_on;
 use ikigai_core::{
-    ArgRef, Capability, Description, EndpointSpace, Error, Exact, FnEndpoint, Invocation, Iri,
-    Kernel, ReprType, Representation, Request, UriTemplate, Verb,
+    ActionSpec, ArgRef, Capability, Description, EndpointSpace, Error, Exact, FnEndpoint,
+    Invocation, Iri, Kernel, ReprType, Representation, Request, UriTemplate, Verb,
 };
 use ikigai_ui::lens::actions;
 use ikigai_ui::model::{self, Hint, Node, Value};
@@ -18,6 +18,19 @@ use ikigai_ui::workspace::{self, Layout};
 
 const ITEM: &[u8] = include_bytes!("fixtures/workspace/item.json");
 const WORKSPACE: &str = "urn:iki:ui:workspace:person:urn:person:alice:name:item";
+/// The test viewer's (Bob's) own write: what the hosts' copy Sink requires, as a copy is
+/// written in the caller's own partition (ledger #3954).
+const VIEWER_WRITE: &str = "urn:cap:ui:workspace:write:person:urn:person:bob";
+
+/// A lensed pane's content screen as the workspace composes it: the lens at `resource`, given
+/// the IRIs of the roles it follows as its `selected=` set (ledger #3942).
+fn lensed(lens: &str, resource: &str, selected: &str) -> String {
+    let chosen = BTreeMap::from([("selected".to_string(), selected.to_string())]);
+    format!(
+        "urn:iki:ui:screen:name:{}",
+        ikigai_ui::lens::screen_name(lens, resource, &chosen)
+    )
+}
 
 fn kinds<'a>(n: &'a Node, kind: &str, out: &mut Vec<&'a Node>) {
     if n.kind == kind {
@@ -91,7 +104,25 @@ fn recorder(id: &'static str, seen: Seen, body: Vec<u8>, media: &'static str) ->
     )
 }
 
+/// `{WORKSPACE}:copy` (ledger #3954): a Sink requiring `write`, which answers nothing (the
+/// screen asks only its contract, a `Meta` the kernel answers from the description).
+fn copy_sink(write: &str) -> FnEndpoint {
+    FnEndpoint::new("copy", |_: &Invocation<'_>| {
+        Err(Error::Denied("this test copies nothing".into()))
+    })
+    .with_description(
+        Description::new("copy")
+            .title("copy")
+            .summary("Copies a workspace into the caller's own partition.")
+            .verb(Verb::Sink)
+            .verb(Verb::Meta)
+            .action(ActionSpec::new(Verb::Sink).requires(write.to_string()))
+            .output("text/html"),
+    )
+}
+
 fn workspace_host() -> (Kernel, Seen) {
+    let copy_write = VIEWER_WRITE;
     let seen = Seen::default();
     let pane = serde_json::to_vec(&serde_json::json!({
         "kind": "text", "properties": {"content": "A pane's content."}
@@ -103,6 +134,10 @@ fn workspace_host() -> (Kernel, Seen) {
             recorder("atom", seen.clone(), ITEM.to_vec(), "application/json"),
         )
         .bind(
+            Exact::new(workspace::copy(WORKSPACE)),
+            copy_sink(copy_write),
+        )
+        .bind(
             UriTemplate::parse("urn:iki:ui:screen:name:lens:{rest}").unwrap(),
             recorder("panes", seen.clone(), pane, model::MEDIA_TYPE),
         );
@@ -112,6 +147,11 @@ fn workspace_host() -> (Kernel, Seen) {
 /// [`workspace_host`] with its spaces AHEAD of ikigai-ui's, so the panes' lensed screens are
 /// the recorder's and not ikigai-ui's lensed door: the face's reads of them are seen.
 fn face_host() -> (Kernel, Seen) {
+    face_host_copying(VIEWER_WRITE)
+}
+
+/// [`face_host`] whose copy Sink requires `copy_write`.
+fn face_host_copying(copy_write: &str) -> (Kernel, Seen) {
     let seen = Seen::default();
     let pane = serde_json::to_vec(&serde_json::json!({
         "kind": "text", "properties": {"content": "A pane's content."}
@@ -121,6 +161,10 @@ fn face_host() -> (Kernel, Seen) {
         .bind(
             Exact::new(WORKSPACE),
             recorder("atom", seen.clone(), ITEM.to_vec(), "application/json"),
+        )
+        .bind(
+            Exact::new(workspace::copy(WORKSPACE)),
+            copy_sink(copy_write),
         )
         .bind(
             UriTemplate::parse("urn:iki:ui:screen:name:lens:{rest}").unwrap(),
@@ -144,7 +188,10 @@ fn workspace_screen(kernel: &Kernel, select: &[(&str, &str)]) -> Result<Node, Er
             ArgRef::Inline(iri.as_bytes().to_vec()),
         );
     }
-    let rep = block_on(kernel.issue(request, &Capability::scoped(["urn:cap:test:read"])))?;
+    let rep = block_on(kernel.issue(
+        request,
+        &Capability::scoped(["urn:cap:test:read", VIEWER_WRITE]),
+    ))?;
     model::parse(&rep.bytes)
 }
 
@@ -170,22 +217,30 @@ fn a_selection_never_writes() {
         .iter()
         .map(|r| text(r, "resource"))
         .collect();
-    assert!(
-        refs.contains(&format!("urn:iki:ui:screen:name:lens:session:resource:{chosen}").as_str())
-    );
+    assert!(refs.contains(&lensed("session", chosen, chosen).as_str()));
+    // The pinned pane does not move, and is given no selection to mark (ledger #3942).
     assert!(refs.contains(&"urn:iki:ui:screen:name:lens:dashboard:resource:urn:iki:ledger:default"));
 
     // Every form that writes is an edit form (the "Layout" form, each pane's "Pane" menu, ledger
     // #3952, and its Collapse toggle, ledger #3953), posting to the edit Sink: 1 + 4 × (move,
-    // tabs, close) + 4 collapse + the 2 reorders. The selection is in none of their fields. The
-    // rest are the four Maximize toggles, GETs of the workspace's own address that keep the
-    // selection and write nothing.
+    // tabs, close) + 4 collapse + the 2 reorders, and the toolbar's "Save as a new workspace"
+    // (ledger #3954), posting to the copy Sink (at version 1 there is no "Revert to version
+    // {m}": nothing is earlier). The selection is in none of their fields. The rest are the four Maximize toggles, GETs of the
+    // workspace's own address that keep the selection and write nothing.
     let forms = all(&screen, "form");
     let (edits, views): (Vec<&Node>, Vec<&Node>) =
         forms.into_iter().partition(|f| text(f, "method") == "post");
-    assert_eq!(edits.len(), 19);
+    assert_eq!(edits.len(), 20);
+    let sinks = [
+        format!("{WORKSPACE}:edit"),
+        format!("{WORKSPACE}:revert"),
+        format!("{WORKSPACE}:copy"),
+    ];
     for form in edits {
-        assert_eq!(text(form, "resource"), format!("{WORKSPACE}:edit"));
+        assert!(
+            sinks.contains(&text(form, "resource").to_string()),
+            "{form:?}"
+        );
         for field in all(form, "field") {
             assert!(!text(field, "value").contains(chosen), "{field:?}");
         }
@@ -215,8 +270,15 @@ fn a_selection_never_writes_through_the_face() {
     );
     let request = Request::new(Verb::Source, Iri::parse(face.as_str()).unwrap())
         .with_arg("select.item", ArgRef::Inline(chosen.as_bytes().to_vec()));
-    let rep = block_on(kernel.issue(request, &Capability::scoped(["urn:cap:test:read"]))).unwrap();
+    // The owner's own view: their write (else the page is a shared one, with its note).
+    let owner = workspace::write_scope("urn:person:alice");
+    let rep = block_on(kernel.issue(
+        request,
+        &Capability::scoped(["urn:cap:test:read", owner.as_str()]),
+    ))
+    .unwrap();
     let html = String::from_utf8(rep.bytes).unwrap();
+    assert!(!html.contains("data-ui-shared"), "{html}");
 
     let seen = seen.lock().unwrap();
     assert!(
@@ -227,20 +289,17 @@ fn a_selection_never_writes_through_the_face() {
     // The references the face resolved: the following panes at the selection, the pinned one
     // where it was.
     let read = |iri: String| seen.iter().any(|(_, i)| *i == iri);
-    assert!(read(format!(
-        "urn:iki:ui:screen:name:lens:session:resource:{chosen}"
-    )));
-    assert!(read(format!(
-        "urn:iki:ui:screen:name:lens:item:resource:{chosen}"
-    )));
+    assert!(read(lensed("session", chosen, chosen)));
+    assert!(read(lensed("item", chosen, chosen)));
     assert!(read(
         "urn:iki:ui:screen:name:lens:dashboard:resource:urn:iki:ledger:default".to_string()
     ));
     assert_eq!(html.matches("A pane&#39;s content.").count(), 4, "{html}");
 
     // The Layout form, the "Pane" menus' forms (ledger #3952) and the Collapse toggles (ledger
-    // #3953): every one an edit. The four Maximize toggles are GETs that write nothing.
-    assert_eq!(html.matches("<form").count(), 23, "{html}");
+    // #3953): every one an edit; and the toolbar's "Save as" (ledger #3954), to the copy Sink
+    // (no Revert at version 1). The four Maximize toggles are GETs that write nothing.
+    assert_eq!(html.matches("<form").count(), 24, "{html}");
     assert_eq!(html.matches("method=\"get\"").count(), 4, "{html}");
     for (at, _) in html.match_indices("<form") {
         let form = &html[at..];
@@ -250,7 +309,14 @@ fn a_selection_never_writes_through_the_face() {
             continue;
         }
         assert!(!form.contains(chosen), "{form}");
-        assert!(form.contains("name%3Aitem%3Aedit\""), "{form}");
+        if form.contains("name%3Aitem%3Acopy\"") {
+            assert!(form.contains(">Save as a new workspace</button>"), "{form}");
+            continue;
+        }
+        assert!(
+            form.contains("name%3Aitem%3Aedit\"") || form.contains("name%3Aitem%3Arevert\""),
+            "{form}"
+        );
         assert!(form.contains("name=\"if-version\""), "{form}");
     }
 }
@@ -545,12 +611,17 @@ fn the_workspace_is_an_ordinary_screen() {
         .iter()
         .find(|r| text(r, "label") == "Session")
         .unwrap();
-    let content = "urn:iki:ui:screen:name:lens:session:resource:urn:iki:ledger:default:item:3941";
+    let item = "urn:iki:ledger:default:item:3941";
+    let content = lensed("session", item, item);
     assert_eq!(text(session, "allow"), content);
     assert_eq!(text(all(session, "reference")[0], "resource"), content);
     assert_eq!(
         text(all(session, "link")[0], "href"),
-        "/lens/name/session/resource/urn:iki:ledger:default:item:3941"
+        ikigai_ui::lens::html_href(
+            "session",
+            item,
+            &BTreeMap::from([("selected".to_string(), item.to_string())])
+        )
     );
 
     // The address's selection is over the saved one.
@@ -560,7 +631,7 @@ fn the_workspace_is_an_ordinary_screen() {
         .iter()
         .map(|r| text(r, "resource"))
         .collect();
-    assert!(refs.contains(&"urn:iki:ui:screen:name:lens:trail:resource:urn:x:other"));
+    assert!(refs.contains(&lensed("trail", "urn:x:other", "urn:x:other").as_str()));
     assert!(refs.contains(&"urn:iki:ui:screen:name:lens:dashboard:resource:urn:iki:ledger:default"));
 
     // The "Layout" form posts one resize to the edit Sink, with if-version.
@@ -1630,4 +1701,317 @@ fn the_version_the_store_answers_is_the_forms_if_version() {
         .collect();
     assert!(versions.len() > 4);
     assert!(versions.iter().all(|v| *v == "7"), "{versions:?}");
+}
+
+// ---- Autosave, revert and save as (ledger #3954, design section 5A "Persistence") ----
+
+#[test]
+fn the_revert_and_copy_sinks_are_named_beside_the_edit() {
+    assert_eq!(workspace::revert(WORKSPACE), format!("{WORKSPACE}:revert"));
+    assert_eq!(workspace::copy(WORKSPACE), format!("{WORKSPACE}:copy"));
+    // Neither is a workspace's bare name.
+    assert!(workspace::parse_name(&workspace::revert(WORKSPACE)).is_none());
+    assert!(workspace::parse_name(&workspace::copy(WORKSPACE)).is_none());
+}
+
+/// Two windows (design section 5A "The edit"): an edit made against a version that is no
+/// longer the latest is a CONFLICT (409), not an invalid argument, so the shell's script can
+/// show the latest layout and say the one sentence; an edit naming no version is invalid.
+#[test]
+fn an_edit_made_against_an_older_version_is_a_conflict() {
+    assert!(workspace::check_version(&args(&[("if-version", "3")]), 3).is_ok());
+    assert!(workspace::check_version(&args(&[("if-version", " 3 ")]), 3).is_ok());
+    match workspace::check_version(&args(&[("if-version", "2")]), 3) {
+        Err(Error::Conflict(m)) => assert_eq!(m, workspace::CHANGED_ELSEWHERE),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        workspace::CHANGED_ELSEWHERE,
+        "This workspace changed in another window. Showing the latest; your last change was not saved."
+    );
+    for none in [args(&[]), args(&[("if-version", "two")])] {
+        match workspace::check_version(&none, 3) {
+            Err(Error::InvalidArgument { name, .. }) => assert_eq!(name, "if-version"),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// A copy (section 1 "Shared", section 5A "Save as a new workspace"): the same layout, panes and
+/// selection under a new label, validated; its name is the label as a key, made unique in the
+/// caller's partition; an empty or overlong label is refused.
+#[test]
+fn a_copy_keeps_the_layout_under_a_new_label_and_name() {
+    let ws = workspace::validate(ITEM).unwrap();
+    assert_eq!(workspace::copy_label("Item 3941"), "Item 3941 (copy)");
+    let long = "x".repeat(workspace::MAX_LABEL);
+    assert!(workspace::copy_label(&long).len() <= workspace::MAX_LABEL);
+    assert!(workspace::copy_label(&long).ends_with(" (copy)"));
+
+    let copy = workspace::copied(&ws, "  Item 3941 (copy) ").unwrap();
+    assert_eq!(copy.label, "Item 3941 (copy)");
+    assert_eq!(copy.layout, ws.layout);
+    assert_eq!(copy.panes, ws.panes);
+    assert_eq!(copy.selection, ws.selection);
+    assert!(workspace::copied(&ws, "   ").is_err());
+    assert!(workspace::copied(&ws, &"x".repeat(workspace::MAX_LABEL + 1)).is_err());
+
+    let first = workspace::copy_name("urn:person:bob", "Item 3941 (copy)", |_| false).unwrap();
+    assert_eq!(
+        first,
+        "urn:iki:ui:workspace:person:urn:person:bob:name:item-3941-copy"
+    );
+    let taken = first.clone();
+    let second =
+        workspace::copy_name("urn:person:bob", "Item 3941 (copy)", |n| n == taken).unwrap();
+    assert_eq!(
+        second,
+        "urn:iki:ui:workspace:person:urn:person:bob:name:item-3941-copy-2"
+    );
+    let bare = workspace::copy_name("urn:person:bob", "!!!", |_| false).unwrap();
+    assert!(bare.ends_with(":name:workspace"), "{bare}");
+    assert!(workspace::parse_name(&second).is_some());
+}
+
+/// The sentence a shared workspace's first change says, and what a copy Sink answers: the
+/// sentence as text, and the one link the shell's script reads to open the copy.
+#[test]
+fn a_shared_workspace_says_whose_it_is_once() {
+    assert_eq!(
+        workspace::shared_sentence("Alice", "Item 3941 (copy)"),
+        "This is Alice's workspace. Your change is saved in your own copy, \u{201c}Item 3941 (copy)\u{201d}. Alice's is unchanged."
+    );
+    let html = workspace::copied_html(
+        "urn:iki:ui:workspace:person:urn:person:bob:name:item-3941-copy",
+        "Saved <b>as</b> \"x\"",
+    );
+    assert!(
+        html.contains(
+            "<p role=\"status\" data-ui-said>Saved &lt;b&gt;as&lt;/b&gt; &quot;x&quot;</p>"
+        ),
+        "{html}"
+    );
+    assert!(html.contains(
+        "href=\"/workspace/urn:iki:ui:workspace:person:urn:person:bob:name:item-3941-copy\""
+    ));
+    assert!(html.contains(
+        "data-ui-workspace=\"urn:iki:ui:workspace:person:urn:person:bob:name:item-3941-copy\""
+    ));
+}
+
+/// The toolbar (section 5A "Persistence"): "Revert to version {m}", posting to the revert Sink
+/// with `if-version` the version the page was composed over and `to-version` the one before
+/// it, so with no script (every page composed over the latest) it goes back one change rather
+/// than writing the latest again; none at version 1; and "Save as a new workspace", a required
+/// label defaulting to "{label} (copy)", posting to the copy Sink. Both are forms, so both work
+/// with no script.
+#[test]
+fn the_workspace_offers_revert_and_save_as() {
+    let ws = workspace::validate(ITEM).unwrap();
+    let screen = workspace::compose(&ws, WORKSPACE, 12, &BTreeMap::new()).unwrap();
+    model::validate(&screen).unwrap();
+    let forms = all(&screen, "form");
+    let revert = forms
+        .iter()
+        .find(|f| text(f, "resource") == workspace::revert(WORKSPACE))
+        .expect("a revert form");
+    assert_eq!(text(revert, "method"), "post");
+    let fields: BTreeMap<&str, &str> = all(revert, "field")
+        .into_iter()
+        .map(|f| (text(f, "name"), text(f, "value")))
+        .collect();
+    assert_eq!(fields.get("to-version"), Some(&"11"));
+    assert_eq!(fields.get("if-version"), Some(&"12"));
+    let buttons: Vec<&str> = all(revert, "button")
+        .iter()
+        .map(|b| text(b, "label"))
+        .collect();
+    assert_eq!(buttons, ["Revert to version 11"]);
+    let first = workspace::compose(&ws, WORKSPACE, 1, &BTreeMap::new()).unwrap();
+    assert!(
+        all(&first, "form")
+            .iter()
+            .all(|f| text(f, "resource") != workspace::revert(WORKSPACE)),
+        "nothing to revert to at version 1"
+    );
+
+    let copy = forms
+        .iter()
+        .find(|f| text(f, "resource") == workspace::copy(WORKSPACE))
+        .expect("a save-as form");
+    let label = all(copy, "field")
+        .into_iter()
+        .find(|f| text(f, "name") == "label")
+        .expect("a label field");
+    assert_eq!(text(label, "value"), workspace::copy_label(&ws.label));
+    assert_eq!(label.properties.get("required"), Some(&Value::Bool(true)));
+    let buttons: Vec<&str> = all(copy, "button")
+        .iter()
+        .map(|b| text(b, "label"))
+        .collect();
+    assert_eq!(buttons, ["Save as a new workspace"]);
+}
+
+/// A workspace the viewer may not write (section 5A "A shared workspace", decision 5): its page
+/// says so under the heading BEFORE anything is changed, marked `data-ui-shared` on the html
+/// face (the shell's script then copies first), and offers no Revert, which would write the
+/// owner's history; "Save as" and the edit controls stay, for the viewer's own copy.
+#[test]
+fn a_shared_workspace_says_so_before_the_first_change() {
+    let ws = workspace::validate(ITEM).unwrap();
+    let shared = workspace::compose_viewed(
+        &ws,
+        WORKSPACE,
+        12,
+        &BTreeMap::new(),
+        None,
+        &[],
+        workspace::Viewer::Shared,
+    )
+    .unwrap();
+    model::validate(&shared).unwrap();
+    assert_eq!(shared.children[0].kind, "heading");
+    let note = &shared.children[1];
+    assert_eq!(note.kind, "text");
+    assert_eq!(text(note, "content"), workspace::SHARED_NOTE);
+    assert!(note.hint.contains_key(workspace::SHARED));
+    let forms = all(&shared, "form");
+    assert!(forms
+        .iter()
+        .all(|f| text(f, "resource") != workspace::revert(WORKSPACE)));
+    assert!(forms
+        .iter()
+        .any(|f| text(f, "resource") == workspace::copy(WORKSPACE)));
+    assert!(forms
+        .iter()
+        .any(|f| text(f, "resource") == workspace::edit(WORKSPACE)));
+    let own = workspace::compose_viewed(
+        &ws,
+        WORKSPACE,
+        12,
+        &BTreeMap::new(),
+        None,
+        &[],
+        workspace::Viewer::Owner,
+    )
+    .unwrap();
+    assert!(all(&own, "text")
+        .iter()
+        .all(|t| !t.hint.contains_key(workspace::SHARED)));
+    assert_eq!(
+        workspace::write_scope("urn:person:alice"),
+        "urn:cap:ui:workspace:write:person:urn:person:alice"
+    );
+
+    // Through the face, under a capability without the owner's write and with the copy
+    // Sink's (the viewer's own): the note, marked.
+    let (kernel, _) = face_host();
+    let face = format!(
+        "urn:iki:ui:html:screen:{}",
+        workspace::face_name(WORKSPACE, &BTreeMap::new())
+    );
+    let request = Request::new(Verb::Source, Iri::parse(face.as_str()).unwrap());
+    let rep = block_on(kernel.issue(
+        request,
+        &Capability::scoped(["urn:cap:test:read", VIEWER_WRITE]),
+    ))
+    .unwrap();
+    let html = String::from_utf8(rep.bytes).unwrap();
+    assert!(
+        html.contains(&format!(
+            "<p class=\"ui-note\" data-ui-shared>{}</p>",
+            workspace::SHARED_NOTE
+        )),
+        "{html}"
+    );
+}
+
+/// A viewer whose OWN write has lapsed (re-review of #110): Alice, on her own workspace, with
+/// neither her write nor what the copy Sink requires (her write too: a copy is written in the
+/// caller's partition). The page is not marked shared, which would have the shell's script
+/// copy; it says the write-off note under the heading (`data-ui-write-note`, which the script
+/// points every structural control at as it disables them), and offers neither Revert nor
+/// "Save as". With the copy Sink unbound, the same.
+#[test]
+fn a_viewer_whose_own_write_has_lapsed_sees_the_write_off_note_not_shared() {
+    let alice = workspace::write_scope("urn:person:alice");
+    let face = format!(
+        "urn:iki:ui:html:screen:{}",
+        workspace::face_name(WORKSPACE, &BTreeMap::new())
+    );
+    let lapsed = Capability::scoped(["urn:cap:test:read"]);
+    let (kernel, seen) = face_host_copying(&alice);
+    let request = Request::new(Verb::Source, Iri::parse(face.as_str()).unwrap());
+    let html = String::from_utf8(block_on(kernel.issue(request, &lapsed)).unwrap().bytes).unwrap();
+    assert!(!html.contains("data-ui-shared"), "{html}");
+    assert!(
+        html.contains(&format!(
+            "<h1>Item 3941</h1><p class=\"ui-note\" data-ui-write-note id=\"ui-write-note-0\">{}</p>",
+            workspace::WRITE_OFF_NOTE
+        )),
+        "{html}"
+    );
+    assert!(
+        !html.contains(">Save as a new workspace</button>"),
+        "{html}"
+    );
+    assert!(!html.contains(">Revert to version"), "{html}");
+    // Asking whether the copy is offered copied nothing: only reads entered an endpoint.
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .all(|(verb, _)| *verb == Verb::Source),
+        "{seen:?}"
+    );
+
+    // Her write back: her own page, with neither note, and its "Save as".
+    let (kernel, _) = face_host_copying(&alice);
+    let request = Request::new(Verb::Source, Iri::parse(face.as_str()).unwrap());
+    let cap = Capability::scoped(["urn:cap:test:read", alice.as_str()]);
+    let html = String::from_utf8(block_on(kernel.issue(request, &cap)).unwrap().bytes).unwrap();
+    assert!(!html.contains("data-ui-shared"), "{html}");
+    assert!(!html.contains("data-ui-write-note"), "{html}");
+    assert!(html.contains(">Save as a new workspace</button>"), "{html}");
+
+    // A host that binds no copy Sink: nothing to copy into, so the write-off note too.
+    let (kernel, _) = workspace_host_without_copy();
+    let request = Request::new(
+        Verb::Source,
+        Iri::parse(workspace::screen(WORKSPACE)).unwrap(),
+    );
+    let node = model::parse(
+        &block_on(kernel.issue(
+            request,
+            &Capability::scoped(["urn:cap:test:read", VIEWER_WRITE]),
+        ))
+        .unwrap()
+        .bytes,
+    )
+    .unwrap();
+    let note = &node.children[1];
+    assert_eq!(text(note, "content"), workspace::WRITE_OFF_NOTE);
+    assert!(note.hint.contains_key(workspace::WRITE_OFF));
+    assert!(all(&node, "form")
+        .iter()
+        .all(|f| text(f, "resource") != workspace::copy(WORKSPACE)));
+}
+
+/// [`workspace_host`] with no copy Sink bound.
+fn workspace_host_without_copy() -> (Kernel, Seen) {
+    let seen = Seen::default();
+    let pane = serde_json::to_vec(&serde_json::json!({
+        "kind": "text", "properties": {"content": "A pane's content."}
+    }))
+    .unwrap();
+    let space = EndpointSpace::new()
+        .bind(
+            Exact::new(WORKSPACE),
+            recorder("atom", seen.clone(), ITEM.to_vec(), "application/json"),
+        )
+        .bind(
+            UriTemplate::parse("urn:iki:ui:screen:name:lens:{rest}").unwrap(),
+            recorder("panes", seen.clone(), pane, model::MEDIA_TYPE),
+        );
+    (common::host_with(None, vec![Arc::new(space)]), seen)
 }
