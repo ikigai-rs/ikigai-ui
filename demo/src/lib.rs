@@ -54,9 +54,10 @@ pub const INBOX_WITHHELD: &str =
 /// The values `topic` takes.
 pub const TOPICS: [&str; 3] = ["question", "feedback", "support"];
 /// The demo's pages.
-pub const PAGES: [(&str, &str); 4] = [
+pub const PAGES: [(&str, &str); 5] = [
     ("gallery", "Gallery"),
     ("elements", "Elements"),
+    (LENSES_PAGE, "Lenses"),
     ("contact", "Contact"),
     ("support", "Support"),
 ];
@@ -80,6 +81,8 @@ not written by hand. The model is the contact service's own contract, the one it
 description is projected from; the same generation works from an OpenAPI document or another \
 model. Submitting it calls the Sink that contract describes.";
 
+const LENSES_PAGE: &str = "lenses";
+const NAV_SCRIPT_PATH: &str = "/demo-nav.js";
 const HTML: &str = "text/html; charset=utf-8";
 const JSON: &str = "application/json";
 const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
@@ -587,6 +590,45 @@ fn by_name(id: &str, summary: &str) -> Description {
         .output(HTML)
 }
 
+fn page_href(name: &str) -> String {
+    format!("/page/{name}")
+}
+
+fn gallery_links() -> String {
+    format!(
+        "<section aria-labelledby=\"explore-demo\">\n<h2 id=\"explore-demo\">Explore the demo</h2>\n<ul>\n\
+         <li><a href=\"{WORKSPACE_PATH}\">Workspace</a> — Arrange contact views with tabs and panes you can resize, collapse, maximize or add.</li>\n\
+         <li><a href=\"{}\">Lenses</a> — See the same contact data as a graph, table, list, dashboard or validation report.</li>\n\
+         </ul>\n</section>",
+        page_href(LENSES_PAGE)
+    )
+}
+
+async fn lenses_fragment(inv: &Invocation<'_>) -> Result<Representation, Error> {
+    use ikigai_ui::{lens, scene::EXAMPLE_GRAPH};
+
+    let instance = Iri::parse(format!("{}{EXAMPLE_GRAPH}", lens::INSTANCE)).expect("an IRI");
+    let registered = inv.issue(Request::new(Verb::Source, instance)).await?;
+    let names: Vec<String> = serde_json::from_slice(&registered.bytes)
+        .map_err(|e| invalid("lenses", format!("invalid contact lens list: {e}")))?;
+    let mut body = String::from("<h1>Lenses</h1>\n<p>Different views of the demo contact graph.</p>\n<ul class=\"demo-lenses\">\n");
+    for name in lens::precedence(&[names]) {
+        let iri = Iri::parse(format!("{}{name}", lens::NAME))
+            .map_err(|e| invalid("lens", e.to_string()))?;
+        let definition = inv.issue(Request::new(Verb::Source, iri)).await?;
+        let lens = lens::Lens::parse(&definition.bytes, &name)?;
+        let href = lens::html_href(&name, EXAMPLE_GRAPH, &Default::default());
+        body.push_str(&format!(
+            "<li><a href=\"{}\">{}</a> — {}.</li>\n",
+            html_text(&href),
+            html_text(&name),
+            html_text(&lens.legend)
+        ));
+    }
+    body.push_str("</ul>");
+    Ok(html(body.into_bytes()))
+}
+
 /// What a page's fragment shows: a note, and the resource (and its `as=`) it splices.
 fn fragment_parts(name: &str) -> (&'static str, &'static str, Option<&'static str>) {
     match name {
@@ -637,10 +679,18 @@ const LIGHTHOUSE: &[u8] = include_bytes!("../assets/lighthouse.jpg");
 pub fn site() -> EndpointSpace {
     let header = PAGES
         .iter()
-        .map(|(n, t)| format!("<a href=\"/page/{n}\">{t}</a>"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let header = format!("<nav aria-label=\"Site\">{header}</nav>");
+        .map(|(name, title)| (page_href(name), *title, *name == "gallery"))
+        .chain(std::iter::once((
+            WORKSPACE_PATH.to_string(),
+            "Workspace",
+            false,
+        )))
+        .map(|(href, title, home)| {
+            let alias = if home { " data-home-link" } else { "" };
+            format!("<li><a href=\"{href}\"{alias}>{title}</a></li>")
+        })
+        .collect::<String>();
+    let header = format!("<nav aria-label=\"Site\"><ul role=\"list\">{header}</ul></nav>");
     EndpointSpace::new()
         .bind(
             Exact::new(format!("{BASE}header")),
@@ -654,6 +704,24 @@ pub fn site() -> EndpointSpace {
                     .verb(Verb::Source)
                     .verb(Verb::Meta)
                     .output(HTML),
+            ),
+        )
+        .bind(
+            Exact::new(format!("{BASE}nav.js")),
+            FnEndpoint::new("uidemo-nav-script", |_: &Invocation<'_>| {
+                Ok(Representation::new(
+                    ReprType::new("text/javascript"),
+                    include_bytes!("../assets/nav.js").to_vec(),
+                )
+                .cacheable())
+            })
+            .with_description(
+                Description::new("uidemo-nav-script")
+                    .title("The demo's site navigation script")
+                    .summary("Marks the active page's link in the site navigation.")
+                    .verb(Verb::Source)
+                    .verb(Verb::Meta)
+                    .output("text/javascript"),
             ),
         )
         .bind(
@@ -687,6 +755,9 @@ pub fn site() -> EndpointSpace {
                 |inv: &Invocation<'_>| -> InvokeFuture<'_> {
                     Box::pin(async move {
                         let (name, _) = page_name(inv)?;
+                        if name == LENSES_PAGE {
+                            return lenses_fragment(inv).await;
+                        }
                         let (head, iri, face) = fragment_parts(name);
                         let mut request =
                             Request::new(Verb::Source, Iri::parse(iri).expect("an IRI"));
@@ -697,6 +768,9 @@ pub fn site() -> EndpointSpace {
                         let mut body = head.to_string();
                         if name == "contact" {
                             body.push_str(&format!("\n<p>{}</p>", html_text(GENERATED_NOTE)));
+                        } else if name == "gallery" {
+                            body.push('\n');
+                            body.push_str(&gallery_links());
                         }
                         body.push('\n');
                         let mut bytes = body.into_bytes();
@@ -793,6 +867,7 @@ pub fn root(store: Store) -> Arc<dyn Space> {
         .workspaces(true)
         // The demo has no look of its own, so it takes ikigai-ui's.
         .stylesheet("/ui/base.css")
+        .script(NAV_SCRIPT_PATH)
         .build()
         .expect("a valid family");
     #[allow(unused_mut)]
@@ -843,6 +918,7 @@ pub fn door() -> EdgeConfig {
     EdgeConfig {
         routes: RouteTable::new(vec![
             route("/", &format!("{BASE}page:gallery")),
+            route(NAV_SCRIPT_PATH, &format!("{BASE}nav.js")),
             route("/page/{name}", &format!("{BASE}page:{{name}}")),
             // A lensed view as a page in the shell (ledger #3538), the IRI one segment.
             route(

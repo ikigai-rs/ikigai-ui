@@ -169,6 +169,66 @@ async fn the_door_serves_the_gallery_and_a_working_contact_form() {
     assert!(!face.contains("withheld"), "{face}");
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn the_demo_nav_links_to_the_workspace_and_lenses() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(ikigai_ui_demo::serve(listener, Store::default()));
+
+    let workspace = ikigai_ui_demo::WORKSPACE_PATH;
+    let graph = ikigai_ui::scene::EXAMPLE_GRAPH;
+    let instance = Iri::parse(format!("{}{graph}", ikigai_ui::lens::INSTANCE)).unwrap();
+    let host = ikigai_ui_demo::kernel(ikigai_ui_demo::root(Store::default()));
+    let registered = host
+        .issue(Request::new(Verb::Source, instance), &Capability::root())
+        .await
+        .unwrap();
+    let names: Vec<String> = serde_json::from_slice(&registered.bytes).unwrap();
+
+    let lenses = call(addr, "GET", "/page/lenses", "").await;
+    assert!(lenses.starts_with("HTTP/1.1 200"), "{lenses}");
+    assert!(lenses.contains("<h1>Lenses</h1>"), "{lenses}");
+    let (_, list) = lenses.split_once("<ul class=\"demo-lenses\">").unwrap();
+    let (list, _) = list.split_once("</ul>").unwrap();
+    let mut lens_paths = Vec::new();
+    for name in ikigai_ui::lens::precedence(&[names]) {
+        let expected = ikigai_ui::lens::html_href(&name, graph, &Default::default());
+        let link = list
+            .split("<li>")
+            .find(|li| li.contains(&format!(">{name}</a>")))
+            .unwrap_or_else(|| panic!("missing {name} in {list}"));
+        let href = attribute(link, "href");
+        assert_eq!(href, expected);
+        lens_paths.push(href.to_string());
+    }
+
+    for target in std::iter::once("/".to_string())
+        .chain(ikigai_ui_demo::PAGES.map(|(name, _)| format!("/page/{name}")))
+        .chain(std::iter::once(workspace.to_string()))
+        .chain(lens_paths)
+    {
+        let page = call(addr, "GET", &target, "").await;
+        assert!(page.starts_with("HTTP/1.1 200"), "{target}: {page}");
+        let (_, nav) = page.split_once("<nav aria-label=\"Site\">").unwrap();
+        let (nav, _) = nav.split_once("</nav>").unwrap();
+        assert!(nav.starts_with("<ul "), "{target}: {nav}");
+        for href in [workspace, "/page/lenses"] {
+            let link = format!("<li><a href=\"{href}\">");
+            assert!(nav.contains(&link), "{target}: missing {href} in {nav}");
+            if target == "/" {
+                let (_, section) = page
+                    .split_once("<section aria-labelledby=\"explore-demo\">")
+                    .unwrap();
+                let (section, _) = section.split_once("</section>").unwrap();
+                assert!(
+                    section.contains(&link),
+                    "Gallery: missing {href} in {section}"
+                );
+            }
+        }
+    }
+}
+
 /// A lensed view opens through the door as a full page in the shell (ledger #3538): at the
 /// path its resource's view's "Lenses" form names, with the theme, the status region and the
 /// scene renderer, so the graph lens's canvas draws; its own form's lens= and facets pick
@@ -197,7 +257,7 @@ async fn the_door_serves_a_lensed_view_as_a_page() {
         "src=\"/ui/scene-renderer.js\"",
         "<div id=\"status\" role=\"status\"",
         "<main id=\"main\"",
-        "<a href=\"/page/gallery\">Gallery</a>",
+        "<a href=\"/page/gallery\" data-home-link>Gallery</a>",
         "<canvas",
     ] {
         assert!(page.contains(shell), "{shell} not in {page}");
