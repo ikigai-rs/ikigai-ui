@@ -32,6 +32,7 @@
 //! | `urn:iki:ui:lisp:compile` | transreptor | a screen Lisp program, run by `urn:lisp:eval`, to the model ([`sexpr::PROGRAM`]) |
 //! | `urn:iki:ui:prefixes` | data | the default prefix table, `ui:` for `urn:iki:ui:` ([`screen::PREFIXES`]) |
 //! | `urn:iki:ui:setting:name:{name}` | data | a setting a screen runs under: `target`, `theme`, `locale`, `density`, `viewer`, the default here, a host's screen space ahead of it ([`setting`]) |
+//! | `urn:iki:ui:view-context:in-force` | data (a host's corridor) | the named context a request was issued in: an as-of instant, a narrowed principal and a corpus, which lensed views read ([`context`]); unbound here |
 //! | `urn:iki:ui:face:screen:{screen}` | composition | a screen through the target its screen space names ([`target::SCREEN_FACE`]) |
 //! | `urn:iki:ui:workspace:person:{person}:name:{name}`, `urn:iki:ui:shape:workspace`, `urn:iki:ui:screen:workspace:{iri}`, `urn:iki:ui:screen:name:workspace:{rest}`, `urn:iki:ui:workspace:title:{rest}` | data, composition | a workspace atom (a host's), its closed shape, and the workspace as a screen, also under a screen name for a face, and its page's title ([`workspace`], [`Pages::workspaces`]) |
 //! | `urn:iki:ui:structure:name:{name}` | data | a structural node's SHACL shape: `reference` ([`reference`](mod@reference)), `region` ([`region`]) |
@@ -114,6 +115,7 @@ use ikigai_core::{
     Representation, Request, UriTemplate, Verb,
 };
 
+pub mod context;
 pub mod criterion;
 pub mod element;
 pub mod form;

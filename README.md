@@ -443,6 +443,30 @@ in GPUI. Renderer assets, example queries, and the demo fixture live in
 
 ![The board after choosing page two and the Todo facet, showing its fourth task.](docs/screenshots/lens-board-page-2-light.webp)
 
+### A lensed view in a named context (ledger #3943)
+
+A host can issue any lensed view (or a screen or workspace holding one) in a named
+**context**: a closed JSON resource with a `label` and up to three narrowings,
+`as-of` (an RFC 3339 instant), `scopes` (a narrowed principal) and `corpus` (the
+graphs a lens may read). The host turns it into corridors with
+[`context::issue`](src/context.rs): the context's space, binding
+`urn:iki:ui:view-context:in-force` and named by the SHA-256 of the context, ahead of
+the root, under the viewer's capability attenuated to `scopes`. Each view says its
+context in words ("In the context “Spring audit”: as of 2026-03-01T00:00:00Z; …").
+
+- **As of an instant.** A lens declares `"as-of": "{variable}"`, the variable its
+  query binds to the instant as an `xsd:dateTime` term (projected, like the focus,
+  and kept out of the rendered columns). Write the filter so that it holds outside an
+  as-of context too: `FILTER (COALESCE(?at <= ?asOf, true))`. A lens that declares
+  none **refuses** an as-of context in words, and runs nothing, rather than show the
+  present. Declare it only where every source the lens reads only appends (ledger
+  events, layer feeds, log segments, git): the store keeps no snapshots.
+- **As another principal** is only an attenuation of the viewer's own grant. A context
+  naming a grant the viewer does not hold, including another principal, is refused;
+  the lens's own reads also attenuate to the context's scopes.
+- **Over a corpus**: a lens reads only its graphs that are in the corpus (none, and it
+  says so), and a lens naming no graphs reads the corpus.
+
 ### Knowledge lenses
 
 `lens::examples()` also installs the fixture-backed `answer`, `passage`,

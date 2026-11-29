@@ -16,8 +16,9 @@
 //!   under the caller's capability narrowed to them, so a grant the caller holds but the region
 //!   does not name is not used inside it. A name the narrowed grant may not read stays
 //!   `Denied` inside, so a reference to it is withheld ([`crate::reference`]).
-//! - **Inheriting**: the screen's settings are read in the screen's space and bound inside, so
-//!   a region runs under the same target, theme and locale. A host's corridors stay ahead of
+//! - **Inheriting**: the screen's settings, and the context it was issued in
+//!   ([`crate::context::IN_FORCE`]), are read in the screen's space and bound inside, so a
+//!   region runs under the same target, theme, locale and context. A host's corridors stay ahead of
 //!   the region's space (core's confinement narrows; it cannot shadow), so a region cannot
 //!   override a setting the host's screen space binds.
 //!
@@ -176,9 +177,13 @@ pub async fn narrow<'a>(
         (None, s) | (s, None) => s,
         (Some(a), Some(b)) => Some(a.into_iter().filter(|s| b.contains(s)).collect()),
     };
+    // The screen's settings, and the context it was issued in (ledger #3943), pass inside.
     let settings = crate::setting::NAMES
         .iter()
-        .map(|n| Iri::parse(format!("{}{n}", crate::setting::PREFIX)).expect("a setting's IRI"));
+        .map(|n| Iri::parse(format!("{}{n}", crate::setting::PREFIX)).expect("a setting's IRI"))
+        .chain(std::iter::once(
+            Iri::parse(crate::context::IN_FORCE).expect("the context's IRI"),
+        ));
     let mut names: Vec<Iri> = allow;
     for s in settings {
         if !names.contains(&s) {

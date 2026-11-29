@@ -24,6 +24,12 @@
 //! | `urn:iki:ui:home` | data (a host's) | the home mapping, a JSON prefix table `[{"prefix", "href"}]`, longest prefix wins |
 //! | `urn:iki:ui:home:resource:{iri}` | data | where `{iri}` links: its home by the table, else its own view ([`crate::view::href`]) |
 //!
+//! **A lensed view issued in a named context** (ledger #3943, [`crate::context`]) reads the
+//! context in force: its as-of instant bound as an `xsd:dateTime` TERM to the variable the
+//! lens declares in `as-of` (a lens that declares none refuses an as-of context in words, and
+//! runs nothing, rather than show the present), its query read under the caller's capability
+//! attenuated to the context's scopes, over the lens's graphs in the context's corpus.
+//!
 //! **A lens query is read-only.** SELECT, CONSTRUCT or ASK, nothing else; an UPDATE keyword
 //! anywhere, or a SERVICE the lens does not list in `services`, is refused as
 //! `InvalidArgument` before anything runs. The store's time and answer budgets apply as for any
@@ -107,6 +113,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::context;
 use crate::model::{self, Node};
 
 /// A lens, by name.
@@ -312,6 +319,11 @@ pub struct Lens {
     /// Named vocabulary gestures (`extend` and `connect`), each fixing its target graph.
     #[serde(default)]
     pub actions: BTreeMap<String, actions::Action>,
+    /// The variable its query binds to a context's as-of instant, an `xsd:dateTime` TERM
+    /// (ledger #3943). Declared only by a lens whose sources only append; a lens without it
+    /// refuses an as-of context ([`crate::context`]).
+    #[serde(default, rename = "as-of")]
+    pub as_of: Option<String>,
 }
 
 /// A facet (ledger #3531): a query parameter `name` whose value, one of `values`, is bound to
@@ -487,6 +499,16 @@ impl Lens {
                 "lens",
                 format!("{lens}: `{}` is not a variable", l.focus),
             ));
+        }
+        if let Some(v) = &l.as_of {
+            if !variable_name(v) || *v == l.focus || l.facets.iter().any(|f| f.variable() == v) {
+                return Err(refuse(
+                    "lens",
+                    format!(
+                        "{lens}: `as-of` names a variable (letters, digits, `_`), not the focus or a facet's"
+                    ),
+                ));
+            }
         }
         Ok(l)
     }
@@ -1355,6 +1377,14 @@ async fn result(
     resource: &str,
     chosen: &Selection,
 ) -> Result<Representation, Error> {
+    let context = context::in_force(inv).await?;
+    if let Some(words) = context
+        .as_ref()
+        .and_then(|c| context_refusal(c, lens, resource))
+    {
+        // Refused before anything runs: never the present in place of the past.
+        return Err(refuse("context", words));
+    }
     let prepared = read_prepared(inv, name).await?;
     let form = prepared.form;
     // One row beyond the display bound (or structured answer window) detects overflow.
@@ -1378,6 +1408,11 @@ async fn result(
             bindings[f.variable()] = f.term(v);
         }
     }
+    // The context's instant, a TERM bound to the variable the lens declares for it.
+    if let (Some(at), Some(v)) = (context.as_ref().and_then(|c| c.as_of.as_ref()), &lens.as_of) {
+        bindings[v.as_str()] =
+            json!({"type": "literal", "value": at, "datatype": context::XSD_DATE_TIME});
+    }
     let mut request = Request::new(Verb::Source, iri(form.endpoint())?)
         .with_arg("query", ArgRef::Inline(text.into_bytes()))
         .with_arg(
@@ -1388,21 +1423,59 @@ async fn result(
         // The result graph as node objects: what the `graph` renderer's scene reads.
         request = request.with_arg("as", ArgRef::Inline(GRAPH.into()));
     }
-    if !lens.graphs.is_empty() {
-        // `{focus}` names the resource itself as a source, and inside an IRI a resource made
-        // from it (`urn:iki:ui:lens:report:{focus}`, its validation report): a graph argument,
-        // resolved through the kernel under the caller's capability, never text in the query.
-        let graphs: Vec<String> = lens
-            .graphs
-            .iter()
-            .map(|g| g.replace("{focus}", resource))
-            .collect();
+    // `{focus}` names the resource itself as a source, and inside an IRI a resource made
+    // from it (`urn:iki:ui:lens:report:{focus}`, its validation report): a graph argument,
+    // resolved through the kernel under the caller's capability, never text in the query. A
+    // context's corpus narrows them ([`context::Context::graphs`]).
+    let graphs = graphs_in(context.as_ref(), lens, resource);
+    if !graphs.is_empty() {
         for g in &graphs {
             iri(g)?;
         }
         request = request.with_arg("graph", ArgRef::Inline(graphs.join(" ").into_bytes()));
     }
-    inv.issue(request).await
+    // A context's narrowed principal: the caller's own grant attenuated, never a wider one.
+    match context.as_ref().and_then(|c| c.scopes.clone()) {
+        Some(scopes) => inv.issue_attenuated(request, scopes).await,
+        None => inv.issue(request).await,
+    }
+}
+
+/// The graphs `lens` reads for `resource`, `{focus}` filled, narrowed by `context`'s corpus.
+fn graphs_in(context: Option<&context::Context>, lens: &Lens, resource: &str) -> Vec<String> {
+    let own: Vec<String> = lens
+        .graphs
+        .iter()
+        .map(|g| g.replace("{focus}", resource))
+        .collect();
+    match context {
+        Some(c) => c.graphs(&own),
+        None => own,
+    }
+}
+
+/// Why `lens` refuses to show `resource` in `context`, in words, or `None` when it may: an
+/// as-of context and a lens that declares no `as-of` variable (it would show the present), or
+/// a corpus holding none of the graphs the lens reads.
+pub fn context_refusal(context: &context::Context, lens: &Lens, resource: &str) -> Option<String> {
+    if let (Some(at), None) = (&context.as_of, &lens.as_of) {
+        return Some(as_of_refusal(&lens.legend, at));
+    }
+    if context.corpus.is_some() && graphs_in(Some(context), lens, resource).is_empty() {
+        return Some(format!(
+            "{}: not shown in the context “{}”. None of the graphs this lens reads for \
+             {resource} is in the context's corpus.",
+            lens.legend, context.label
+        ));
+    }
+    None
+}
+
+fn as_of_refusal(legend: &str, at: &str) -> String {
+    format!(
+        "{legend}: not shown as of {at}. This lens reads only the present, so it refuses an \
+         as-of context rather than show now in its place."
+    )
 }
 
 async fn read_prepared(inv: &Invocation<'_>, name: &str) -> Result<Prepared, Error> {
@@ -1752,7 +1825,19 @@ pub async fn lensed(
     resource: &str,
     chosen: &Selection,
 ) -> Result<Node, Error> {
+    let context = context::in_force(inv).await?;
     if name == "operations" {
+        // The operations view reads the present (what may be done now): it declares no
+        // as-of variable, so it refuses an as-of context in words.
+        if let Some(at) = context.as_ref().and_then(|c| c.as_of.as_ref()) {
+            let view = json!({"kind": "group", "properties": {"label": "Operations"}, "children": [
+                {"kind": "heading", "properties": {"content": "Operations", "level": 2}},
+                {"kind": "text", "properties": {"content": as_of_refusal("Operations", at)}},
+            ]});
+            let view: Node = serde_json::from_value(view).map_err(|e| refuse("lens", e))?;
+            model::validate(&view)?;
+            return Ok(view);
+        }
         return actions::operations(inv, resource, chosen).await;
     }
     let lens = read_lens(inv, name).await?;
@@ -1801,73 +1886,86 @@ pub async fn lensed(
         request = request.with_arg(k.clone(), ArgRef::Inline(v.clone().into_bytes()));
     }
     let mut candidates = std::collections::BTreeSet::new();
-    let body = match inv.issue(request).await {
-        Ok(r) if construct => match frame(&r.bytes, lens.bound, &home)? {
-            Framed::Model(n) => n,
-            Framed::Empty => words_node(format!(
-                "{}: the query constructed nothing for {resource}.",
-                lens.legend
-            )),
-            // A constructed model is shown whole or not at all: a cut tree is not the model
-            // the lens meant.
-            Framed::Past(n) => words_node(format!(
+    let refused = context
+        .as_ref()
+        .and_then(|c| context_refusal(c, &lens, resource));
+    let answer = match refused {
+        // Refused in words before anything runs: never the present in place of the past.
+        Some(words) => Err(words),
+        None => Ok(inv.issue(request).await),
+    };
+    let body = match answer {
+        Err(words) => words_node(words),
+        Ok(answer) => match answer {
+            Ok(r) if construct => match frame(&r.bytes, lens.bound, &home)? {
+                Framed::Model(n) => n,
+                Framed::Empty => words_node(format!(
+                    "{}: the query constructed nothing for {resource}.",
+                    lens.legend
+                )),
+                // A constructed model is shown whole or not at all: a cut tree is not the model
+                // the lens meant.
+                Framed::Past(n) => words_node(format!(
                 "{}: the query constructed {n} nodes for {resource}, past the lens's bound of {}; \
                  a constructed model is shown whole or not at all, so nothing is shown.",
                 lens.legend, lens.bound
             )),
-        },
-        Ok(r) => {
-            let (mut rows, edges) = if r.repr_type.media_type.as_str() == GRAPH {
-                graph_rows(&r.bytes, lens.bound)?
-            } else {
-                (
-                    rows(
-                        &r.bytes,
-                        if structured(&lens.renderer) {
-                            MAX_BOUND
-                        } else {
-                            lens.bound
-                        },
-                    )?,
-                    Rows::default(),
-                )
-            };
-            for row in &rows.rows {
-                for (key, value) in row {
-                    if key != &lens.focus
-                        && value.contains(':')
-                        && actions::graph_term(value).is_ok()
-                    {
-                        candidates.insert(value.clone());
+            },
+            Ok(r) => {
+                let (mut rows, edges) = if r.repr_type.media_type.as_str() == GRAPH {
+                    graph_rows(&r.bytes, lens.bound)?
+                } else {
+                    (
+                        rows(
+                            &r.bytes,
+                            if structured(&lens.renderer) {
+                                MAX_BOUND
+                            } else {
+                                lens.bound
+                            },
+                        )?,
+                        Rows::default(),
+                    )
+                };
+                for row in &rows.rows {
+                    for (key, value) in row {
+                        if key != &lens.focus
+                            && value.contains(':')
+                            && actions::graph_term(value).is_ok()
+                        {
+                            candidates.insert(value.clone());
+                        }
                     }
                 }
+                // The focus is the resource the view is about, said in the heading, not a column.
+                // So is the as-of instant, said in the context's words.
+                rows.vars
+                    .retain(|v| *v != lens.focus && Some(v) != lens.as_of.as_ref());
+                let fill = Fill {
+                    lens: name,
+                    legend: &lens.legend,
+                    focus: resource,
+                    bound: lens.bound,
+                    page: chosen.get("page").and_then(|p| p.parse().ok()).unwrap_or(1),
+                    rows: &rows,
+                    edges: &edges,
+                    home: &home,
+                };
+                if rows.rows.is_empty() {
+                    words_node(format!(
+                        "{}: the query found nothing for {resource}.",
+                        lens.legend
+                    ))
+                } else {
+                    expand(&template, &fill)?
+                }
             }
-            // The focus is the resource the view is about, said in the heading, not a column.
-            rows.vars.retain(|v| *v != lens.focus);
-            let fill = Fill {
-                lens: name,
-                legend: &lens.legend,
-                focus: resource,
-                bound: lens.bound,
-                page: chosen.get("page").and_then(|p| p.parse().ok()).unwrap_or(1),
-                rows: &rows,
-                edges: &edges,
-                home: &home,
-            };
-            if rows.rows.is_empty() {
-                words_node(format!(
-                    "{}: the query found nothing for {resource}.",
-                    lens.legend
-                ))
-            } else {
-                expand(&template, &fill)?
-            }
-        }
-        Err(Error::Denied(_)) => words_node(format!(
-            "{}: withheld. You may not read what this lens reads for {resource}.",
-            lens.legend
-        )),
-        Err(e) => return Err(e),
+            Err(Error::Denied(_)) => words_node(format!(
+                "{}: withheld. You may not read what this lens reads for {resource}.",
+                lens.legend
+            )),
+            Err(e) => return Err(e),
+        },
     };
     let mut controls = vec![chooser_node(&choices, name)];
     for f in &lens.facets {
@@ -1900,6 +1998,11 @@ pub async fn lensed(
             .filter_map(|f| chosen.get(&f.name).map(|v| format!("{}: {v}", f.label)))
             .collect();
         children.push(json!({"kind": "text", "properties": {"content": format!("Showing only {}.", said.join("; "))}}));
+    }
+    if let Some(c) = &context {
+        // The context said in words, so nobody mistakes as-of for now, or a narrowed read
+        // for their whole one.
+        children.push(json!({"kind": "text", "properties": {"content": c.words()}}));
     }
     let view = json!({"kind": "group", "properties": {"label": lens.legend}, "children": children});
     let mut view: Node = serde_json::from_value(view).map_err(|e| refuse("lens", e))?;
