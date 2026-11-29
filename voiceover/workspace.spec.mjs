@@ -149,8 +149,9 @@ test("close: VoiceOver hears the Closed sentence", async ({ page, voiceOver, req
 // pane's heading, and VoiceOver says it: Contacts from the page, then Dashboard. This is a
 // scripted check only; the person's keyboard and screen-reader pass is recorded in
 // ACCESSIBILITY.md, Blocked until a person runs it.
-test("next pane: VoiceOver hears each pane's heading", async ({ page, voiceOver }) => {
+test("next pane: VoiceOver hears each pane's heading", async ({ page, voiceOver, request }) => {
   test.setTimeout(8 * 60 * 1000);
+  await revert(request); // the close test before this one closed Dashboard
   await openWorkspace(page, voiceOver);
   await page.locator('nav[aria-label="Panes"] > [data-ui-pane-keys]').waitFor();
   const said = [];
