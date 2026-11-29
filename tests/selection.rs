@@ -4,8 +4,9 @@
 //! A lensed view takes a request-local `selected=` set of IRIs. Every renderer marks the rows,
 //! items and nodes that hold one: in words ("(selected)" after the label) and, on a face that
 //! claims `urn:iki:ui:hint:role:`, as a `ui-selected` class too, so color never carries it. The
-//! view says how many of the selection it holds, and on a workspace every lensed pane is given
-//! the whole selection (one IRI per role), so each pane marks and counts the same set.
+//! view says how many of the selection it holds, of what it renders. On a workspace a lensed
+//! pane is given only the IRIs of the roles it follows (decision 9, section 3: pinned panes stay
+//! as they are), so a boosted swap of the following panes leaves no stale marks.
 
 mod common;
 
@@ -49,7 +50,13 @@ fn lensed(kernel: &Kernel, lens: &str, focus: &str, selected: &str) -> String {
 fn linked(page: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for part in page.split("href=\"/ui/view/resource/").skip(1) {
-        let iri = part.split('"').next().unwrap().to_string();
+        let iri = part
+            .split('"')
+            .next()
+            .unwrap()
+            .replace("%2F", "/")
+            .replace("%23", "#")
+            .replace("%3A", ":");
         if !out.contains(&iri) {
             out.push(iri);
         }
@@ -89,6 +96,8 @@ fn every_named_renderer_marks_what_it_holds_of_the_selection() {
         ("contact-table", EXAMPLE_GRAPH),
         ("contact-list", EXAMPLE_GRAPH),
         ("contact-graph", EXAMPLE_GRAPH),
+        // A `construct` lens: its model is built by its query, not a template.
+        ("contact-dashboard", EXAMPLE_GRAPH),
         ("graph", EXAMPLE_GRAPH),
         ("shacl-violations", EXAMPLE_GRAPH),
         ("asserted-vs-derived", EXAMPLE_LOG),
@@ -204,34 +213,38 @@ fn a_lensed_page_folds_the_requests_selected_set_into_its_screen() {
 
 const WORKSPACE: &str = "urn:iki:ui:workspace:person:urn:person:probe:name:linked";
 
-/// Two lensed panes over the contact graph on one screen: the list emits `part`, the table
-/// follows `graph` and does not follow `part`.
+/// Three lensed panes over the contact graph on one screen: the list emits `part`, the table
+/// follows `graph` and `part` (it has no `{part}` placeholder: it marks the part, and does not
+/// move to it), and the pinned list follows nothing.
 const ATOM: &str = r#"{
   "label": "Linked contacts",
   "layout": {"split": "row", "children": [
-    {"share": 500, "pane": "list"},
-    {"share": 500, "pane": "table"}
+    {"share": 333, "pane": "list"},
+    {"share": 333, "pane": "table"},
+    {"share": 334, "pane": "pinned"}
   ]},
   "panes": {
     "list": {"label": "Contacts", "content": "lens:contact-list:resource:{graph}", "follows": "graph", "emits": "part"},
-    "table": {"label": "Fields", "content": "lens:contact-table:resource:{graph}", "follows": "graph"}
+    "table": {"label": "Fields", "content": "lens:contact-table:resource:{graph}", "follows": "graph part"},
+    "pinned": {"label": "Pinned", "content": "lens:contact-list:resource:urn:iki:ui:example:graph:contact"}
   },
   "selection": {"graph": "urn:iki:ui:example:graph:contact"}
 }"#;
 
 fn workspace_host() -> Kernel {
+    workspace_host_with(ATOM.as_bytes().to_vec())
+}
+
+fn workspace_host_with(atom: Vec<u8>) -> Kernel {
     let atom = EndpointSpace::new().bind(
         Exact::new(WORKSPACE),
-        FnEndpoint::new("test-workspace-linked", |_: &Invocation<'_>| {
-            Ok(
-                Representation::new(ReprType::new("application/json"), ATOM.as_bytes().to_vec())
-                    .cacheable(),
-            )
+        FnEndpoint::new("test-workspace-linked", move |_: &Invocation<'_>| {
+            Ok(Representation::new(ReprType::new("application/json"), atom.clone()).cacheable())
         })
         .with_description(
             Description::new("test-workspace-linked")
                 .title("A workspace atom")
-                .summary("Two lensed panes on one screen.")
+                .summary("Three lensed panes on one screen.")
                 .verb(Verb::Source)
                 .output("application/json"),
         ),
@@ -262,40 +275,80 @@ fn pane<'a>(page: &'a str, key: &str) -> &'a str {
 }
 
 #[test]
-fn every_lensed_pane_on_the_screen_marks_and_counts_the_same_selection() {
+fn a_following_pane_marks_and_counts_the_roles_it_follows() {
     let kernel = workspace_host();
-    // `part` selects a field: the list shows it as an item, the table as a row. `graph` is the
-    // focus of both, held and never marked.
+    // The table follows `part`: it marks the selected field's row and counts it. `graph` is its
+    // focus, held and never marked.
     let page = workspace_html(&kernel, &[("part", EMAIL)]);
-    let list = pane(&page, "list");
     let table = pane(&page, "table");
-    assert!(list.contains("<li class=\"ui-selected\">"), "{list}");
-    assert!(list.contains(">email (selected)</a>"), "{list}");
     assert!(table.contains("<tr class=\"ui-selected\">"), "{table}");
     assert!(
         table.contains(&format!(">{EMAIL} (selected)</a>")),
         "{table}"
     );
-    for p in [list, table] {
-        assert!(p.contains("data-ui-holds=\"2 2\""), "{p}");
-        assert_eq!(p.matches(" (selected)</a>").count(), 1, "{p}");
-    }
-    // A topic is in the list's answer and not the table's: each view says what it holds.
+    assert!(table.contains("data-ui-holds=\"2 2\""), "{table}");
+    assert_eq!(table.matches(" (selected)</a>").count(), 1, "{table}");
+    // A topic is not in the table's answer: it says it holds the focus alone.
     let page = workspace_html(&kernel, &[("part", BUG)]);
-    let list = pane(&page, "list");
     let table = pane(&page, "table");
-    assert!(list.contains(">bug (selected)</a>"), "{list}");
-    assert!(list.contains("data-ui-holds=\"2 2\""), "{list}");
     assert!(table.contains("data-ui-holds=\"1 2\""), "{table}");
     assert!(!table.contains("(selected)"), "{table}");
     assert!(!table.contains("ui-selected"), "{table}");
 }
 
 #[test]
-fn a_pane_is_given_the_whole_selection_as_its_selected_set() {
+fn a_pane_that_does_not_follow_a_role_is_unchanged_when_it_moves() {
+    let kernel = workspace_host();
+    let ws = ikigai_ui::workspace::validate(ATOM.as_bytes()).unwrap();
+    // The screen a pane reads is the key the kernel caches its answer under.
+    let screen = |key: &str, part: Option<&str>| {
+        let mut selection = ws.selection.clone();
+        if let Some(p) = part {
+            selection.insert("part".into(), p.into());
+        }
+        ikigai_ui::workspace::content(&ws.panes[key], &selection).unwrap()
+    };
+    let before = workspace_html(&kernel, &[]);
+    for part in [EMAIL, BUG] {
+        let after = workspace_html(&kernel, &[("part", part)]);
+        // The pinned pane, and the list (it emits `part` and does not follow it), keep their
+        // screen, so their cache entry, and their answer: no marks, no count.
+        for key in ["pinned", "list"] {
+            // The pane's answer: what follows its "Open … alone" link (its header's maximize
+            // and restore links keep the address, so they change with it).
+            let answer = |page: &'_ str| {
+                let p = pane(page, key);
+                p[p.find(" alone</a>").unwrap_or_else(|| panic!("{p}"))..].to_string()
+            };
+            let (was, now) = (answer(&before), answer(&after));
+            assert_eq!(
+                screen(key, None),
+                screen(key, Some(part)),
+                "{key}: one cache entry"
+            );
+            assert_eq!(was, now, "{key}: the same answer");
+            assert!(!now.contains("(selected)"), "{key}: {now}");
+        }
+        // The pinned pane is given no selection at all: no set, no count.
+        assert!(!screen("pinned", Some(part)).contains("selected"));
+        assert!(!pane(&after, "pinned").contains("data-ui-holds"), "{after}");
+        // The list follows `graph`, its focus: it holds that one, whatever `part` is.
+        assert!(
+            pane(&after, "list").contains("data-ui-holds=\"1 1\""),
+            "{after}"
+        );
+        {}
+        // The pane that follows it moved its marks.
+        assert!(pane(&after, "table").contains("data-ui-holds"), "{after}");
+    }
+}
+
+#[test]
+fn a_pane_is_given_its_own_roles_iris_as_its_selected_set() {
     let ws = ikigai_ui::workspace::validate(ATOM.as_bytes()).unwrap();
     let mut selection = ws.selection.clone();
     selection.insert("part".into(), EMAIL.into());
+    selection.insert("other".into(), BUG.into());
     let table = ikigai_ui::workspace::content(&ws.panes["table"], &selection).unwrap();
     let (lens, chosen, resource) =
         ikigai_ui::lens::parse_screen(table.strip_prefix("urn:iki:ui:screen:name:").unwrap())
@@ -308,13 +361,101 @@ fn a_pane_is_given_the_whole_selection_as_its_selected_set() {
     assert_eq!(
         chosen["selected"],
         format!("{EXAMPLE_GRAPH} {EMAIL}"),
-        "one IRI per role, roles in order"
+        "one IRI per role it follows, never a role it does not, sorted"
     );
-    // A screen that is not a lens, and the operations lens, are left as they are.
+    // A pinned pane is given nothing: its content is as it was written.
+    assert_eq!(
+        ikigai_ui::workspace::content(&ws.panes["pinned"], &selection).unwrap(),
+        format!("urn:iki:ui:screen:name:{}", ws.panes["pinned"].content)
+    );
+    // A screen that is not a lens is left as it is.
     let mut other = ws.panes["table"].clone();
     other.content = "gallery".into();
     assert_eq!(
         ikigai_ui::workspace::content(&other, &selection).unwrap(),
         "urn:iki:ui:screen:name:gallery"
     );
+}
+
+#[test]
+fn a_pane_whose_set_passes_the_bound_is_capped_and_says_what_it_drops() {
+    // The table's content already names 8 IRIs; with its 2 roles' that is 10. Its roles' come
+    // first; the pane is shown, and says which 2 it does not mark.
+    let own: Vec<String> = (0..8).map(|i| format!("urn:test:own:{i}")).collect();
+    let mut chosen = BTreeMap::new();
+    chosen.insert("selected".to_string(), own.join(" "));
+    let content = ikigai_ui::lens::screen_name("contact-table", "{graph}", &chosen);
+    let atom = ATOM.replace("lens:contact-table:resource:{graph}", &content);
+    let ws = ikigai_ui::workspace::validate(atom.as_bytes()).unwrap();
+    let mut selection = ws.selection.clone();
+    selection.insert("part".into(), EMAIL.into());
+    let screen = ikigai_ui::workspace::content(&ws.panes["table"], &selection).unwrap();
+    let (_, chosen, _) =
+        ikigai_ui::lens::parse_screen(screen.strip_prefix("urn:iki:ui:screen:name:").unwrap())
+            .unwrap()
+            .unwrap();
+    let set = ikigai_ui::lens::selected_set(&chosen["selected"]).unwrap();
+    assert_eq!(set.len(), ikigai_ui::lens::MAX_SELECTED, "{set:?}");
+    assert!(set.contains(&EXAMPLE_GRAPH.to_string()), "{set:?}");
+    assert!(set.contains(&EMAIL.to_string()), "{set:?}");
+    assert!(!set.contains(&own[6]) && !set.contains(&own[7]), "{set:?}");
+
+    // Through the face: the pane is shown, marked, and says in words what it dropped.
+    let kernel = workspace_host_with(atom.into_bytes());
+    let page = workspace_html(&kernel, &[("part", EMAIL)]);
+    let table = pane(&page, "table");
+    assert!(
+        table.contains(&format!(
+            "This pane marks at most 8 selected IRIs; not marked: {}, {}.",
+            own[6], own[7]
+        )),
+        "{table}"
+    );
+    assert!(table.contains("<tr class=\"ui-selected\">"), "{table}");
+    assert!(table.contains("data-ui-holds=\"2 8\""), "{table}");
+}
+
+#[test]
+fn one_selected_set_is_one_screen_in_any_order() {
+    assert_eq!(
+        ikigai_ui::lens::canonical_selected("urn:b:2  urn:a:1 urn:b:2"),
+        "urn:a:1 urn:b:2"
+    );
+    // The html face folds a request's `selected=` into its screen sorted, so both orders are
+    // one request, one cache entry, one answer.
+    let kernel = common::host(None);
+    let screen = format!("urn:iki:ui:html:screen:lens:contact-list:resource:{EXAMPLE_GRAPH}");
+    let ab = issue(&kernel, &screen, &[("selected", &format!("{BUG} {EMAIL}"))]).unwrap();
+    let ba = issue(&kernel, &screen, &[("selected", &format!("{EMAIL} {BUG}"))]).unwrap();
+    assert!(ab.contains("data-ui-holds=\"2 2\""), "{ab}");
+    assert_eq!(ab, ba);
+}
+
+#[test]
+fn a_board_counts_only_what_its_page_shows() {
+    let kernel = common::host(None);
+    let plain = lensed(&kernel, "demo-board", DEMO_GRAPH, "");
+    let first = linked(&plain)
+        .into_iter()
+        .find(|iri| iri != DEMO_GRAPH)
+        .unwrap();
+    // On the first page the card is shown in its column and in the board's Selection list:
+    // both say "(selected)".
+    let page = lensed(&kernel, "demo-board", DEMO_GRAPH, &first);
+    assert!(page.contains("data-ui-holds=\"1 1\""), "{page}");
+    let on_its_page = page.matches(" (selected)").count();
+    // Past the last column page no card is shown: only the Selection list's link is marked,
+    // and that is what the count says it holds.
+    let mut chosen = BTreeMap::new();
+    chosen.insert("selected".to_string(), first.clone());
+    chosen.insert("page".to_string(), "1000".to_string());
+    let screen = ikigai_ui::lens::screen_name("demo-board", DEMO_GRAPH, &chosen);
+    let page = issue(&kernel, &format!("urn:iki:ui:html:screen:{screen}"), &[]).unwrap();
+    assert!(page.contains("No cards on column page 1000"), "{page}");
+    assert_eq!(
+        page.matches(" (selected)").count(),
+        on_its_page - 1,
+        "{page}"
+    );
+    assert!(page.contains("data-ui-holds=\"1 1\""), "{page}");
 }

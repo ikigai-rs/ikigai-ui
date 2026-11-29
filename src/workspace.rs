@@ -22,8 +22,8 @@
 //! [`TABS`] (the active pane's key), and each pane a [`crate::region`] labeled with the pane's
 //! label, allowed to read only its content screen and attenuated by its `scopes`, whose child is
 //! a [`crate::reference`] to that screen with the selection put in (a lensed pane is also given
-//! the whole selection as its `selected=` set, so every lensed pane marks and counts the same
-//! IRIs, ledger #3942). A face that does not claim
+//! its followed roles' IRIs as its `selected=` set, to mark and count, ledger #3942; a pinned
+//! pane is given nothing). A face that does not claim
 //! [`HINTS`] drops the hints and keeps the panes in reading order: the linear form.
 //!
 //! ## No authority (decision 10)
@@ -596,12 +596,33 @@ pub fn selection(
 
 /// A pane's content screen with the selection put in, or the role it is still waiting for.
 ///
-/// A lensed pane (`lens:{lens}…:resource:{iri}`, any lens but `operations`) is also given the
-/// whole selection as its request-local `selected=` set (ledger #3942): every role's IRI, each
-/// once, after any the pane's own content names. Its renderer marks the rows and nodes that hold
-/// one, and the view says how many of the selection it holds. A pane that follows no role is
-/// given it too, so every lensed view on the screen marks the same selection.
+/// A lensed pane (`lens:{lens}…:resource:{iri}`, any lens but `operations`) that follows a role
+/// is also given that role's IRI in its request-local `selected=` set (ledger #3942; section 3):
+/// only the roles it follows, never another pane's, so a selection it does not follow leaves
+/// its screen, and its cache entry, as they are. A pinned pane, and one whose roles are not
+/// selected, is given nothing. Its renderer marks the rows and nodes that hold one, and the view
+/// says how many of the set it holds. The set is the followed roles' IRIs first, then any the
+/// pane's own content names, each once, at most [`crate::lens::MAX_SELECTED`] (what is past it
+/// is dropped, and the pane's region says so), in canonical order.
 pub fn content(pane: &Pane, selection: &BTreeMap<String, String>) -> Result<String, String> {
+    composed(pane, selection).map(|(screen, _)| screen)
+}
+
+/// The followed roles' IRIs a pane is given (one per role, in its `follows` order). `accepts`
+/// is not checked here: the workspace reads no IRI's classes, so a pane moves to, and marks,
+/// any IRI of a role it follows; this is the one place a class check would narrow both.
+fn followed_iris<'s>(pane: &Pane, selection: &'s BTreeMap<String, String>) -> Vec<&'s str> {
+    pane.followed()
+        .into_iter()
+        .filter_map(|role| selection.get(role).map(String::as_str))
+        .collect()
+}
+
+/// [`content`], with the IRIs dropped from the pane's `selected=` set past its bound.
+fn composed(
+    pane: &Pane,
+    selection: &BTreeMap<String, String>,
+) -> Result<(String, Vec<String>), String> {
     let mut out = pane.content.clone();
     for role in pane.followed() {
         let slot = format!("{{{role}}}");
@@ -614,34 +635,41 @@ pub fn content(pane: &Pane, selection: &BTreeMap<String, String>) -> Result<Stri
         .strip_prefix("urn:iki:ui:screen:name:")
         .unwrap_or(&out)
         .to_string();
-    let bare = with_selected(&bare, selection);
-    Ok(format!("urn:iki:ui:screen:name:{bare}"))
+    let (bare, dropped) = with_selected(&bare, &followed_iris(pane, selection));
+    Ok((format!("urn:iki:ui:screen:name:{bare}"), dropped))
 }
 
-/// `screen` with the selection's IRIs added to its `selected=` set, when it is a lensed screen
-/// (not the operations lens) and the selection names any; else `screen` as it is.
-fn with_selected(screen: &str, selection: &BTreeMap<String, String>) -> String {
-    if selection.is_empty() {
-        return screen.to_string();
+/// `screen` with `iris` (a pane's followed roles' IRIs) added to its `selected=` set, when it
+/// is a lensed screen (not the operations lens) and `iris` names any; else `screen` as it is.
+/// The roles' IRIs come first; past [`crate::lens::MAX_SELECTED`] the rest are dropped and
+/// returned.
+fn with_selected(screen: &str, iris: &[&str]) -> (String, Vec<String>) {
+    if iris.is_empty() {
+        return (screen.to_string(), Vec::new());
     }
     let Some(Ok((lens, mut chosen, resource))) = crate::lens::parse_screen(screen) else {
-        return screen.to_string();
+        return (screen.to_string(), Vec::new());
     };
     if lens == "operations" {
-        return screen.to_string();
+        return (screen.to_string(), Vec::new());
     }
-    let mut set: Vec<&str> = chosen
-        .get("selected")
-        .map(|v| v.split_ascii_whitespace().collect())
-        .unwrap_or_default();
-    for iri in selection.values() {
-        if !set.contains(&iri.as_str()) {
+    let mut set: Vec<&str> = Vec::new();
+    let own = chosen.get("selected").cloned().unwrap_or_default();
+    for iri in iris.iter().copied().chain(own.split_ascii_whitespace()) {
+        if !set.contains(&iri) {
             set.push(iri);
         }
     }
-    let set = set.join(" ");
-    chosen.insert("selected".into(), set);
-    crate::lens::screen_name(&lens, &resource, &chosen)
+    let dropped = set
+        .split_off(set.len().min(crate::lens::MAX_SELECTED))
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    chosen.insert(
+        "selected".into(),
+        crate::lens::canonical_selected(&set.join(" ")),
+    );
+    (crate::lens::screen_name(&lens, &resource, &chosen), dropped)
 }
 
 fn text(name: &str, value: impl Into<String>) -> (String, Value) {
@@ -1092,8 +1120,23 @@ fn pane_region(
     ));
     children.extend(pane_menu(key, whole));
     let mut properties = vec![text("label", &pane.label)];
-    match content(pane, selection) {
-        Ok(screen) => {
+    match composed(pane, selection) {
+        Ok((screen, dropped)) => {
+            if !dropped.is_empty() {
+                // Capped, never refused: the pane is shown, and says what it does not mark.
+                children.push(node(
+                    "text",
+                    vec![text(
+                        "content",
+                        format!(
+                            "This pane marks at most {} selected IRIs; not marked: {}.",
+                            crate::lens::MAX_SELECTED,
+                            dropped.join(", ")
+                        ),
+                    )],
+                    vec![],
+                ));
+            }
             let alone = screen.trim_start_matches("urn:iki:ui:screen:name:");
             children.push(node(
                 "link",

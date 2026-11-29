@@ -65,7 +65,8 @@
 //    #status, how many of the selection each view holds, from each view's [data-ui-holds]
 //    paragraph (its text says the same on screen, so with no script nothing is lost): "2
 //    selected. Contacts holds 2 of them; Fields holds 1 of them." A view in a pane is named by
-//    its pane. Opening a page with only its saved selection says nothing, and neither does a
+//    its pane; a pane is given only the roles it follows, so views given sets of different
+//    sizes each say their own ("Fields holds 2 of its 2 selected"). Opening a page with only its saved selection says nothing, and neither does a
 //    swap or a live refetch (D9); a page that arrives with its own sentence ([data-ui-announce])
 //    keeps #status empty, so that sentence is heard once.
 (function () {
@@ -1532,23 +1533,29 @@
 (function () {
   "use strict";
   // "2 selected. Contacts holds 2 of them; Topics holds 1 of them; Board holds none of them."
+  // On a workspace each pane is given only the roles it follows, so when the views were given
+  // sets of different sizes each says its own: "Fields holds 2 of its 2 selected; Trail holds
+  // none of its 1 selected."
   function sentence(root) {
     var views = root.querySelectorAll("main [data-ui-holds]");
     if (!views.length) return "";
-    var of = 0;
-    var parts = [];
+    var counted = [];
     Array.prototype.forEach.call(views, function (p) {
       var nums = (p.getAttribute("data-ui-holds") || "").split(" ");
       var n = parseInt(nums[0], 10);
       var m = parseInt(nums[1], 10);
       if (!(n >= 0) || !(m > 0)) return;
-      if (m > of) of = m;
       var pane = p.closest("section.ui-pane[aria-label]");
       var name = (pane && pane.getAttribute("aria-label")) || p.getAttribute("data-ui-view") || "A view";
-      parts.push(name + " holds " + (n === 0 ? "none" : n) + " of them");
+      counted.push({ name: name, n: n === 0 ? "none" : String(n), m: m });
     });
-    if (!parts.length) return "";
-    return of + " selected. " + parts.join("; ") + ".";
+    if (!counted.length) return "";
+    var of = counted[0].m;
+    var same = counted.every(function (c) { return c.m === of; });
+    var parts = counted.map(function (c) {
+      return c.name + " holds " + c.n + (same ? " of them" : " of its " + c.m + " selected");
+    });
+    return (same ? of + " selected. " : "") + parts.join("; ") + ".";
   }
   // Whether the address names a selection: a `select.{role}` or `selected` parameter.
   function addressed() {

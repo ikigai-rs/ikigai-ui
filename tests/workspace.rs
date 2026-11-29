@@ -20,7 +20,7 @@ const ITEM: &[u8] = include_bytes!("fixtures/workspace/item.json");
 const WORKSPACE: &str = "urn:iki:ui:workspace:person:urn:person:alice:name:item";
 
 /// A lensed pane's content screen as the workspace composes it: the lens at `resource`, given
-/// the whole selection as its `selected=` set (ledger #3942).
+/// the IRIs of the roles it follows as its `selected=` set (ledger #3942).
 fn lensed(lens: &str, resource: &str, selected: &str) -> String {
     let chosen = BTreeMap::from([("selected".to_string(), selected.to_string())]);
     format!(
@@ -181,8 +181,8 @@ fn a_selection_never_writes() {
         .map(|r| text(r, "resource"))
         .collect();
     assert!(refs.contains(&lensed("session", chosen, chosen).as_str()));
-    // The pinned pane does not move; it is given the selection to mark (ledger #3942).
-    assert!(refs.contains(&lensed("dashboard", "urn:iki:ledger:default", chosen).as_str()));
+    // The pinned pane does not move, and is given no selection to mark (ledger #3942).
+    assert!(refs.contains(&"urn:iki:ui:screen:name:lens:dashboard:resource:urn:iki:ledger:default"));
 
     // Every form that writes is an edit form (the "Layout" form, each pane's "Pane" menu, ledger
     // #3952, and its Collapse toggle, ledger #3953), posting to the edit Sink: 1 + 4 × (move,
@@ -238,7 +238,9 @@ fn a_selection_never_writes_through_the_face() {
     let read = |iri: String| seen.iter().any(|(_, i)| *i == iri);
     assert!(read(lensed("session", chosen, chosen)));
     assert!(read(lensed("item", chosen, chosen)));
-    assert!(read(lensed("dashboard", "urn:iki:ledger:default", chosen)));
+    assert!(read(
+        "urn:iki:ui:screen:name:lens:dashboard:resource:urn:iki:ledger:default".to_string()
+    ));
     assert_eq!(html.matches("A pane&#39;s content.").count(), 4, "{html}");
 
     // The Layout form, the "Pane" menus' forms (ledger #3952) and the Collapse toggles (ledger
@@ -569,7 +571,7 @@ fn the_workspace_is_an_ordinary_screen() {
         .map(|r| text(r, "resource"))
         .collect();
     assert!(refs.contains(&lensed("trail", "urn:x:other", "urn:x:other").as_str()));
-    assert!(refs.contains(&lensed("dashboard", "urn:iki:ledger:default", "urn:x:other").as_str()));
+    assert!(refs.contains(&"urn:iki:ui:screen:name:lens:dashboard:resource:urn:iki:ledger:default"));
 
     // The "Layout" form posts one resize to the edit Sink, with if-version.
     let form = all(&screen, "form").into_iter().last().unwrap();
