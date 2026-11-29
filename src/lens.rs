@@ -1888,6 +1888,9 @@ pub async fn lensed(
         Some(words) => Err(words),
         None => Ok(inv.issue(request).await),
     };
+    // A denied result is never counted, and its counts are never asked for: a denial is not
+    // cached, so each would be one more denied request a render.
+    let denied = matches!(answer, Ok(Err(Error::Denied(_))));
     let body = match answer {
         Err(words) => words_node(words),
         Ok(answer) => match answer {
@@ -1962,13 +1965,21 @@ pub async fn lensed(
         },
     };
     let mut controls = vec![chooser_node(&choices, name)];
+    let mut counted = 0;
     for f in &lens.facets {
         for v in &f.values {
             let mut field = json!({"kind": "field", "properties": {
                 "label": format!("{}: {v}", f.label), "name": f.name, "input": "checkbox", "value": v}});
             if !construct && refused.is_none() {
-                field["properties"]["description"] =
-                    json!(count(inv, name, resource, &lens, &chosen, f, v).await?);
+                let said = if denied {
+                    NOT_READABLE.to_string()
+                } else if counted >= MAX_COUNTS {
+                    "Not counted: too many facet values to count.".to_string()
+                } else {
+                    counted += 1;
+                    count(inv, name, resource, &lens, &chosen, f, v).await
+                };
+                field["properties"]["description"] = json!(said);
             }
             if chosen.get(&f.name) == Some(v) {
                 field["hint"] = json!({ CHECKED: "checked", GPUI_CHECKED: "checked" });
@@ -2025,11 +2036,18 @@ fn result_request(name: &str, resource: &str, chosen: &Selection) -> Result<Requ
     Ok(request)
 }
 
+/// The most facet values one render counts: each count is a query, and a cut recomputes them.
+pub const MAX_COUNTS: usize = 64;
+
+/// What a facet value says when the caller may not read what the lens reads.
+const NOT_READABLE: &str = "Not counted: you may not read what this lens reads.";
+
 /// A facet value's live count in words (ledger #3945): how many rows the view would show with
 /// `value` chosen for `facet` in place of its current choice, the other facets kept. It is the
 /// same result request the view makes when that value is chosen, so the same query, context
 /// and the caller's capability, and the same cached result: a value over what the caller may
-/// not read is never counted, only said to be not counted.
+/// not read is never counted, only said to be not counted. A count never fails the view: one
+/// that cannot be read for any other reason says so.
 async fn count(
     inv: &Invocation<'_>,
     name: &str,
@@ -2038,32 +2056,38 @@ async fn count(
     chosen: &Selection,
     facet: &Facet,
     value: &str,
-) -> Result<String, Error> {
+) -> String {
+    const UNREAD: &str = "Not counted: the count could not be read.";
     let mut with = chosen.clone();
     with.insert(facet.name.clone(), value.to_string());
-    let bound = if structured(&lens.renderer) {
-        MAX_BOUND
-    } else {
-        lens.bound
+    let Ok(request) = result_request(name, resource, &with) else {
+        return UNREAD.into();
     };
-    let r = match inv.issue(result_request(name, resource, &with)?).await {
+    let r = match inv.issue(request).await {
         Ok(r) => r,
-        Err(Error::Denied(_)) => {
-            return Ok("Not counted: you may not read what this lens reads.".into())
-        }
-        Err(e) => return Err(e),
+        Err(Error::Denied(_)) => return NOT_READABLE.into(),
+        Err(_) => return UNREAD.into(),
     };
-    let rows = if r.repr_type.media_type.as_str() == GRAPH {
-        graph_rows(&r.bytes, bound)?.0
+    // The bound the view reads the same result with.
+    let (bound, rows) = if r.repr_type.media_type.as_str() == GRAPH {
+        (lens.bound, graph_rows(&r.bytes, lens.bound).map(|(r, _)| r))
     } else {
-        rows(&r.bytes, bound)?
+        let bound = if structured(&lens.renderer) {
+            MAX_BOUND
+        } else {
+            lens.bound
+        };
+        (bound, rows(&r.bytes, bound))
     };
-    Ok(match (rows.rows.len(), rows.past) {
+    let Ok(rows) = rows else {
+        return UNREAD.into();
+    };
+    match (rows.rows.len(), rows.past) {
         (_, true) => format!("Selects more than {bound} rows."),
         (0, _) => "Selects no rows.".into(),
         (1, _) => "Selects 1 row.".into(),
         (n, _) => format!("Selects {n} rows."),
-    })
+    }
 }
 
 /// The html face's hint that a checkbox starts checked.

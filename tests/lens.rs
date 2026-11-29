@@ -1856,3 +1856,156 @@ fn a_facet_over_what_the_caller_may_not_read_is_never_counted() {
         ]
     );
 }
+
+/// A host whose lens `counted` reads the graph `urn:host:graph:counted` through `graph`, and
+/// how many times the graph was read, so a test sees each request a render makes.
+fn counted_host(
+    values: usize,
+    graph: impl Fn(usize) -> Result<Representation, Error> + Send + Sync + 'static,
+) -> (ikigai_core::Kernel, Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let reads = Arc::new(AtomicUsize::new(0));
+    let seen = reads.clone();
+    // Up to 32 values a facet, over the object, then the predicate, then the subject.
+    let values: Vec<String> = (0..values).map(|i| format!("\"urn:v{i}\"")).collect();
+    let facets: Vec<String> = values
+        .chunks(32)
+        .zip(["o", "p", "s"])
+        .map(|(vs, var)| {
+            format!(
+                r#"{{"name": "only_{var}", "label": "Only this {var}", "variable": "{var}", "type": "uri", "values": [{}]}}"#,
+                vs.join(", ")
+            )
+        })
+        .collect();
+    let space = lens(
+        EndpointSpace::new(),
+        "counted",
+        &format!(
+            r#"{{"renderer": "table", "bound": 5, "legend": "Counted", "graphs": ["{{focus}}"], "facets": [{}]}}"#,
+            facets.join(", ")
+        ),
+        "SELECT ?focus ?s ?p ?o WHERE { GRAPH ?focus { ?s ?p ?o } }",
+    )
+    .bind(
+        Exact::new("urn:host:graph:counted"),
+        FnEndpoint::new("host-counted", move |_: &Invocation<'_>| {
+            graph(seen.fetch_add(1, Ordering::SeqCst))
+        })
+        .with_description(
+            Description::new("host-counted")
+                .title("A counted graph")
+                .summary("A graph that says how often it is read.")
+                .verb(Verb::Source)
+                .output("text/turtle"),
+        ),
+    );
+    (
+        common::host_with(None, vec![Arc::new(space) as Arc<dyn Space>]),
+        reads,
+    )
+}
+
+fn turtle() -> Result<Representation, Error> {
+    Ok(Representation::new(
+        ReprType::new("text/turtle"),
+        b"<urn:a> <urn:b> <urn:v0> .".to_vec(),
+    ))
+}
+
+/// Ledger #3945 (hub review of PR 111): a count that fails for any reason but a denial never
+/// fails the view the result already rendered; the value says it could not be counted.
+#[test]
+fn a_count_that_fails_leaves_the_view_rendered_and_says_so() {
+    // A render reads the graph twice for the result itself; every count's read after them fails.
+    let (kernel, _) = counted_host(2, |n| {
+        if n < 2 {
+            turtle()
+        } else {
+            Err(Error::Endpoint("the store ran past its time budget".into()))
+        }
+    });
+    let n = view(
+        &kernel,
+        "counted",
+        "urn:host:graph:counted",
+        &Capability::root(),
+    )
+    .unwrap();
+    assert_eq!(of(&n, "table").len(), 1, "the result rendered: {n:?}");
+    assert_eq!(
+        counts(&n),
+        [
+            (
+                "urn:v0".into(),
+                Some("Not counted: the count could not be read.".into())
+            ),
+            (
+                "urn:v1".into(),
+                Some("Not counted: the count could not be read.".into())
+            ),
+        ]
+    );
+}
+
+/// Ledger #3945 (hub review of PR 111): when the result itself is denied, nothing is counted
+/// and no count is asked for: each value says so without a request.
+#[test]
+fn a_denied_result_issues_no_count_requests() {
+    let denied = |values| {
+        let (kernel, reads) = counted_host(values, |_| {
+            Err(Error::Denied("needs urn:cap:host:counted".into()))
+        });
+        let n = view(
+            &kernel,
+            "counted",
+            "urn:host:graph:counted",
+            &Capability::root(),
+        )
+        .unwrap();
+        (n, reads.load(std::sync::atomic::Ordering::SeqCst))
+    };
+    let (one, alone) = denied(1);
+    let (n, reads) = denied(3);
+    assert!(said(&n).contains("withheld"), "{}", said(&n));
+    // A count would be one more read of the graph each: three values read what one does.
+    assert_eq!(
+        reads, alone,
+        "the values were counted: {reads} reads, not {alone}"
+    );
+    assert_eq!(counts(&one).len(), 1);
+    for (value, d) in counts(&n) {
+        assert_eq!(
+            d.as_deref(),
+            Some("Not counted: you may not read what this lens reads."),
+            "{value}"
+        );
+    }
+}
+
+/// Ledger #3945 (hub review of PR 111): a render counts at most 64 facet values; the rest
+/// say why they were not counted.
+#[test]
+fn a_render_counts_at_most_64_facet_values() {
+    let (kernel, _) = counted_host(70, |_| turtle());
+    let n = view(
+        &kernel,
+        "counted",
+        "urn:host:graph:counted",
+        &Capability::root(),
+    )
+    .unwrap();
+    let said: Vec<String> = counts(&n).into_iter().map(|(_, d)| d.unwrap()).collect();
+    assert_eq!(said.len(), 70);
+    assert_eq!(said[0], "Selects 1 row.");
+    assert!(
+        said[1..64].iter().all(|d| d == "Selects no rows."),
+        "{said:?}"
+    );
+    assert!(
+        said[64..]
+            .iter()
+            .all(|d| d == "Not counted: too many facet values to count."),
+        "{said:?}"
+    );
+}
