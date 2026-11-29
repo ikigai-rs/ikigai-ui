@@ -11,12 +11,18 @@
 //    latest; your last change was not saved."; the store wrote one version.
 // 4. A save that fails puts the splitter back to the last saved shares, says why once in
 //    #status, and the workspace's heading is followed by "Not saved".
-// 5. "Revert to version {m}" from the toolbar, by keyboard (m the version the page opened at):
-//    one revert, the layout back, focus kept on the button, which still says version m.
-// 6. Someone else's (Alice's) workspace: the first change makes the viewer's own copy, the
-//    address becomes the copy's, #status and a note under the heading say whose it was once,
-//    and Alice's atom is never written; a second change says only its own sentence. Axe there
-//    in light, dark and more contrast.
+// 5. "Revert to version {m}" from the toolbar, by keyboard: before any change it goes back one
+//    version (as with no script); once a change is saved, m is the version the page opened at.
+//    One revert, the layout back, focus kept on the button, which still says version m.
+// 6. Someone else's (Alice's) workspace: its page says so before anything is changed
+//    ([data-ui-shared]); the first change makes the viewer's own copy FIRST (nothing is ever
+//    sent to Alice's edit Sink), the address becomes the copy's, #status and a note under the
+//    heading say whose it was once, and Alice's atom is never written; a second change says
+//    only its own sentence. Axe there in light, dark and more contrast.
+// 7. A viewer who cannot write (the session answers writeSeconds 0): the splitter is
+//    aria-disabled and moves neither by key nor by drag, a pane's heading drags nothing, the
+//    Collapse toggle and the "Pane" menu do nothing, one note under the heading says why, and
+//    no edit is POSTed. Maximize and the tabs still work. Axe there too.
 import { test, expect } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
 
@@ -33,6 +39,8 @@ const MODES = [
   { name: "more-contrast", media: { colorScheme: "light", contrast: "more", forcedColors: "none" } },
 ];
 const CHANGED = "This workspace changed in another window. Showing the latest; your last change was not saved.";
+const SHARED_NOTE = "This workspace is shared with you, not yours to change. Your first change makes your own copy and is saved there; this one stays as it is.";
+const WRITE_NEVER = "This session cannot write: its sign-in only reads. Sign in with write access to make changes.";
 
 async function revert(request) {
   const r = await request.post(base + enc(WORKSPACE + ":revert"), { form: { "to-version": "1" } });
@@ -166,16 +174,17 @@ test("a save that fails puts the layout back and says Not saved", async ({ page,
 
 test("Revert to version {m} from the toolbar, by keyboard: the layout back, focus kept", async ({ page, request }) => {
   const { errors, edits } = await open(page);
-  // m is the version in force when the page was opened.
+  // m is the version in force when the page was opened; before a change, Revert goes back one.
   const m = (await latest(request)).version;
-  const name = `Revert to version ${m}`;
-  const revertButton = page.getByRole("button", { name, exact: true });
-  await expect(revertButton).toBeVisible();
+  await expect(page.getByRole("button", { name: `Revert to version ${m - 1}`, exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Save as a new workspace", exact: true })).toBeVisible();
   await page.locator("#pane-list > form.ui-pane-toggle > button[aria-expanded]").click();
   await expect(page.locator("#pane-list")).toHaveAttribute("data-ui-collapsed", "true", { timeout: 30000 });
-  // Still the version the page was opened at.
+  // Once a change is saved: the version the page was opened at.
+  const name = `Revert to version ${m}`;
+  const revertButton = page.getByRole("button", { name, exact: true });
   await expect(revertButton).toHaveCount(1);
+  await expect(page.locator('form input[name="to-version"]')).toHaveValue(String(m));
   await revertButton.focus();
   await page.keyboard.press("Enter");
   await expect(page.locator("#pane-list")).toHaveAttribute("data-ui-collapsed", "false", { timeout: 30000 });
@@ -189,6 +198,9 @@ test("Revert to version {m} from the toolbar, by keyboard: the layout back, focu
 test("someone else's workspace: the first change makes your own copy, said once; theirs is never written", async ({ page, request }) => {
   const { errors, edits } = await open(page, "/workspace/" + SHARED);
   const alice = await latest(request, SHARED);
+  // Said before anything is changed, and no Revert of Alice's history.
+  await expect(page.locator("main p[data-ui-shared]")).toHaveText(SHARED_NOTE);
+  await expect(page.locator('form input[name="to-version"]')).toHaveCount(0);
   await page.locator("#pane-list > form.ui-pane-toggle > button[aria-expanded]").click();
   await page.waitForURL(/name:alice-s-contacts-copy(-\d+)?$/, { timeout: 30000 });
   const copy = decodeURIComponent(new URL(page.url()).pathname).replace(/^\/workspace\//, "");
@@ -204,13 +216,74 @@ test("someone else's workspace: the first change makes your own copy, said once;
   const mine = await latest(request, copy);
   expect(mine.version).toBe(2);
   expect(mine.atom.layout.children[0].collapsed).toBe(true);
-  expect(edits).toEqual(["edit", "copy", "edit"]);
+  // The copy FIRST: nothing was sent to Alice's edit Sink.
+  expect(edits).toEqual(["copy", "edit"]);
+  await expect(page.locator("main p[data-ui-shared]")).toHaveCount(0);
   await axe(page, "a shared workspace's copy");
   // The second change is the copy's own, and says only its sentence.
   await page.locator("#pane-list > form.ui-pane-toggle > button[aria-expanded]").click();
   await expect(page.locator("#pane-list")).toHaveAttribute("data-ui-collapsed", "false", { timeout: 30000 });
   await expect.poll(() => status(page), { timeout: 10000 }).toEqual(["Expanded Contacts."]);
-  expect(edits).toEqual(["edit", "copy", "edit", "edit"]);
+  expect(edits).toEqual(["copy", "edit", "edit"]);
   expect((await latest(request, SHARED)).version).toBe(alice.version);
+  expect(errors).toEqual([]);
+});
+
+test("a viewer who cannot write: the drag and the splitter are disabled, and nothing is sent", async ({ page, request }) => {
+  await page.route((url) => url.pathname === PATH, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace("</head>", '<meta name="ikigai-ui-session" content="/_session">\n</head>');
+    await route.fulfill({ response, body });
+  });
+  await page.route("**/_session", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ writeSeconds: 0, restore: [] }) }),
+  );
+  const before = await latest(request);
+  const { errors, edits } = await open(page);
+  const sep = splitter(page);
+  await expect(sep).toHaveAttribute("aria-disabled", "true", { timeout: 10000 });
+  // One note, under the heading, that the disabled controls point at.
+  const note = page.locator("main p[data-ui-write-note]");
+  await expect(note).toHaveText(WRITE_NEVER);
+  await expect(note).toHaveCount(1);
+  const noteId = await note.getAttribute("id");
+  expect((await sep.getAttribute("aria-describedby")) || "").toContain(noteId);
+  const now = await sep.getAttribute("aria-valuenow");
+  // The keys do nothing.
+  await sep.focus();
+  await expect(sep).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("End");
+  await expect(sep).toHaveAttribute("aria-valuenow", now);
+  // Nor does a drag of the splitter.
+  const box = await sep.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect(sep).toHaveAttribute("aria-valuenow", now);
+  // Nor a pane's heading dragged onto another pane.
+  const from = await page.locator("#pane-list > h2").boundingBox();
+  const to = await page.locator("main section.ui-pane:not(#pane-list)").first().boundingBox();
+  await page.mouse.move(from.x + 10, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width - 10, to.y + to.height / 2, { steps: 8 });
+  await expect(page.locator(".ui-drop:not([hidden])")).toHaveCount(0);
+  await page.mouse.up();
+  // The Collapse toggle and the "Pane" menu are disabled, and do nothing.
+  const toggle = page.locator("#pane-list > form.ui-pane-toggle > button[aria-expanded]");
+  await expect(toggle).toHaveAttribute("aria-disabled", "true");
+  await toggle.click();
+  const menu = page.locator("#pane-list details[data-ui-pane-menu]");
+  await expect(menu.locator("summary")).toHaveAttribute("aria-disabled", "true");
+  await menu.locator("summary").click();
+  await expect(menu).not.toHaveAttribute("open", "");
+  // Maximize is a view, not a write: still offered.
+  await expect(page.locator("#pane-list > form.ui-pane-toggle > button[aria-pressed]")).not.toHaveAttribute("aria-disabled", "true");
+  await page.waitForTimeout(1500);
+  expect(edits, "no edit sent").toEqual([]);
+  expect((await latest(request)).version, "nothing written").toBe(before.version);
+  await expect(page.locator("#pane-list")).toHaveAttribute("data-ui-collapsed", "false");
+  await axe(page, "a workspace whose viewer cannot write");
   expect(errors).toEqual([]);
 });

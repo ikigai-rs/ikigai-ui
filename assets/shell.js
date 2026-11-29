@@ -51,7 +51,8 @@
 //    refuses (a 400 past its subscription bound) is said once in #status; a stream that is
 //    only reconnecting says nothing. Nothing from the stream is parsed as markup.
 // 6. Write that lapses (ledger #3822). With the host's session answer named in <head>, a control
-//    marked data-ui-write is disabled, with a note saying why, once its `writeSeconds` is 0.
+//    marked data-ui-write is disabled, with a note saying why, once its `writeSeconds` is 0; a
+//    workspace's structural controls are marked so then, with one note (ledger #3954).
 // 7. Workspace tabs (ledger #3950): the ARIA tabs pattern over a [data-ui-tabs] tab list.
 // 8. Workspace splitters (ledger #3951): a [data-ui-splitter] separator resized by any pointer,
 //    live, and by the keyboard, saved as one `resize` edit through the workspace's "Layout" form.
@@ -60,10 +61,10 @@
 //    `move` or `reorder` edit; the layout then rebuilt around the panes' own elements. The
 //    menu's Collapse, Expand, Close and "Open in a new pane", and the "Add pane" form (ledger
 //    #3953), are sent the same way; focus goes to the pane the Sink's answer links back to.
-// 10. Workspace autosave (ledger #3954): one queue for every edit on the page, keepalive on
-//    leaving, a conflict shown as the latest layout, the first change to someone else's
-//    workspace made in the viewer's own copy, and the toolbar's Revert and "Save as a new
-//    workspace".
+// 10. Workspace autosave (ledger #3954): one queue for every edit on the page (and "Save as"),
+//    a bounded keepalive chain on leaving, a conflict shown as the latest layout, the first
+//    change to a workspace marked [data-ui-shared] made in the viewer's own copy, copied FIRST,
+//    and the toolbar's "Revert to version {m}".
 (function () {
   "use strict";
   var KEY = "ikigai-ui:theme";
@@ -642,8 +643,53 @@
     if (el.matches(CONTROL)) return [el];
     return Array.prototype.slice.call(el.querySelectorAll(CONTROL));
   }
+  // A workspace's structural controls (ledger #3954, section 5A "A viewer who cannot write"),
+  // marked data-ui-write here: its Layout form and every form posting to its edit, revert or
+  // copy Sink (the Collapse and Expand toggles, "Add pane", "Revert to version {m}", "Save as"),
+  // each pane's "Pane" menu, its splitters and its panes' headings (the drag handles). The
+  // workspace is the scope of ONE note, under its heading, that each of them points at.
+  // Maximize and Restore (GETs), the tabs and the pane list still work, unsaved.
+  var WORKSPACE_SINK = /:(edit|revert|copy)$/;
+  function markWorkspace(scope) {
+    var roots = [];
+    if (scope.matches && scope.querySelector(':scope > nav[aria-label="Panes"]')) roots.push(scope);
+    Array.prototype.forEach.call(scope.querySelectorAll('nav[aria-label="Panes"]'), function (nav) {
+      if (nav.parentElement && roots.indexOf(nav.parentElement) < 0) roots.push(nav.parentElement);
+    });
+    roots.forEach(function (ws) {
+      ws.setAttribute("data-ui-write-scope", "");
+      Array.prototype.forEach.call(ws.querySelectorAll("form"), function (f) {
+        var action = "";
+        try {
+          action = decodeURIComponent(f.getAttribute("action") || "");
+        } catch (e) {
+          return;
+        }
+        if ((f.getAttribute("method") || "").toLowerCase() === "post" && WORKSPACE_SINK.test(action)) f.setAttribute("data-ui-write", "");
+      });
+      Array.prototype.forEach.call(ws.querySelectorAll("details[data-ui-pane-menu], [data-ui-splitter], section.ui-pane > h2"), function (el) {
+        el.setAttribute("data-ui-write", "");
+      });
+    });
+  }
+  // The one note of a scope (a workspace), under its heading.
+  function scopeNote(scope) {
+    var p = scope.querySelector(":scope > p[data-ui-write-note]");
+    if (p) return p;
+    p = document.createElement("p");
+    p.className = "ui-note";
+    p.setAttribute("data-ui-write-note", "");
+    writeNoteSeq += 1;
+    p.id = "ui-write-note-" + writeNoteSeq;
+    p.textContent = writeOff;
+    var h = scope.querySelector(":scope > h1");
+    if (h) h.after(p);
+    else scope.insertBefore(p, scope.firstChild);
+    return p;
+  }
   function markWrite(scope) {
     if (!writeOff || !scope || !scope.querySelectorAll) return 0;
+    markWorkspace(scope);
     var marked = Array.prototype.slice.call(scope.querySelectorAll("[data-ui-write]"));
     if (scope.matches && scope.matches("[data-ui-write]")) marked.unshift(scope);
     var count = 0;
@@ -652,13 +698,21 @@
       // A marked element inside another marked one is covered by the outer one's note.
       if (el.parentElement && el.parentElement.closest("[data-ui-write]")) return;
       el.setAttribute("data-ui-write-off", "");
-      var p = document.createElement("p");
-      p.className = "ui-note";
-      writeNoteSeq += 1;
-      p.id = "ui-write-note-" + writeNoteSeq;
-      p.textContent = writeOff;
-      el.insertAdjacentElement("afterend", p);
-      writeControls(el).forEach(function (c) {
+      var within = el.closest("[data-ui-write-scope]");
+      var p;
+      if (within) {
+        p = scopeNote(within);
+      } else {
+        p = document.createElement("p");
+        p.className = "ui-note";
+        writeNoteSeq += 1;
+        p.id = "ui-write-note-" + writeNoteSeq;
+        p.textContent = writeOff;
+        el.insertAdjacentElement("afterend", p);
+      }
+      // A splitter is a control with no CONTROL tag: aria-disabled, kept in the tab order.
+      var controls = el.getAttribute("role") === "separator" ? [el] : writeControls(el);
+      controls.forEach(function (c) {
         c.setAttribute("aria-disabled", "true");
         if (c.matches("textarea, input:not([type]), input[type=text], input[type=email], input[type=search], input[type=url], input[type=tel], input[type=number], input[type=password], input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week]")) {
           c.readOnly = true;
@@ -800,22 +854,25 @@
 
 // 10. Workspace autosave (ledger #3954, docs/design/workspace.md section 5A "Persistence"). Every
 // change to a workspace's layout is one edit, and every edit on the page (a splitter's resize,
-// a move, a reorder, a collapse, a close, an add, a revert) goes through ONE queue: sent in
-// order, one at a time, each reading its if-version when its turn comes, so it carries the
-// version the edit before it wrote. Sections 8 and 9 hand their edits to it.
-// - An edit still waiting when the page is left (pagehide) is sent at once with keepalive, in
-//   order, each with the version the one before it would write.
+// a move, a reorder, a collapse, a close, an add, a revert, a "Save as") goes through ONE queue:
+// sent in order, one at a time, each reading its if-version when its turn comes, so it carries
+// the version the edit before it wrote. Sections 8 and 9 hand their edits to it.
+// - Leaving the page (pagehide): the edits still waiting, at most LEAVE of them, are sent with
+//   keepalive, still one after another behind the edit in flight, each with the version the one
+//   before it wrote. Any past LEAVE are dropped.
 // - A save that succeeds is not announced here (the section that sent it says its sentence).
+//   "Revert to version {m}" then names the version in force when the page was opened.
 // - An edit refused as a conflict (409: made against a version that is no longer the latest)
 //   shows the latest layout and says once in #status "This workspace changed in another
 //   window. Showing the latest; your last change was not saved."; the edits queued behind it
 //   were made against the screen it replaces, and are dropped.
-// - An edit refused as forbidden (403) on someone else's workspace whose page offers "Save as
-//   a new workspace" makes the viewer's OWN copy first (its copy Sink), applies the edit to
-//   the copy (version 1), replaces the address with the copy's, and says the copy Sink's one
-//   sentence ("This is Alice's workspace. Your change is saved in your own copy, …") once, in
-//   #status and in a note under the workspace's heading. The owner's atom is never written:
-//   the refused edit wrote nothing, and the copy Sink only reads it.
+// - Someone else's workspace (the screen marks it with a [data-ui-shared] note: the viewer may
+//   not write it): the first change makes the viewer's OWN copy FIRST (the page's "Save as"
+//   form, posted to the copy Sink, which only reads the owner's atom), applies the edit to the
+//   copy (version 1), replaces the address with the copy's, shows the copy, and says the copy
+//   Sink's one sentence ("This is Alice's workspace. Your change is saved in your own copy, …")
+//   once, in #status and in a note under the workspace's heading. Nothing is ever sent to the
+//   owner's edit Sink.
 // - Any other failure is said once in #status with its reason, the workspace's heading is
 //   followed by "Not saved" until a save succeeds, and the section that sent it puts the
 //   screen back to the last saved layout, so the screen never shows a layout that is not
@@ -824,11 +881,14 @@
   "use strict";
   if (!window.fetch || !window.Promise || !window.URLSearchParams || !window.DOMParser) return;
   var CHANGED = "This workspace changed in another window. Showing the latest; your last change was not saved.";
+  var PREFIX = "urn:iki:ui:workspace:person:";
+  var LEAVE = 8; // the most edits sent on the way out
   var tail = Promise.resolve();
-  var waiting = []; // edits not yet sent: { run, epoch }
+  var waiting = []; // edits not yet sent, in order
   var epoch = 0;
   var leaving = false;
   var copied = false;
+  var opened = 0; // the version in force when the page was opened
   function say(text, seen) {
     var area = document.getElementById("status");
     if (!area) return;
@@ -844,8 +904,8 @@
     return nav ? nav.parentElement : null;
   }
   // The newest if-version any form of the workspace carries.
-  function version() {
-    var r = root();
+  function version(r) {
+    r = r || root();
     var n = 0;
     if (!r) return n;
     Array.prototype.forEach.call(r.querySelectorAll('input[name="if-version"]'), function (f) {
@@ -854,13 +914,32 @@
     });
     return n;
   }
+  function revertForm(r) {
+    var f = r && r.querySelector('form input[name="to-version"]');
+    return f ? f.form : null;
+  }
+  // "Revert to version {m}": once the page has saved a change, m is the version in force when
+  // it was opened (the server's form, made for a page with no script, goes back one version).
+  function retarget(r) {
+    r = r || root();
+    var form = revertForm(r);
+    if (!form || !(opened >= 1) || version(r) <= opened) return;
+    var m = String(opened);
+    form.querySelector('input[name="to-version"]').value = m;
+    var button = form.querySelector("button");
+    if (button) button.textContent = "Revert to version " + m;
+    var h = form.querySelector("h3");
+    if (h) h.textContent = "Version " + m;
+    var hint = form.querySelector("p.ui-hint");
+    if (hint) hint.textContent = "Every change is saved as it is made. Reverting writes version " + m + "'s layout as a new version.";
+  }
   function bump(to) {
     var r = root();
     if (!r) return;
     Array.prototype.forEach.call(r.querySelectorAll('input[name="if-version"]'), function (f) {
-      if (f.closest('form') && f.closest('form').querySelector('input[name="to-version"]')) return;
       f.value = String(to);
     });
+    retarget(r);
   }
   function note(attr, text) {
     var r = root();
@@ -894,13 +973,18 @@
     }
     return null;
   }
+  function isCopy(form) {
+    return !!form && decodeURIComponent(form.getAttribute("action") || "").slice(-5) === ":copy";
+  }
   function copyForm() {
     var r = root();
-    if (!r) return null;
-    var label = r.querySelector('form input[name="label"]');
-    var form = label && label.form;
-    if (!form || decodeURIComponent(form.getAttribute("action") || "").slice(-5) !== ":copy") return null;
-    return form;
+    var label = r && r.querySelector('form input[name="label"]');
+    return label && isCopy(label.form) ? label.form : null;
+  }
+  // The screen says the workspace is not the viewer's to write (section 5A "A shared workspace").
+  function shared() {
+    var r = root();
+    return !copied && !!(r && r.querySelector("[data-ui-shared]"));
   }
   function post(url, body, keepalive) {
     return window.fetch(url, {
@@ -925,55 +1009,57 @@
     e.status = answer.status;
     return e;
   }
-  // The first change to someone else's workspace: the viewer's own copy, the edit applied to
-  // it, the address replaced. Resolves with the edit's answer, as on the copy.
+  // A copy Sink's answer: the copy's IRI (its [data-ui-workspace] link) and its sentence.
+  function copyOf(answer) {
+    if (!answer.ok) throw failure(answer);
+    var parsed = said(answer.text);
+    var link = parsed.doc.querySelector("[data-ui-workspace]");
+    var iri = link && link.getAttribute("data-ui-workspace");
+    if (!iri || iri.indexOf(PREFIX) !== 0) throw new Error("the copy could not be opened");
+    return { iri: iri, said: parsed.said, page: pageOf(iri) };
+  }
+  // The workspace page's address for `iri`, in this page's own path.
+  function pageOf(iri) {
+    var here = location.pathname.slice(0, location.pathname.indexOf("/workspace/") + 11);
+    return here + encodeURIComponent(iri).replace(/%3A/gi, ":");
+  }
+  // The first change to someone else's workspace: the viewer's own copy FIRST, the edit applied
+  // to it at version 1, the address replaced. Resolves with the edit's answer, as on the copy.
   function adopt(url, body, keepalive) {
     var form = copyForm();
     var from = workspaceIri();
-    if (!form || !from || copied) return null;
     var label = form.querySelector('input[name="label"]');
     var copyBody = new URLSearchParams();
     copyBody.set("label", label ? label.value : "");
     return post(form.action, copyBody, keepalive).then(function (answer) {
-      if (!answer.ok) throw failure(answer);
-      var parsed = said(answer.text);
-      var link = parsed.doc.querySelector("[data-ui-workspace]");
-      var copy = link && link.getAttribute("data-ui-workspace");
-      var editUrl = copy && moved(url, from, copy);
+      var copy = copyOf(answer);
+      var editUrl = from && moved(url, from, copy.iri);
       if (!editUrl) throw new Error("the copy could not be opened");
       copied = true;
-      var retry = new URLSearchParams(body);
-      retry.set("if-version", "1");
-      return post(editUrl, retry, keepalive).then(function (edited) {
-        var here = location.pathname.slice(0, location.pathname.indexOf("/workspace/") + 11);
-        history.replaceState(history.state, "", here + copy + location.search + location.hash);
-        edited.copied = parsed.said;
+      opened = 1;
+      history.replaceState(history.state, "", pageOf(copy.iri) + location.search + location.hash);
+      body.set("if-version", "1");
+      return post(editUrl, body, keepalive).then(function (edited) {
+        edited.copied = copy.said;
+        edited.version = 1;
         return edited;
       });
     });
   }
-  function settleCopy(answer) {
-    if (!answer || !answer.copied) return;
-    // After the section that sent it has rebuilt the layout (the copy's).
-    window.setTimeout(function () {
-      note("data-ui-copied", answer.copied);
-      say(answer.copied, false);
-    }, 0);
-  }
   // One edit: `body()` read when its turn comes (with if-version set), POSTed to `url()`.
   // `then(answer)` runs on success, `fail(error)` on any refusal; a conflict also shows the
-  // latest (`latest()`, the section's own rebuild) after `fail`.
+  // latest (`latest()`, the section's own rebuild) after `fail`. `rebuilds`: its `then` shows
+  // the saved layout anew (else a copy is shown here). `copy`: a "Save as", sent as it is.
   function enqueue(job) {
     var item = { epoch: epoch, job: job, started: false };
-    // Handed over while the page is being left: sent now, after those already sent.
-    if (leaving) return run(item, true, leaveAt++);
+    if (leaving && waiting.length >= LEAVE) return tail;
     waiting.push(item);
     tail = tail.then(function () {
-      return run(item, false);
+      return run(item);
     });
     return tail;
   }
-  function run(item, keepalive, at) {
+  function run(item) {
     if (item.started) return Promise.resolve();
     item.started = true;
     waiting = waiting.filter(function (w) { return w !== item; });
@@ -981,22 +1067,26 @@
     if (item.epoch !== epoch) return Promise.resolve();
     var body = job.body();
     if (!body) return Promise.resolve();
-    var n = at === undefined ? version() : at;
-    body.set("if-version", String(n));
     var url = job.url();
-    return post(url, body, keepalive || leaving).then(function (answer) {
-      if (answer.status === 403) {
-        var adopted = adopt(url, body, keepalive || leaving);
-        if (adopted) return adopted;
-      }
-      return answer;
-    }).then(function (answer) {
+    if (job.copy) return post(url, body, leaving).then(job.then).catch(function (e) {
+      say((job.what || "The workspace was not copied") + ": " + (e && e.message ? e.message : "no answer") + ".", true);
+    });
+    var n = version();
+    body.set("if-version", String(n));
+    var sent = shared() && copyForm() ? adopt(url, body, leaving) : post(url, body, leaving);
+    return sent.then(function (answer) {
       if (!answer.ok) throw failure(answer);
-      if (!answer.copied) bump(n + 1);
-      else bump(2);
+      bump((answer.version || n) + 1);
       note("data-ui-not-saved", "");
       return Promise.resolve(job.then ? job.then(answer) : null).then(function () {
-        settleCopy(answer);
+        if (!answer.copied) return null;
+        // The copy, shown: its page (the address is the copy's now), unless the section that
+        // sent the edit just did.
+        var shown = !job.rebuilds && window.ikigaiUiEdits.rebuild ? window.ikigaiUiEdits.rebuild() : null;
+        return Promise.resolve(shown).then(function () {
+          note("data-ui-copied", answer.copied);
+          say(answer.copied, false);
+        });
       });
     }).catch(function (e) {
       if (job.fail) job.fail(e);
@@ -1012,21 +1102,31 @@
       say((job.what || "The layout was not saved") + ": " + (e && e.message ? e.message : "no answer") + ".", true);
     });
   }
-  // Leaving: what has not been sent goes now, with keepalive, in order, each with the version
-  // the one before it would write.
-  var leaveAt = 0;
+  // Leaving: what is still waiting is sent with keepalive, in the same chain (behind the edit
+  // in flight, each with the version the one before it wrote), at most LEAVE of it.
   window.addEventListener("pagehide", function () {
     leaving = true;
-    leaveAt = version();
-    waiting.slice().forEach(function (item) {
-      run(item, true, leaveAt++);
+    waiting.slice(LEAVE).forEach(function (item) {
+      item.started = true;
     });
+    waiting = waiting.slice(0, LEAVE);
   });
   window.addEventListener("pageshow", function (e) {
     if (e.persisted) leaving = false;
   });
+  document.addEventListener("DOMContentLoaded", function () {
+    opened = version();
+  });
   Object.defineProperty(window, "ikigaiUiEdits", {
-    value: { enqueue: enqueue, say: say, root: root, version: version, CHANGED: CHANGED },
+    value: {
+      enqueue: enqueue,
+      say: say,
+      root: root,
+      version: version,
+      retarget: retarget,
+      copyOf: copyOf,
+      CHANGED: CHANGED,
+    },
   });
 })();
 
@@ -1462,13 +1562,9 @@
         old.removeAttribute("data-ui-dragged");
         next.replaceWith(old);
       });
-      // "Revert to version {m}" keeps the version in force when the page was opened (ledger
-      // #3954), while the page shows the same workspace; a copy's page has its own.
-      var oldRevert = root.querySelector('form input[name="to-version"]');
-      var newRevert = fresh.querySelector('form input[name="to-version"]');
-      if (oldRevert && newRevert && oldRevert.form.getAttribute("action") === newRevert.form.getAttribute("action")) {
-        newRevert.form.replaceWith(oldRevert.form);
-      }
+      // "Revert to version {m}" names the version in force when the page was opened (ledger
+      // #3954), once a change has been saved.
+      if (window.ikigaiUiEdits) window.ikigaiUiEdits.retarget(fresh);
       root.replaceWith(fresh);
       if (window.htmx && window.htmx.process) window.htmx.process(fresh);
       fresh.dispatchEvent(new CustomEvent("htmx:load", { bubbles: true }));
@@ -1484,6 +1580,7 @@
     var action = url || form.action;
     edits.enqueue({
       what: "The layout was not changed",
+      rebuilds: true,
       url: function () {
         // The workspace's own edit form now: a copy made by an earlier edit moved it.
         var now = editForm(edits.root() || root);
@@ -1582,26 +1679,25 @@
     if (saving) return saveAs(form, fields);
     send(root, fields, fields.pane || fields.to || (menu && menu.getAttribute("data-ui-pane-menu")), reverting ? form.action : null);
   }, true);
+  // "Save as a new workspace" (ledger #3954): through the one edit queue, so it copies the
+  // layout with every edit made before it saved; then the copy is opened.
   function saveAs(form, fields) {
-    var body = new URLSearchParams();
-    body.set("label", fields.label || "");
-    window.fetch(form.action, {
-      method: "POST",
-      body: body,
-      credentials: "same-origin",
-      headers: { "HX-Request": "true" },
-    }).then(function (r) {
-      return r.text().then(function (t) {
-        var parsed = new DOMParser().parseFromString(t, "text/html");
-        var link = parsed.querySelector("[data-ui-workspace]");
-        if (!r.ok || !link) {
-          var p = parsed.querySelector("[data-ui-said]");
-          throw new Error((p && p.textContent) || t.replace(/<[^>]*>/g, "").trim() || "the server answered " + r.status);
-        }
-        location.assign(link.getAttribute("href"));
-      });
-    }).catch(function (e) {
-      say("The workspace was not copied: " + (e && e.message ? e.message : "no answer") + ".", true);
+    var edits = window.ikigaiUiEdits;
+    if (!edits) return;
+    edits.enqueue({
+      copy: true,
+      what: "The workspace was not copied",
+      url: function () {
+        return form.action;
+      },
+      body: function () {
+        var body = new URLSearchParams();
+        body.set("label", fields.label || "");
+        return body;
+      },
+      then: function (answer) {
+        location.assign(edits.copyOf(answer).page);
+      },
     });
   }
   // A page that arrives with a sentence to say (a maximized workspace, ledger #3953) moves focus
@@ -1633,8 +1729,12 @@
     menu.open = false;
     menu.querySelector("summary").focus();
   });
+  // Write is off (section 6): the handle itself, or (for a tab, which still switches) the
+  // workspace's edit forms.
   function off(el) {
-    return !!(el.closest && el.closest("[data-ui-write-off]"));
+    if (el.closest && el.closest("[data-ui-write-off]")) return true;
+    var form = editForm(workspaceOf(el));
+    return !!(form && form.closest("[data-ui-write-off]"));
   }
   function marker(cls) {
     var m = document.createElement("div");

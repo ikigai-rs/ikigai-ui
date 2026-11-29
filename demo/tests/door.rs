@@ -602,9 +602,11 @@ async fn autosave_refuses_a_stale_edit_and_a_shared_workspace_is_copied_never_wr
     let mine = ikigai_ui_demo::WORKSPACE;
     let edit = sink(&format!("{mine}:edit"));
 
-    // The toolbar, with no script: Revert to the version the page was opened at, and Save as.
+    // The toolbar, with no script: Save as, and no Revert at version 1 (nothing is earlier).
+    // The demo viewer's own workspace is not marked shared.
     let page = call(addr, "GET", ikigai_ui_demo::WORKSPACE_PATH, "").await;
-    assert!(page.contains(">Revert to version 1</button>"), "{page}");
+    assert!(!page.contains(">Revert to version"), "{page}");
+    assert!(!page.contains("data-ui-shared"), "{page}");
     assert!(page.contains(">Save as a new workspace</button>"), "{page}");
     assert!(
         page.contains("value=\"Contacts workspace (copy)\""),
@@ -629,6 +631,13 @@ async fn autosave_refuses_a_stale_edit_and_a_shared_workspace_is_copied_never_wr
         latest.contains("name=\"if-version\" value=\"2\""),
         "{latest}"
     );
+    // At version 2 the toolbar's revert, with no script, goes back ONE change: to-version 1
+    // (never the latest written again).
+    let at = latest
+        .find(">Revert to version 1</button>")
+        .expect("a revert");
+    let form = &latest[latest[..at].rfind("<form").expect("its form")..at];
+    assert!(form.contains("name=\"to-version\" value=\"1\""), "{form}");
 
     // The toolbar's revert, as its form posts it: version 1's layout as version 3.
     let back = call(
@@ -685,6 +694,16 @@ async fn autosave_refuses_a_stale_edit_and_a_shared_workspace_is_copied_never_wr
         theirs.contains("Alice&#39;s contacts") || theirs.contains("Alice's contacts"),
         "{theirs}"
     );
+    // Its page says, before anything is changed, that it is not the viewer's: the marked note
+    // the shell's script copies on, and no Revert of Alice's history.
+    assert!(
+        theirs.contains(&format!(
+            "<p class=\"ui-note\" data-ui-shared>{}</p>",
+            ikigai_ui::workspace::SHARED_NOTE
+        )),
+        "{theirs}"
+    );
+    assert!(!theirs.contains(">Revert to version"), "{theirs}");
     let refused = call(
         addr,
         "POST",

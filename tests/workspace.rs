@@ -177,14 +177,14 @@ fn a_selection_never_writes() {
 
     // Every form that writes is an edit form (the "Layout" form, each pane's "Pane" menu, ledger
     // #3952, and its Collapse toggle, ledger #3953), posting to the edit Sink: 1 + 4 × (move,
-    // tabs, close) + 4 collapse + the 2 reorders, and the toolbar's "Revert to version {m}" and
-    // "Save as a new workspace" (ledger #3954), posting to the revert and copy Sinks. The
-    // selection is in none of their fields. The rest are the four Maximize toggles, GETs of the
+    // tabs, close) + 4 collapse + the 2 reorders, and the toolbar's "Save as a new workspace"
+    // (ledger #3954), posting to the copy Sink (at version 1 there is no "Revert to version
+    // {m}": nothing is earlier). The selection is in none of their fields. The rest are the four Maximize toggles, GETs of the
     // workspace's own address that keep the selection and write nothing.
     let forms = all(&screen, "form");
     let (edits, views): (Vec<&Node>, Vec<&Node>) =
         forms.into_iter().partition(|f| text(f, "method") == "post");
-    assert_eq!(edits.len(), 21);
+    assert_eq!(edits.len(), 20);
     let sinks = [
         format!("{WORKSPACE}:edit"),
         format!("{WORKSPACE}:revert"),
@@ -224,8 +224,15 @@ fn a_selection_never_writes_through_the_face() {
     );
     let request = Request::new(Verb::Source, Iri::parse(face.as_str()).unwrap())
         .with_arg("select.item", ArgRef::Inline(chosen.as_bytes().to_vec()));
-    let rep = block_on(kernel.issue(request, &Capability::scoped(["urn:cap:test:read"]))).unwrap();
+    // The owner's own view: their write (else the page is a shared one, with its note).
+    let owner = workspace::write_scope("urn:person:alice");
+    let rep = block_on(kernel.issue(
+        request,
+        &Capability::scoped(["urn:cap:test:read", owner.as_str()]),
+    ))
+    .unwrap();
     let html = String::from_utf8(rep.bytes).unwrap();
+    assert!(!html.contains("data-ui-shared"), "{html}");
 
     let seen = seen.lock().unwrap();
     assert!(
@@ -248,9 +255,9 @@ fn a_selection_never_writes_through_the_face() {
     assert_eq!(html.matches("A pane&#39;s content.").count(), 4, "{html}");
 
     // The Layout form, the "Pane" menus' forms (ledger #3952) and the Collapse toggles (ledger
-    // #3953): every one an edit; and the toolbar's Revert and "Save as" (ledger #3954), to the
-    // revert and copy Sinks. The four Maximize toggles are GETs that write nothing.
-    assert_eq!(html.matches("<form").count(), 25, "{html}");
+    // #3953): every one an edit; and the toolbar's "Save as" (ledger #3954), to the copy Sink
+    // (no Revert at version 1). The four Maximize toggles are GETs that write nothing.
+    assert_eq!(html.matches("<form").count(), 24, "{html}");
     assert_eq!(html.matches("method=\"get\"").count(), 4, "{html}");
     for (at, _) in html.match_indices("<form") {
         let form = &html[at..];
@@ -1745,10 +1752,12 @@ fn a_shared_workspace_says_whose_it_is_once() {
     ));
 }
 
-/// The toolbar (section 5A "Persistence"): "Revert to version {m}", `m` the version the page was
-/// composed over, posting to the revert Sink; and "Save as a new workspace", a required label
-/// defaulting to "{label} (copy)", posting to the copy Sink. Both are forms, so both work with
-/// no script.
+/// The toolbar (section 5A "Persistence"): "Revert to version {m}", posting to the revert Sink
+/// with `if-version` the version the page was composed over and `to-version` the one before
+/// it, so with no script (every page composed over the latest) it goes back one change rather
+/// than writing the latest again; none at version 1; and "Save as a new workspace", a required
+/// label defaulting to "{label} (copy)", posting to the copy Sink. Both are forms, so both work
+/// with no script.
 #[test]
 fn the_workspace_offers_revert_and_save_as() {
     let ws = workspace::validate(ITEM).unwrap();
@@ -1764,13 +1773,20 @@ fn the_workspace_offers_revert_and_save_as() {
         .into_iter()
         .map(|f| (text(f, "name"), text(f, "value")))
         .collect();
-    assert_eq!(fields.get("to-version"), Some(&"12"));
+    assert_eq!(fields.get("to-version"), Some(&"11"));
     assert_eq!(fields.get("if-version"), Some(&"12"));
     let buttons: Vec<&str> = all(revert, "button")
         .iter()
         .map(|b| text(b, "label"))
         .collect();
-    assert_eq!(buttons, ["Revert to version 12"]);
+    assert_eq!(buttons, ["Revert to version 11"]);
+    let first = workspace::compose(&ws, WORKSPACE, 1, &BTreeMap::new()).unwrap();
+    assert!(
+        all(&first, "form")
+            .iter()
+            .all(|f| text(f, "resource") != workspace::revert(WORKSPACE)),
+        "nothing to revert to at version 1"
+    );
 
     let copy = forms
         .iter()
@@ -1787,4 +1803,57 @@ fn the_workspace_offers_revert_and_save_as() {
         .map(|b| text(b, "label"))
         .collect();
     assert_eq!(buttons, ["Save as a new workspace"]);
+}
+
+/// A workspace the viewer may not write (section 5A "A shared workspace", decision 5): its page
+/// says so under the heading BEFORE anything is changed, marked `data-ui-shared` on the html
+/// face (the shell's script then copies first), and offers no Revert, which would write the
+/// owner's history; "Save as" and the edit controls stay, for the viewer's own copy.
+#[test]
+fn a_shared_workspace_says_so_before_the_first_change() {
+    let ws = workspace::validate(ITEM).unwrap();
+    let shared =
+        workspace::compose_viewed(&ws, WORKSPACE, 12, &BTreeMap::new(), None, &[], true).unwrap();
+    model::validate(&shared).unwrap();
+    assert_eq!(shared.children[0].kind, "heading");
+    let note = &shared.children[1];
+    assert_eq!(note.kind, "text");
+    assert_eq!(text(note, "content"), workspace::SHARED_NOTE);
+    assert!(note.hint.contains_key(workspace::SHARED));
+    let forms = all(&shared, "form");
+    assert!(forms
+        .iter()
+        .all(|f| text(f, "resource") != workspace::revert(WORKSPACE)));
+    assert!(forms
+        .iter()
+        .any(|f| text(f, "resource") == workspace::copy(WORKSPACE)));
+    assert!(forms
+        .iter()
+        .any(|f| text(f, "resource") == workspace::edit(WORKSPACE)));
+    let own =
+        workspace::compose_viewed(&ws, WORKSPACE, 12, &BTreeMap::new(), None, &[], false).unwrap();
+    assert!(all(&own, "text")
+        .iter()
+        .all(|t| !t.hint.contains_key(workspace::SHARED)));
+    assert_eq!(
+        workspace::write_scope("urn:person:alice"),
+        "urn:cap:ui:workspace:write:person:urn:person:alice"
+    );
+
+    // Through the face, under a capability without the owner's write: the note, marked.
+    let (kernel, _) = face_host();
+    let face = format!(
+        "urn:iki:ui:html:screen:{}",
+        workspace::face_name(WORKSPACE, &BTreeMap::new())
+    );
+    let request = Request::new(Verb::Source, Iri::parse(face.as_str()).unwrap());
+    let rep = block_on(kernel.issue(request, &Capability::scoped(["urn:cap:test:read"]))).unwrap();
+    let html = String::from_utf8(rep.bytes).unwrap();
+    assert!(
+        html.contains(&format!(
+            "<p class=\"ui-note\" data-ui-shared>{}</p>",
+            workspace::SHARED_NOTE
+        )),
+        "{html}"
+    );
 }

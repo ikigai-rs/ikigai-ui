@@ -69,6 +69,10 @@ pub const TOGGLE: &str = "urn:iki:ui:hint:layout:toggle";
 /// A sentence the page says in `#status` when it arrives (ledger #3953): "Session maximized.
 /// Restore to see every pane."
 pub const SAID: &str = "urn:iki:ui:hint:layout:said";
+/// The workspace is not the viewer's to write (ledger #3954, section 5A "A shared workspace"):
+/// a note under its heading, [`SHARED_NOTE`], marked `data-ui-shared`, which tells the shell's
+/// script to make the viewer's own copy BEFORE the first change is applied.
+pub const SHARED: &str = "urn:iki:ui:hint:layout:shared";
 
 /// The most panes in one workspace.
 pub const MAX_PANES: usize = 16;
@@ -249,10 +253,17 @@ pub fn revert(workspace: &str) -> String {
 }
 
 /// The copy Sink (section 1, section 5A "Persistence"): writes version 1 of a new name in the
-/// CALLER's own partition, labelled `label`. "Save as a new workspace" and the copy a shared
+/// CALLER's own partition, labeled `label`. "Save as a new workspace" and the copy a shared
 /// workspace's first change makes both use it.
 pub fn copy(workspace: &str) -> String {
     format!("{workspace}:copy")
+}
+
+/// What writing any workspace in `person`'s partition requires (section 1, "Saved per
+/// person"): `urn:cap:ui:workspace:write:person:{person}`. A caller whose capability does not
+/// satisfy it for a workspace's owner sees that workspace as shared ([`compose_viewed`]).
+pub fn write_scope(person: &str) -> String {
+    format!("urn:cap:ui:workspace:write:person:{person}")
 }
 
 /// The workspace as a screen.
@@ -1391,6 +1402,24 @@ pub fn compose_with(
     maximize: Option<&str>,
     offers: &[Offer],
 ) -> Result<Node, Error> {
+    compose_viewed(workspace, iri, version, address, maximize, offers, false)
+}
+
+/// [`compose_with`], for a viewer who may not write the workspace when `shared` (its owner's
+/// [`write_scope`] is not in their capability; section 5A "A shared workspace", decision 5):
+/// the heading is followed by [`SHARED_NOTE`] (hinted [`SHARED`], `data-ui-shared` on the html
+/// face), so the viewer is told before changing anything and the shell's script copies FIRST,
+/// and there is no "Revert to version {m}", which would write the owner's history. Every
+/// other control stays: the first change goes to the viewer's own copy.
+pub fn compose_viewed(
+    workspace: &Workspace,
+    iri: &str,
+    version: u64,
+    address: &BTreeMap<String, String>,
+    maximize: Option<&str>,
+    offers: &[Offer],
+    shared: bool,
+) -> Result<Node, Error> {
     let selection = selection(workspace, address)?;
     let max_label = match maximize {
         Some(k) => Some(
@@ -1450,6 +1479,16 @@ pub fn compose_with(
         ),
         node("nav", vec![text("label", "Panes")], list),
     ];
+    if shared {
+        children.insert(
+            1,
+            hinted(
+                node("text", vec![text("content", SHARED_NOTE)], vec![]),
+                SHARED,
+                "shared",
+            ),
+        );
+    }
     children.extend(add_form(&whole));
     match (maximize, &max_label) {
         (Some(k), Some(m)) => {
@@ -1476,7 +1515,7 @@ pub fn compose_with(
         _ => children.push(compose_layout(&workspace.layout, &whole, &selection, false)),
     }
     // After the layout, so the panes keep their place on the screen (ledger #3954).
-    children.extend(version_forms(&whole));
+    children.extend(version_forms(&whole, shared));
     children.push(layout_form(workspace, iri, version));
     Ok(node(
         "group",
@@ -1564,13 +1603,18 @@ pub(crate) fn screen_endpoint() -> ikigai_core::AsyncFnEndpoint {
                 }
                 let workspace = validate(&atom.bytes)?;
                 let offered = readable_offers(inv, &iri, &workspace, &address).await?;
-                let node = compose_with(
+                // Someone else's (ledger #3954): the caller's capability does not satisfy the
+                // owner's write, as the edit Sink's `requires` would be decided at dispatch.
+                let shared = parse_name(&iri)
+                    .is_some_and(|(person, _)| !inv.capability.satisfies(&write_scope(person)));
+                let node = compose_viewed(
                     &workspace,
                     &iri,
                     version,
                     &address,
                     maximize.as_deref(),
                     &offered,
+                    shared,
                 )?;
                 crate::model::validate(&node)?;
                 let bytes = serde_json::to_vec(&node).map_err(|e| refuse(e.to_string()))?;
@@ -2877,6 +2921,10 @@ pub fn apply_with(
 
 // ---- Autosave, revert and save as (ledger #3954, section 5A "Persistence", section 7 proposal 7) ----
 
+/// What a shared workspace's page says under its heading before anything is changed (section
+/// 5A "A shared workspace"), [`compose_viewed`]'s note.
+pub const SHARED_NOTE: &str = "This workspace is shared with you, not yours to change. Your first change makes your own copy and is saved there; this one stays as it is.";
+
 /// What `#status` says, once, when an edit was made against a version that is no longer the
 /// latest (section 5A "The edit"): the page then shows the latest layout.
 pub const CHANGED_ELSEWHERE: &str =
@@ -2908,7 +2956,7 @@ pub fn copy_label(label: &str) -> String {
     format!("{}{TAIL}", base.trim_end())
 }
 
-/// A copy of `workspace` labelled `label` (section 1, "Shared"): the same layout, panes and
+/// A copy of `workspace` labeled `label` (section 1, "Shared"): the same layout, panes and
 /// saved selection, validated as the atom. A host's copy Sink stores [`atom`] of it as version
 /// 1 of [`copy_name`] in the CALLER's partition, never the owner's. An empty label, or one past
 /// [`MAX_LABEL`], is refused naming it.
@@ -2985,46 +3033,49 @@ pub fn shared_sentence(owner: &str, copy_label: &str) -> String {
 /// with the copy's IRI (the one link the shell's script reads to know where the copy is), so a
 /// form posted with no script opens it with one more click.
 pub fn copied_html(copy: &str, sentence: &str) -> String {
-    fn esc(s: &str) -> String {
-        s.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-            .replace('"', "&quot;")
-    }
+    use ikigai_fn::html::{attr, html_text, url_reserved};
     format!(
         "<p role=\"status\" data-ui-said>{}</p><p><a href=\"/workspace/{}\" data-ui-workspace=\"{}\">Open the copy</a></p>",
-        esc(sentence),
-        esc(copy),
-        esc(copy)
+        html_text(sentence),
+        attr(&url_reserved(copy)),
+        attr(copy)
     )
 }
 
-/// The workspace toolbar's version forms (section 5A "Persistence"): "Revert to version {m}",
-/// `m` the version this page was composed over (the one in force when it was opened), posting
-/// to the revert Sink with `to-version` and `if-version`; and "Save as a new workspace", a label
-/// (default [`copy_label`]) posting to the copy Sink. Both work with no script.
-fn version_forms(whole: &Whole<'_>) -> Vec<Node> {
-    let m = whole.version.to_string();
-    let revert_form = node(
-        "form",
-        vec![
-            text("label", format!("Version {m}")),
-            text("method", "post"),
-            text("resource", revert(whole.iri)),
-            text("verb", "sink"),
-            text(
-                "description",
-                format!(
-                    "Every change is saved as it is made. Reverting writes version {m}'s layout as a new version."
+/// The workspace toolbar's version forms (section 5A "Persistence"): "Revert to version {m}"
+/// and "Save as a new workspace", a label (default [`copy_label`]) posting to the copy Sink.
+/// Both work with no script. The revert form posts `if-version` (the version this page was
+/// composed over, `v`) and `to-version`: `v - 1`, so with no script, where every page is
+/// composed over the latest, it goes back one change rather than writing the latest again.
+/// None at version 1 (nothing is earlier), and none on a shared workspace. The shell's script
+/// moves `to-version` to `v` itself once the page has saved a change (the version in force
+/// when the page was opened).
+fn version_forms(whole: &Whole<'_>, shared: bool) -> Vec<Node> {
+    let mut out = Vec::new();
+    let v = whole.version;
+    if !shared && v > 1 {
+        let m = (v - 1).to_string();
+        out.push(node(
+            "form",
+            vec![
+                text("label", format!("Version {m}")),
+                text("method", "post"),
+                text("resource", revert(whole.iri)),
+                text("verb", "sink"),
+                text(
+                    "description",
+                    format!(
+                        "Every change is saved as it is made. Reverting writes version {m}'s layout as a new version."
+                    ),
                 ),
-            ),
-        ],
-        vec![
-            hidden("Made against version", "if-version", m.clone()),
-            hidden("Version to go back to", "to-version", m.clone()),
-            button(format!("Revert to version {m}")),
-        ],
-    );
+            ],
+            vec![
+                hidden("Made against version", "if-version", v.to_string()),
+                hidden("Version to go back to", "to-version", m.clone()),
+                button(format!("Revert to version {m}")),
+            ],
+        ));
+    }
     let copy_form = node(
         "form",
         vec![
@@ -3052,5 +3103,6 @@ fn version_forms(whole: &Whole<'_>) -> Vec<Node> {
             button("Save as a new workspace"),
         ],
     );
-    vec![revert_form, copy_form]
+    out.push(copy_form);
+    out
 }
