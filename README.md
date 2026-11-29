@@ -433,6 +433,13 @@ result item remains in the linked Selection list through the home mapping. Narro
 large answers with queries or facets. Board paging is a presentation parameter,
 not SPARQL text, and preserves selected facets.
 
+The `session` template renders a bounded, chronological list of recorded tool calls. Its
+query projects `time`, `tool`, `outcome`, `duration` (milliseconds), and `digest`;
+`demo-session` illustrates the mapping from ikigai-log's `ToolCall` vocabulary. The
+fixture is fictional. The renderer shows neither prompts nor argument or result text,
+and does not create a live announcement region. A host supplies the session trail,
+query and any live updates; the example reads a fixed session from the demo graph.
+
 The bounded template operations are documented in [`lens`](src/lens.rs): grouped
 repeats, distinct values, ordered UTC day groups, and an identity/parent hierarchy.
 `urn:iki:ui:hint:group:columns` asks a face to wrap a group's children as columns;

@@ -177,7 +177,7 @@ pub const DEFAULT_LENS: (&str, &str) = (
 /// Example lenses over the contact graph ([`crate::scene::EXAMPLE_GRAPH`]) and [`DEMO_GRAPH`]:
 /// (name, lens, query). Shipped by this crate, which owns that graph; a host places
 /// [`examples`].
-pub const EXAMPLES: [(&str, &str, &str); 15] = [
+pub const EXAMPLES: [(&str, &str, &str); 16] = [
     (
         "contact-graph",
         include_str!("../assets/lens/contact-graph.json"),
@@ -212,6 +212,11 @@ pub const EXAMPLES: [(&str, &str, &str); 15] = [
         "demo-timeline",
         include_str!("../assets/lens/demo-timeline.json"),
         include_str!("../assets/lens/demo-timeline.rq"),
+    ),
+    (
+        "demo-session",
+        include_str!("../assets/lens/demo-session.json"),
+        include_str!("../assets/lens/demo-session.rq"),
     ),
     (
         "contact-dashboard",
@@ -266,7 +271,7 @@ pub const EXAMPLE_LOG: &str = "urn:iki:ui:example:graph:log";
 pub const EXAMPLE_LOG_JSON_LD: &str = include_str!("../assets/lens/log.jsonld");
 
 /// The compiled-in renderers, by name.
-pub const RENDERERS: [(&str, &str); 13] = [
+pub const RENDERERS: [(&str, &str); 14] = [
     ("graph", include_str!("../assets/renderer/graph.json")),
     ("table", include_str!("../assets/renderer/table.json")),
     ("list", include_str!("../assets/renderer/list.json")),
@@ -274,6 +279,7 @@ pub const RENDERERS: [(&str, &str); 13] = [
     ("board", include_str!("../assets/renderer/board.json")),
     ("tree", include_str!("../assets/renderer/tree.json")),
     ("timeline", include_str!("../assets/renderer/timeline.json")),
+    ("session", include_str!("../assets/renderer/session.json")),
     (
         "violations",
         include_str!("../assets/renderer/violations.json"),
@@ -2553,7 +2559,7 @@ pub(crate) fn renderer_endpoint() -> AsyncFnEndpoint {
     .with_description(
         Description::new("ui-renderer").input(ikigai_core::ArgSpec::new("name").summary("the renderer's name").class("http://www.w3.org/2001/XMLSchema#string").binding().example("graph"))
             .title("A renderer, a named template")
-            .summary("A model template that repeats, boundedly, over a lens's result rows: graph, table, list, thread, board, tree, timeline, violations, split, answer, passage, entity-card, disagreement-list. A lens whose renderer is construct has no template: its CONSTRUCT builds the model.")
+            .summary("A model template that repeats, boundedly, over a lens's result rows: graph, table, list, thread, board, tree, timeline, session, violations, split, answer, passage, entity-card, disagreement-list. A lens whose renderer is construct has no template: its CONSTRUCT builds the model.")
             .verb(Verb::Source)
             .output("application/json"),
     )

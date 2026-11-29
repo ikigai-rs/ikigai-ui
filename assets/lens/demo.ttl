@@ -33,3 +33,15 @@ ex:time a <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> ; rdfs:comment "
 ex:status a <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> ; rdfs:comment "The task's board column." .
 ex:assignee a <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> ; rdfs:comment "The task owner's IRI." .
 ex:related a <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> ; rdfs:comment "An IRI linked from a task card." .
+
+# A fictional trail in ikigai-log's vocabulary. No argument or result text is recorded.
+@prefix log: <https://ikigai-rs.dev/ns/log#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+ex:call-2 a log:ToolCall ; log:session <urn:agent:session:id:demo> ;
+  prov:startedAtTime "2026-11-11T10:01:00Z"^^xsd:dateTime ;
+  log:calledTool <urn:log:tool:name:write> ; log:outcome "refused" ;
+  log:durationMs 30 ; log:argumentsDigest "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" .
+ex:call-1 a log:ToolCall ; log:session <urn:agent:session:id:demo> ;
+  prov:startedAtTime "2026-11-11T10:00:00Z"^^xsd:dateTime ;
+  log:calledTool <urn:log:tool:name:read> ; log:outcome "ok" ;
+  log:durationMs 125 ; log:argumentsDigest "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" .

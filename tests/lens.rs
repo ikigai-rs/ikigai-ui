@@ -1761,3 +1761,35 @@ fn a_real_decision_trail_renders_through_the_answer_lens() {
     assert!(said(&abstained).contains("2 claims were removed"));
     assert_eq!(of(&abstained, "list").len(), 1, "no citations");
 }
+
+#[test]
+fn session_trail_exposes_recorded_call_details_in_time_order() {
+    let n = demo_view(&common::host(None), "demo-session", &[]);
+    let words = said(&n);
+    for detail in [
+        "read",
+        "ok",
+        "125",
+        "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "write",
+        "refused",
+        "30",
+        "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    ] {
+        assert!(words.contains(detail), "missing {detail}: {words}");
+    }
+    assert!(words.find("read").unwrap() < words.find("write").unwrap());
+}
+
+#[test]
+fn session_html_contains_the_text_equivalent_without_a_live_region() {
+    let host = common::host(None);
+    let screen = format!("lens:demo-session:resource:{}", ikigai_ui::lens::DEMO_GRAPH);
+    let page = html(&host, &screen, &[]);
+    assert!(page.contains("Arguments digest:"));
+    assert!(page.contains("urn:log:tool:name:read"));
+    assert!(
+        !page.contains("aria-live"),
+        "session activity must stay quiet: {page}"
+    );
+}

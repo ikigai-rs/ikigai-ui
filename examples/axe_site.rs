@@ -158,7 +158,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // The stage-two templates are ordinary screens: test all four, including the
     // board's second column page and its selected status facet, under the same CSP.
-    for renderer in ["thread", "board", "tree", "timeline"] {
+    for renderer in ["thread", "board", "tree", "timeline", "session"] {
         let target = format!(
             "urn:demo:page:lens:demo-{renderer}:resource:{}",
             ikigai_ui::lens::DEMO_GRAPH
