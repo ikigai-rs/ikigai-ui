@@ -429,3 +429,79 @@ fn a_lens_as_of_variable_is_a_variable_not_the_focus() {
     let e = block_on(kernel.issue(view_request("bad"), &Capability::root())).unwrap_err();
     assert!(matches!(e, Error::InvalidArgument { .. }), "{e:?}");
 }
+
+#[test]
+fn a_lens_diff_is_a_result_with_explicit_changes() {
+    let kernel = host();
+    let before = ctx(r#"{"label":"March","as-of":"2026-03-01T00:00:00Z"}"#);
+    let after = ctx(r#"{"label":"July","as-of":"2026-07-01T00:00:00Z"}"#);
+    let result = block_on(context::diff(
+        &kernel,
+        view_result_request("history"),
+        &viewer(),
+        &before,
+        &after,
+        "label",
+    ))
+    .unwrap();
+    let rows = ikigai_ui::lens::rows(&result.bytes, 100).unwrap();
+    assert_eq!(rows.rows.len(), 2);
+    let added = rows.rows.iter().find(|r| r["label"] == "second").unwrap();
+    assert_eq!(added["change"], "Added");
+    assert_eq!(added["role"], "added");
+    let changed = rows.rows.iter().find(|r| r["label"] == "first").unwrap();
+    assert_eq!(changed["change"], "Changed");
+    assert!(changed["before"].contains("2026-03-01"));
+    assert!(changed["after"].contains("2026-07-01"));
+    let reverse = block_on(context::diff(
+        &kernel,
+        view_result_request("history"),
+        &viewer(),
+        &after,
+        &before,
+        "label",
+    ))
+    .unwrap();
+    let reverse = ikigai_ui::lens::rows(&reverse.bytes, 100).unwrap();
+    assert!(reverse
+        .rows
+        .iter()
+        .any(|r| r["change"] == "Removed" && r["label"] == "second"));
+}
+
+fn view_result_request(lens: &str) -> Request {
+    Request::new(
+        Verb::Source,
+        Iri::parse(format!("urn:iki:ui:lens:name:{lens}:focus:{EVENTS}")).unwrap(),
+    )
+}
+
+#[test]
+fn a_diff_refuses_ambiguous_keys_and_withheld_results() {
+    let kernel = host();
+    let july = ctx(r#"{"label":"July","as-of":"2026-07-01T00:00:00Z"}"#);
+    let duplicate = block_on(context::diff(
+        &kernel,
+        view_result_request("history"),
+        &viewer(),
+        &july,
+        &july,
+        "asOf",
+    ));
+    assert!(
+        matches!(duplicate, Err(Error::InvalidArgument { name, detail }) if name == "diff" && detail.contains("duplicate key"))
+    );
+    let narrowed = ctx(r#"{"label":"Restricted","scopes":["urn:cap:host:else"]}"#);
+    let denied = block_on(context::diff(
+        &kernel,
+        view_result_request("history"),
+        &viewer(),
+        &july,
+        &narrowed,
+        "label",
+    ));
+    assert!(
+        denied.is_err(),
+        "a withheld answer must not become an empty result"
+    );
+}

@@ -266,9 +266,10 @@ pub const EXAMPLE_LOG: &str = "urn:iki:ui:example:graph:log";
 pub const EXAMPLE_LOG_JSON_LD: &str = include_str!("../assets/lens/log.jsonld");
 
 /// The compiled-in renderers, by name.
-pub const RENDERERS: [(&str, &str); 13] = [
+pub const RENDERERS: [(&str, &str); 14] = [
     ("graph", include_str!("../assets/renderer/graph.json")),
     ("table", include_str!("../assets/renderer/table.json")),
+    ("diff", include_str!("../assets/renderer/diff.json")),
     ("list", include_str!("../assets/renderer/list.json")),
     ("thread", include_str!("../assets/renderer/thread.json")),
     ("board", include_str!("../assets/renderer/board.json")),
@@ -2960,6 +2961,25 @@ mod tests {
             out.insert(0, n.clone());
         }
         out
+    }
+
+    #[test]
+    fn diff_renderer_names_and_marks_each_change() {
+        let r = records(&[
+            json!({"change":"Added", "role":"added", "before":"", "after":"new"}),
+            json!({"change":"Removed", "role":"removed", "before":"old", "after":""}),
+            json!({"change":"Changed", "role":"changed", "before":"old", "after":"new"}),
+        ]);
+        let n = render("diff", &r, 10);
+        let groups = all(&n, "group");
+        for role in ["added", "removed", "changed"] {
+            assert!(groups.iter().any(|n| model::role(n) == Some(role)));
+        }
+        let words = format!("{:?}", all(&n, "text"));
+        for change in ["Added", "Removed", "Changed"] {
+            assert!(words.contains(change));
+        }
+        model::parse(&serde_json::to_vec(&n).unwrap()).unwrap();
     }
 
     #[test]
