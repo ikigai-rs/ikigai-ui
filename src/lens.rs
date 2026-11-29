@@ -12,7 +12,7 @@
 //! | `urn:iki:ui:lens:instance:{iri}` | data (a host's) | a JSON list of lens names for one resource |
 //! | `urn:iki:ui:lens:dataset` | data (a host's) | a JSON list of lens names for the whole dataset |
 //! | `urn:iki:ui:lens:resource:{iri}` | data | `{iri}`'s lenses in precedence: instance, dataset, each type, then `graph` ([`precedence`]) |
-//! | `urn:iki:ui:renderer:name:{name}` | data | a renderer, a model template: `graph`, `table`, `list`, `thread`, `board`, `tree`, `timeline` (ledger #3519), `violations` and `split` (ledger #3521) are compiled in; a host's binding of the same name, placed first, wins. `construct` is no template and is never read here ([`CONSTRUCT`]) |
+//! | `urn:iki:ui:renderer:name:{name}` | data | a renderer, a model template: `graph`, `table`, `list`, `thread`, `board`, `tree`, `timeline` (ledger #3519), `map` (ledger #3887, [`crate::map`]), `violations` and `split` (ledger #3521) are compiled in; a host's binding of the same name, placed first, wins. `construct` is no template and is never read here ([`CONSTRUCT`]) |
 //! | `urn:iki:ui:view:lens:{lens}:resource:{iri}` | data | the lensed view: the legend, a radio chooser among `{iri}`'s lenses, the renderer filled with the result |
 //! | `urn:iki:ui:lens:title:lens:{lens}:resource:{iri}` | text | a lensed page's title: the legend and the resource; a family with [`crate::Pages::lenses`] serves `{base}page:lens:{lens}:resource:{iri}` in the shell, at the door's `/lens/name/{lens}/resource/{iri}` ([`html_href`]) |
 //! | `urn:iki:ui:lens:report:{graph}` | data | `{graph}`'s SHACL validation report, Turtle: `urn:shacl:validate` over `{graph}` (as Turtle, read through `urn:sparql:construct`) against `urn:iki:ui:lens:shapes:{graph}` (a host's binding), every read under the CALLER's capability; a lens joins it to the data by naming it in `graphs` (ledger #3521) |
@@ -72,7 +72,24 @@
 //!
 //! `{"when":"v","each":...}` includes its template only when the row binds `?v`.
 //!
+//! **Linked selection (ledger #3942).** A lensed screen's request-local `selected=` is a SET of
+//! IRIs ([`selected_set`]: space-separated, at most [`MAX_SELECTED`], each an RDF IRI). The
+//! expansion marks what holds one, in every renderer, the host's included, without the template
+//! saying so: a `link` whose `href` is `{home:?v}` or `{lens:name:?v}` and whose `?v` is selected
+//! says "(selected)" after its label ([`model::SELECTED_WORDS`]) and carries
+//! [`model::SELECTED`]; so does each row instance (`repeat: rows` without `group`, `repeat:
+//! group`, and a hierarchy's node) whose row binds one. The focus is never marked (the view is
+//! about it). A `construct` lens's node whose `href` is a selected IRI's home link is marked
+//! the same way, with the list item or table row that holds it. The view then says how many of
+//! the selection it holds (the focus and what it renders marked: a board's other pages are not
+//! counted), as a `text` carrying [`HOLDS`]. The words carry the selection; the hint only
+//! repeats it, so color never does. A workspace gives each lensed pane only the IRIs of the
+//! roles it follows ([`crate::workspace::content`]). A request's set is sorted when it is folded
+//! into its screen ([`fold`]), so one set is one cache entry. The vocabulary gestures' first
+//! term is one IRI, filled from the set only when it holds exactly one.
+//!
 //! In any string, `{?v}` is the row's value of `?v`, `{home:?v}` its home link,
+//! `{geo:?v}` its coordinates in words ([`crate::map::describe`]),
 //! and `{lens:name:?v}` a link to the named lens for the row's IRI. The lens supplies
 //! `{lens}`, `{legend}`, `{focus}`, `{bound}`, and `{shown}`.
 //!
@@ -159,7 +176,8 @@ pub const RESULTS: &str = "application/sparql-results+json";
 /// A CONSTRUCT lens's result media type: the result graph, as node objects.
 pub const GRAPH: &str = "application/ld+json";
 
-/// Demo discussions, work items and concepts used by the four structured lenses.
+/// Demo discussions, work items, concepts and places used by the four structured lenses and
+/// the map.
 pub const DEMO_GRAPH: &str = "urn:iki:ui:example:graph:lenses";
 
 fn structured(renderer: &str) -> bool {
@@ -177,7 +195,7 @@ pub const DEFAULT_LENS: (&str, &str) = (
 /// Example lenses over the contact graph ([`crate::scene::EXAMPLE_GRAPH`]) and [`DEMO_GRAPH`]:
 /// (name, lens, query). Shipped by this crate, which owns that graph; a host places
 /// [`examples`].
-pub const EXAMPLES: [(&str, &str, &str); 16] = [
+pub const EXAMPLES: [(&str, &str, &str); 17] = [
     (
         "contact-graph",
         include_str!("../assets/lens/contact-graph.json"),
@@ -212,6 +230,11 @@ pub const EXAMPLES: [(&str, &str, &str); 16] = [
         "demo-timeline",
         include_str!("../assets/lens/demo-timeline.json"),
         include_str!("../assets/lens/demo-timeline.rq"),
+    ),
+    (
+        "demo-map",
+        include_str!("../assets/lens/demo-map.json"),
+        include_str!("../assets/lens/demo-map.rq"),
     ),
     (
         "demo-session",
@@ -271,7 +294,7 @@ pub const EXAMPLE_LOG: &str = "urn:iki:ui:example:graph:log";
 pub const EXAMPLE_LOG_JSON_LD: &str = include_str!("../assets/lens/log.jsonld");
 
 /// The compiled-in renderers, by name.
-pub const RENDERERS: [(&str, &str); 14] = [
+pub const RENDERERS: [(&str, &str); 15] = [
     ("graph", include_str!("../assets/renderer/graph.json")),
     ("table", include_str!("../assets/renderer/table.json")),
     ("list", include_str!("../assets/renderer/list.json")),
@@ -279,6 +302,7 @@ pub const RENDERERS: [(&str, &str); 14] = [
     ("board", include_str!("../assets/renderer/board.json")),
     ("tree", include_str!("../assets/renderer/tree.json")),
     ("timeline", include_str!("../assets/renderer/timeline.json")),
+    ("map", include_str!("../assets/renderer/map.json")),
     ("session", include_str!("../assets/renderer/session.json")),
     (
         "violations",
@@ -860,6 +884,80 @@ pub struct Fill<'a> {
     pub home: &'a Home,
 }
 
+/// The request's selection a walk marks (ledger #3942), and the IRIs of it the walk marked:
+/// only what is rendered (a board's other pages, a collapsed thread's hidden replies are not).
+/// Kept out of [`Fill`], whose fields are all public, so adding it broke no host (0.6.x).
+#[derive(Default)]
+struct Marks {
+    selected: std::collections::BTreeSet<String>,
+    focus: String,
+    held: std::cell::RefCell<std::collections::BTreeSet<String>>,
+}
+
+impl Marks {
+    /// Whether `value` is one of the selection's IRIs, and not the focus.
+    fn is_selected(&self, value: &str) -> bool {
+        value != self.focus && self.selected.contains(value)
+    }
+
+    /// Mark `value` held, when it is selected; whether it is.
+    fn hold(&self, value: &str) -> bool {
+        let yes = self.is_selected(value);
+        if yes {
+            self.held.borrow_mut().insert(value.to_string());
+        }
+        yes
+    }
+
+    /// Whether a row binds any of the selection's IRIs, each it binds then held.
+    fn holds(&self, row: &Row) -> bool {
+        let mut any = false;
+        for v in row.values() {
+            any |= self.hold(v);
+        }
+        any
+    }
+}
+
+/// A [`Fill`] with the selection it marks: what the walk is given.
+struct Filling<'a> {
+    fill: Fill<'a>,
+    marks: &'a Marks,
+}
+
+impl<'a> std::ops::Deref for Filling<'a> {
+    type Target = Fill<'a>;
+    fn deref(&self) -> &Fill<'a> {
+        &self.fill
+    }
+}
+
+/// Mark every node in `nodes` as holding the selection ([`model::SELECTED`]).
+fn mark(nodes: &mut [Json]) {
+    for n in nodes {
+        if let Some(o) = n.as_object_mut().filter(|o| o.contains_key("kind")) {
+            let hint = o.entry("hint").or_insert_with(|| json!({}));
+            if let Some(h) = hint.as_object_mut() {
+                h.insert(model::SELECTED.into(), json!("selected"));
+            }
+        }
+    }
+}
+
+/// The variable a link template's `href` links: `{home:?v}` or `{lens:name:?v}`, whole.
+fn linked_var(template: &serde_json::Map<String, Json>) -> Option<&str> {
+    let href = template.get("properties")?.get("href")?.as_str()?;
+    let inner = href.strip_prefix('{')?.strip_suffix('}')?;
+    if inner.contains(['{', '}']) {
+        return None;
+    }
+    inner.strip_prefix("home:?").or_else(|| {
+        inner
+            .strip_prefix("lens:")
+            .and_then(|r| r.split_once(":?").map(|(_, v)| v))
+    })
+}
+
 fn sub(s: &str, fill: &Fill<'_>, row: Option<&Row>) -> String {
     let mut out = String::new();
     let mut rest = s;
@@ -889,6 +987,8 @@ fn sub(s: &str, fill: &Fill<'_>, row: Option<&Row>) -> String {
             k if k.starts_with("home:?") => {
                 Some(fill.home.href(&value(&k[6..])).unwrap_or_default())
             }
+            // The row's coordinates in words (ledger #3887): where it is, or why it is not drawn.
+            k if k.starts_with("geo:?") => Some(crate::map::describe(&value(&k[5..]))),
             k if k.starts_with('?') => Some(value(&k[1..])),
             _ => None,
         };
@@ -938,7 +1038,7 @@ fn time_order(a: Option<&String>, b: Option<&String>) -> std::cmp::Ordering {
 
 /// A hierarchy is data: the identity/parent columns and a node template. Cycles are
 /// disclosed, depth is bounded, and counts are unique reachable descendants in this answer.
-fn hierarchy(t: &Json, fill: &Fill<'_>, count: &mut usize) -> Result<Vec<Json>, Error> {
+fn hierarchy(t: &Json, fill: &Filling<'_>, count: &mut usize) -> Result<Vec<Json>, Error> {
     if fill.rows.rows.len() > MAX_BOUND {
         return Err(refuse("renderer", "a hierarchy passes the answer window"));
     }
@@ -977,7 +1077,7 @@ fn hierarchy(t: &Json, fill: &Fill<'_>, count: &mut usize) -> Result<Vec<Json>, 
         nodes: &'a BTreeMap<String, Row>,
         children: &'a BTreeMap<String, Vec<String>>,
         each: &'a Json,
-        fill: &'a Fill<'b>,
+        fill: &'a Filling<'b>,
         count: &'a mut usize,
         visited: std::collections::BTreeSet<String>,
         shown: usize,
@@ -1023,9 +1123,12 @@ fn hierarchy(t: &Json, fill: &Fill<'_>, count: &mut usize) -> Result<Vec<Json>, 
                 result.push(json!({"kind":"list", "properties":{"label":format!("Under {key}")}, "children":nested}));
             }
             *self.count += 1;
-            Ok(vec![
-                json!({"kind":"group", "properties":{"label":key}, "children":result}),
-            ])
+            let mut wrapper =
+                vec![json!({"kind":"group", "properties":{"label":key}, "children":result})];
+            if self.fill.marks.holds(&row) {
+                mark(&mut wrapper);
+            }
+            Ok(wrapper)
         }
     }
     let roots: Vec<String> = nodes
@@ -1071,7 +1174,11 @@ fn hierarchy(t: &Json, fill: &Fill<'_>, count: &mut usize) -> Result<Vec<Json>, 
             for k in &kept {
                 let mut row = nodes[k].clone();
                 row.insert("count".into(), descendants(k, &children).len().to_string());
-                replies.extend(walk(each, fill, Some(&row), &[], tree.count)?);
+                let mut reply = walk(each, fill, Some(&row), &[], tree.count)?;
+                if fill.marks.holds(&row) {
+                    mark(&mut reply);
+                }
+                replies.extend(reply);
             }
             replies.push(json!({"kind":"text", "properties":{"content":format!("{} replies in this answer; collapsed to the first and last replies.", below.len())}}));
             *tree.count += 2;
@@ -1090,7 +1197,7 @@ fn hierarchy(t: &Json, fill: &Fill<'_>, count: &mut usize) -> Result<Vec<Json>, 
 
 fn walk(
     t: &Json,
-    fill: &Fill<'_>,
+    fill: &Filling<'_>,
     row: Option<&Row>,
     group: &[&Row],
     count: &mut usize,
@@ -1166,9 +1273,12 @@ fn walk(
             for key in ["order", "day", "distinct"] {
                 next.as_object_mut().unwrap().remove(key);
             }
-            let nested = Fill {
-                rows: &data,
-                ..*fill
+            let nested = Filling {
+                fill: Fill {
+                    rows: &data,
+                    ..fill.fill
+                },
+                marks: fill.marks,
             };
             walk(&next, &nested, row, group, count)
         }
@@ -1259,6 +1369,13 @@ fn walk(
             {
                 return Err(refuse("renderer", "a repeat passes the lens's bound"));
             }
+            // A row instance (not a group of rows, a column or a cell) that binds a selected IRI
+            // is marked as holding the selection (ledger #3942).
+            let rowwise = match o["repeat"].as_str() {
+                Some("rows") => !o.contains_key("group"),
+                Some("group") => true,
+                _ => false,
+            };
             let mut out = Vec::new();
             for (r, members) in over {
                 let mut metadata = r.clone();
@@ -1267,7 +1384,11 @@ fn walk(
                     "pages".into(),
                     members.len().div_ceil(fill.bound.max(1)).to_string(),
                 );
-                out.extend(walk(each, fill, Some(&metadata), &members, count)?);
+                let mut instance = walk(each, fill, Some(&metadata), &members, count)?;
+                if rowwise && fill.marks.holds(r) {
+                    mark(&mut instance);
+                }
+                out.extend(instance);
             }
             Ok(out)
         }
@@ -1279,7 +1400,22 @@ fn walk(
             }
             if n.contains_key("kind") {
                 *count += 1;
-                Ok(vec![tidy(Json::Object(n))])
+                // A link to a selected IRI says so in its label and carries the mark, so the
+                // words, not a color, say which (ledger #3942).
+                let selected = o.get("kind").and_then(Json::as_str) == Some("link")
+                    && linked_var(o)
+                        .and_then(|v| row.and_then(|r| r.get(v)))
+                        .is_some_and(|v| fill.marks.hold(v));
+                let mut n = vec![tidy(Json::Object(n))];
+                if selected {
+                    for key in ["label", "content"] {
+                        if let Some(Json::String(l)) = n[0]["properties"].get_mut(key) {
+                            l.push_str(model::SELECTED_WORDS);
+                        }
+                    }
+                    mark(&mut n);
+                }
+                Ok(n)
             } else {
                 Ok(vec![Json::Object(n)])
             }
@@ -1290,9 +1426,18 @@ fn walk(
 
 /// A renderer template filled with a result: a model node, validated.
 pub fn expand(template: &Json, fill: &Fill<'_>) -> Result<Node, Error> {
+    expand_marked(template, fill, &Marks::default())
+}
+
+/// [`expand`], marking what holds one of `marks`' selection (ledger #3942).
+fn expand_marked(template: &Json, fill: &Fill<'_>, marks: &Marks) -> Result<Node, Error> {
     if fill.bound == 0 || fill.bound > MAX_BOUND {
         return Err(refuse("renderer", format!("a bound past {MAX_BOUND}")));
     }
+    let fill = &Filling {
+        fill: Fill { ..*fill },
+        marks,
+    };
     let mut count = 0;
     let mut out = walk(template, fill, None, &[], &mut count)?;
     if count > crate::element::MAX_NODES {
@@ -1573,6 +1718,8 @@ struct Built {
     children: Vec<String>,
     order: i64,
     replacement: Option<String>,
+    /// Its `href` is the home link of a selected IRI (ledger #3942).
+    selected: bool,
 }
 
 fn object_id(v: &Json) -> Option<&str> {
@@ -1638,6 +1785,13 @@ fn literal(name: &str, v: &Json, home: &Home, at: &str) -> Result<Json, Error> {
 /// Past `bound` nodes it frames nothing ([`Framed::Past`]). The model is then bounded and
 /// validated by [`model::parse`], exactly as any screen is.
 pub fn frame(bytes: &[u8], bound: usize, home: &Home) -> Result<Framed, Error> {
+    frame_marked(bytes, bound, home, &Marks::default())
+}
+
+/// [`frame`], marking what holds one of `marks`' selection (ledger #3942): a node whose `href`
+/// is a selected IRI's home link says "(selected)" after its label and carries
+/// [`model::SELECTED`], and so does the list item or table row that holds it.
+fn frame_marked(bytes: &[u8], bound: usize, home: &Home, marks: &Marks) -> Result<Framed, Error> {
     model::bound(bytes)?;
     let doc: Json = serde_json::from_slice(bytes)
         .map_err(|e| refuse("construct", format!("not JSON-LD: {e}")))?;
@@ -1733,6 +1887,9 @@ pub fn frame(bytes: &[u8], bound: usize, home: &Home) -> Result<Framed, Error> {
                             format!("{id}: `{name}` takes one value"),
                         ));
                     };
+                    if name == "href" && object_id(one).is_some_and(|t| marks.hold(t)) {
+                        b.selected = true;
+                    }
                     b.properties
                         .insert(name.to_string(), literal(name, one, home, &id)?);
                 }
@@ -1777,12 +1934,13 @@ pub fn frame(bytes: &[u8], bound: usize, home: &Home) -> Result<Framed, Error> {
             ),
         ));
     };
+    /// The node `id`, and whether it or a node under it links a selected IRI.
     fn tree(
         id: &str,
         built: &BTreeMap<String, Built>,
         depth: usize,
         seen: &mut usize,
-    ) -> Result<Json, Error> {
+    ) -> Result<(Json, bool), Error> {
         *seen += 1;
         if depth > model::MAX_DEPTH {
             return Err(refuse(
@@ -1794,21 +1952,39 @@ pub fn frame(bytes: &[u8], bound: usize, home: &Home) -> Result<Framed, Error> {
         let mut children: Vec<&String> = b.children.iter().collect();
         children.sort_by_key(|c| (built[c.as_str()].order, c.as_str()));
         let mut n = json!({"kind": b.kind, "properties": b.properties});
+        let mut within = b.selected;
+        if b.selected {
+            for key in ["label", "content"] {
+                if let Some(Json::String(l)) = n["properties"].get_mut(key) {
+                    l.push_str(model::SELECTED_WORDS);
+                }
+            }
+            mark(std::slice::from_mut(&mut n));
+        }
+        // A list's item and a table's row that hold a selected link are marked too: the face
+        // draws its mark there, as for a renderer's row.
+        let rows = matches!(b.kind.as_deref(), Some("list" | "nav" | "table"));
         if !children.is_empty() {
-            n["children"] = children
-                .into_iter()
-                .map(|c| tree(c, built, depth + 1, seen))
-                .collect::<Result<_, _>>()?;
+            let mut out = Vec::new();
+            for c in children {
+                let (mut child, holds) = tree(c, built, depth + 1, seen)?;
+                if holds && rows {
+                    mark(std::slice::from_mut(&mut child));
+                }
+                within |= holds;
+                out.push(child);
+            }
+            n["children"] = Json::Array(out);
         }
         if let Some(r) = &b.replacement {
-            n["replacement"] = tree(r, built, depth + 1, seen)?;
+            n["replacement"] = tree(r, built, depth + 1, seen)?.0;
         }
-        Ok(n)
+        Ok((n, within))
     }
     // One root and every other node named once: the walk visits each node at most once, and
     // a node it never reaches is on a cycle apart from the root.
     let mut seen = 0;
-    let json = tree(root, &built, 0, &mut seen)?;
+    let (json, _) = tree(root, &built, 0, &mut seen)?;
     if seen != built.len() {
         return Err(refuse(
             "construct",
@@ -1847,6 +2023,14 @@ pub async fn lensed(
         return actions::operations(inv, resource, chosen).await;
     }
     let lens = read_lens(inv, name).await?;
+    let marks = Marks {
+        selected: match chosen.get("selected") {
+            Some(v) => selected_set(v)?.into_iter().collect(),
+            None => Default::default(),
+        },
+        focus: resource.to_string(),
+        held: Default::default(),
+    };
     let selection: Selection = chosen
         .iter()
         .filter(|(k, _)| matches!(k.as_str(), "selected" | "target"))
@@ -1903,7 +2087,7 @@ pub async fn lensed(
     let body = match answer {
         Err(words) => words_node(words),
         Ok(answer) => match answer {
-            Ok(r) if construct => match frame(&r.bytes, lens.bound, &home)? {
+            Ok(r) if construct => match frame_marked(&r.bytes, lens.bound, &home, &marks)? {
                 Framed::Model(n) => n,
                 Framed::Empty => words_node(format!(
                     "{}: the query constructed nothing for {resource}.",
@@ -1963,7 +2147,7 @@ pub async fn lensed(
                         lens.legend
                     ))
                 } else {
-                    expand(&template, &fill)?
+                    expand_marked(&template, &fill, &marks)?
                 }
             }
             Err(Error::Denied(_)) => words_node(format!(
@@ -2010,6 +2194,16 @@ pub async fn lensed(
         // for their whole one.
         children.push(json!({"kind": "text", "properties": {"content": c.words()}}));
     }
+    if !marks.selected.is_empty() {
+        // What this view holds of the selection: its focus, and what it renders that is
+        // marked (on this page; a board's other pages and a thread's collapsed replies are not
+        // counted).
+        let mut held = marks.held.borrow().clone();
+        if marks.selected.contains(resource) {
+            held.insert(resource.to_string());
+        }
+        children.push(holds_node(&lens.legend, &marks.selected, &held));
+    }
     let view = json!({"kind": "group", "properties": {"label": lens.legend}, "children": children});
     let mut view: Node = serde_json::from_value(view).map_err(|e| refuse("lens", e))?;
     view.children.push(body);
@@ -2018,6 +2212,71 @@ pub async fn lensed(
     );
     model::validate(&view)?;
     Ok(view)
+}
+
+/// The most IRIs one `selected=` set holds (ledger #3942): a workspace's roles, one IRI each
+/// ([`crate::workspace::MAX_ROLES`]).
+pub const MAX_SELECTED: usize = crate::workspace::MAX_ROLES;
+/// A view's sentence of how many of the selection it holds (ledger #3942), value
+/// `{held} {of} {view}`: the html face carries it as `data-ui-holds` and `data-ui-view`, and the shell's script says every
+/// view's count in one `#status` sentence when the page arrives.
+pub const HOLDS: &str = "urn:iki:ui:hint:role:holds";
+
+/// A request-local `selected=` set (ledger #3942): IRIs separated by spaces (as a URL's `+` or
+/// `%20`), each one RDF IRI, at most [`MAX_SELECTED`], in the order given, each once. An empty
+/// value is the empty set.
+pub fn selected_set(value: &str) -> Result<Vec<String>, Error> {
+    let mut out: Vec<String> = Vec::new();
+    for v in value.split_ascii_whitespace() {
+        actions::graph_term(v)?;
+        if !out.iter().any(|o| o == v) {
+            out.push(v.to_string());
+        }
+    }
+    if out.len() > MAX_SELECTED {
+        return Err(refuse(
+            "selected",
+            format!(
+                "{} IRIs are selected; a selection holds at most {MAX_SELECTED}",
+                out.len()
+            ),
+        ));
+    }
+    Ok(out)
+}
+
+/// A `selected=` value in its canonical form (ledger #3942): its IRIs sorted, each once,
+/// separated by one space, so one set is one screen name and one cache entry. What is not an
+/// IRI is kept, for [`selected_set`] to refuse in words.
+pub fn canonical_selected(value: &str) -> String {
+    value
+        .split_ascii_whitespace()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The words a view says about the selection: how many of it the view holds, and which.
+fn holds_node(
+    legend: &str,
+    selected: &std::collections::BTreeSet<String>,
+    held: &std::collections::BTreeSet<String>,
+) -> Json {
+    let of = selected.len();
+    let n = held.len();
+    let which = if n == 0 {
+        String::new()
+    } else {
+        format!(": {}", held.iter().cloned().collect::<Vec<_>>().join(", "))
+    };
+    // The hint's text is bounded; the view's name in it is cut at a character, never mid one.
+    let mut hint = format!("{n} {of} {legend}");
+    while hint.len() > model::MAX_HINT_BYTES {
+        hint.pop();
+    }
+    json!({"kind": "text", "hint": {HOLDS: hint}, "properties": {"content":
+        format!("{legend} holds {n} of {of} selected{which}.")}})
 }
 
 /// The html face's hint that a checkbox starts checked.
@@ -2324,6 +2583,10 @@ pub fn fold(inv: &Invocation<'_>, screen: &str) -> Result<String, Error> {
             }
         }
     }
+    // One set, one screen: "a b" and "b a" are one request, so one cache entry (ledger #3942).
+    if let Some(v) = chosen.get_mut("selected") {
+        *v = canonical_selected(v);
+    }
     Ok(screen_name(&lens, &resource, &chosen))
 }
 
@@ -2559,7 +2822,7 @@ pub(crate) fn renderer_endpoint() -> AsyncFnEndpoint {
     .with_description(
         Description::new("ui-renderer").input(ikigai_core::ArgSpec::new("name").summary("the renderer's name").class("http://www.w3.org/2001/XMLSchema#string").binding().example("graph"))
             .title("A renderer, a named template")
-            .summary("A model template that repeats, boundedly, over a lens's result rows: graph, table, list, thread, board, tree, timeline, session, violations, split, answer, passage, entity-card, disagreement-list. A lens whose renderer is construct has no template: its CONSTRUCT builds the model.")
+            .summary("A model template that repeats, boundedly, over a lens's result rows: graph, table, list, thread, board, tree, timeline, map, session, violations, split, answer, passage, entity-card, disagreement-list. A lens whose renderer is construct has no template: its CONSTRUCT builds the model.")
             .verb(Verb::Source)
             .output("application/json"),
     )
@@ -2786,7 +3049,7 @@ pub fn examples() -> EndpointSpace {
                 "ui-lens-demo-instance",
                 "Demo lenses",
                 "application/json",
-                r#"["demo-thread", "demo-board", "demo-tree", "demo-timeline"]"#,
+                r#"["demo-thread", "demo-board", "demo-tree", "demo-timeline", "demo-map"]"#,
             ),
         )
         .bind(
@@ -2958,6 +3221,52 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_view_holds_only_the_selection_it_renders() {
+        // Ledger #3942: the count is of what the expansion marks, never of the whole answer.
+        let rows = sample(4, 10);
+        let home = Home::default();
+        let fill = Fill {
+            lens: "items",
+            legend: "Items",
+            focus: "urn:ex:root",
+            bound: 10,
+            page: 1,
+            rows: &rows,
+            edges: &Rows::default(),
+            home: &home,
+        };
+        let marks = || Marks {
+            selected: ["urn:ex:item:1".to_string(), "urn:ex:root".to_string()].into(),
+            focus: "urn:ex:root".into(),
+            held: Default::default(),
+        };
+        // A template that renders no row: the answer binds item 1, the view shows none.
+        let words = json!({"kind": "text", "properties": {"content": "{shown} rows"}});
+        let m = marks();
+        expand_marked(&words, &fill, &m).unwrap();
+        assert!(m.held.borrow().is_empty());
+        // One that links every row: item 1 is marked and held; the focus never is.
+        let links = json!({"kind": "list", "properties": {"label": "Rows"}, "children": [
+            {"repeat": "rows", "each": {"kind": "link", "properties": {"label": "{?label}", "href": "{home:?item}"}}}
+        ]});
+        let m = marks();
+        let n = expand_marked(&links, &fill, &m).unwrap();
+        assert_eq!(*m.held.borrow(), ["urn:ex:item:1".to_string()].into());
+        let marked: Vec<_> = all(&n, "link")
+            .into_iter()
+            .filter(model::is_selected)
+            .collect();
+        assert_eq!(marked.len(), 1);
+        assert_eq!(
+            marked[0].properties["label"],
+            crate::model::Value::Text("Item 1 (selected)".into())
+        );
+        // `expand` marks nothing.
+        let n = expand(&links, &fill).unwrap();
+        assert!(all(&n, "link").iter().all(|l| !model::is_selected(l)));
     }
 
     fn all(n: &Node, kind: &str) -> Vec<Node> {

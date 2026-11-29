@@ -138,6 +138,8 @@ fn conforms() {
         "ui-lens-demo-tree-query",
         "ui-lens-demo-timeline",
         "ui-lens-demo-timeline-query",
+        "ui-lens-demo-map",
+        "ui-lens-demo-map-query",
         "ui-lens-demo-session",
         "ui-lens-demo-session-query",
         "ui-lens-demo-graph",

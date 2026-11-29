@@ -121,6 +121,7 @@ pub mod element;
 pub mod form;
 pub mod html;
 pub mod lens;
+pub mod map;
 pub mod meter;
 pub mod model;
 pub mod palette;

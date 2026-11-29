@@ -156,9 +156,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ));
         }
     }
-    // The stage-two templates are ordinary screens: test all four, including the
+    // Linked selection (ledger #3942): the list and the table over the example graph with a
+    // `selected=` set, in every theme, so axe covers the selected rows' and items' marks (words,
+    // a dotted outline and weight, never color) and the view's count of what it holds; the
+    // shell's browser checks open them with the selection in the address.
+    for lens in ["contact-list", "contact-table"] {
+        for theme in ikigai_ui::THEMES {
+            let page = ikigai_ui::testkit::render::source(
+                &kernel,
+                &format!(
+                    "urn:demo:page:lens:{lens}:resource:{}",
+                    ikigai_ui::scene::EXAMPLE_GRAPH
+                ),
+                &[
+                    ("theme", theme),
+                    (
+                        "selected",
+                        "urn:iki:ui:example:graph:contact:email urn:iki:ui:example:graph:contact:bug",
+                    ),
+                ],
+            )?;
+            files.push((
+                format!("/lens-selected-{lens}-{theme}.html"),
+                common::HTML.to_string(),
+                page.into_bytes(),
+            ));
+        }
+    }
+    // The stage-two templates, the map (ledger #3887) and the session trail are ordinary screens: test all six, including the
     // board's second column page and its selected status facet, under the same CSP.
-    for renderer in ["thread", "board", "tree", "timeline", "session"] {
+    for renderer in ["thread", "board", "tree", "timeline", "map", "session"] {
         let target = format!(
             "urn:demo:page:lens:demo-{renderer}:resource:{}",
             ikigai_ui::lens::DEMO_GRAPH

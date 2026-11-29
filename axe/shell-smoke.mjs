@@ -950,6 +950,48 @@ await check("a host that does not report writeSeconds sees no change", async (pa
   }
 });
 
+// ---- 10. linked selection (ledger #3942) ----------------------------------------------------
+// The axe site's lensed list with `selected=` the email field and the bug topic: both are in its
+// answer. Opened with the selection in its address, #status says the count once, politely;
+// opened without one, it says nothing (the paragraph on screen says the same either way).
+const selectedPage = site.base + "/lens-selected-contact-list-light.html";
+const selectedSentence = "2 selected. The contact service's parts, by type holds 2 of them.";
+await check("a page with a selection in its address says once in #status how much of it each view holds", async (page) => {
+  await page.goto(selectedPage + "?selected=" + encodeURIComponent("urn:iki:ui:example:graph:contact:email urn:iki:ui:example:graph:contact:bug"));
+  await page.waitForFunction(() => document.querySelector("#status p"), null, { timeout: 3000 });
+  const st = await page.evaluate(() => ({
+    said: [...document.querySelectorAll("#status p")].map((p) => [p.textContent, p.className]),
+    alerts: document.querySelectorAll('#status [role="alert"]').length,
+    focus: document.activeElement === document.body,
+    marked: [...document.querySelectorAll("li.ui-selected")].map((li) => li.textContent),
+    holds: document.querySelector("[data-ui-holds]").textContent,
+  }));
+  if (JSON.stringify(st.said) !== JSON.stringify([[selectedSentence, "ui-sr-only"]])) return `#status says ${JSON.stringify(st.said)}`;
+  if (st.alerts) return "the count is an alert";
+  if (!st.focus) return "the count moved focus";
+  if (JSON.stringify(st.marked) !== JSON.stringify(["email (selected)", "bug (selected)"])) return `marked ${JSON.stringify(st.marked)}`;
+  if (!/holds 2 of 2 selected/.test(st.holds)) return `the paragraph says ${JSON.stringify(st.holds)}`;
+});
+await check("a page whose selection is not in its address says nothing in #status", async (page) => {
+  await page.goto(selectedPage);
+  await page.waitForTimeout(400);
+  const said = await page.textContent("#status");
+  if (said) return `#status says ${JSON.stringify(said)}`;
+});
+await check("a selected row's mark is not color alone: an outline and weight beside its words", async (page) => {
+  await page.goto(site.base + "/lens-selected-contact-table-light.html");
+  const st = await page.evaluate(() => {
+    const row = document.querySelector("tr.ui-selected");
+    const plain = document.querySelector("tr:not(.ui-selected):not(:first-child)");
+    const a = getComputedStyle(row);
+    const b = getComputedStyle(plain);
+    return { words: row.textContent, outline: a.outlineStyle, weight: [a.fontWeight, b.fontWeight] };
+  });
+  if (!/\(selected\)/.test(st.words)) return `the row says ${JSON.stringify(st.words)}`;
+  if (st.outline !== "dotted") return `the row's outline is ${st.outline}`;
+  if (!(Number(st.weight[0]) > Number(st.weight[1]))) return `weights ${st.weight}`;
+});
+
 // ---- 8. workspace splitters (ledger #3951) -------------------------------------------------
 // The axe site's workspace: Contacts (400) beside a stacked split (600) of the tabs led by Graph
 // (600) above Table (400). Its Layout form
@@ -1231,14 +1273,26 @@ await check("saves go one at a time, in order, each against the version the one 
 });
 
 await check("a refused save puts the layout back and says why once", async (page) => {
-  await workspacePage(page, { status: 409, body: "refused: this workspace changed in another window" });
+  await workspacePage(page, { status: 422, body: "refused: a share is under 50" });
   await mouseDrag(page, await pixels(page, 100), () => page.mouse.up());
   await page.waitForFunction(() => /not saved/.test(document.getElementById("status").textContent), null, { timeout: 3000 });
   const st = await splitState(page);
-  if (st.status !== "The layout was not saved: refused: this workspace changed in another window.") return `#status says ${JSON.stringify(st.status)}`;
+  if (st.status !== "The layout was not saved: refused: a share is under 50.") return `#status says ${JSON.stringify(st.status)}`;
   if (st.now !== 400) return `the splitter stayed at ${st.now}`;
   const field = await page.locator('form input[name="share.0"]').inputValue();
   if (field !== "400") return `the Layout form says ${field}`;
+});
+
+// A save made against a version that is no longer the latest (ledger #3954): a 409, so the
+// splitter goes back, the page shows the latest layout, and #status says the one sentence.
+await check("a save refused as a conflict shows the latest and says so once", async (page) => {
+  await workspacePage(page, { status: 409, body: "This workspace changed in another window. Showing the latest; your last change was not saved." });
+  await mouseDrag(page, await pixels(page, 100), () => page.mouse.up());
+  await page.waitForFunction(() => /another window/.test(document.getElementById("status").textContent), null, { timeout: 5000 });
+  await page.waitForTimeout(300);
+  const st = await splitState(page);
+  if (st.status !== "This workspace changed in another window. Showing the latest; your last change was not saved.") return `#status says ${JSON.stringify(st.status)}`;
+  if (st.now !== 400) return `the splitter stayed at ${st.now}`;
 });
 
 await check("an aria-disabled splitter does nothing", async (page) => {

@@ -1,0 +1,8 @@
+{
+  "renderer": "map",
+  "bound": 50,
+  "legend": "Demo map",
+  "graphs": [
+    "urn:iki:ui:example:graph:lenses"
+  ]
+}

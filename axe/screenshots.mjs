@@ -54,6 +54,12 @@ const SHOTS = [
       }
     },
   },
+  // The map renderer (ledger #3887): its places drawn, and the table of the same places.
+  {
+    name: "lens-map",
+    path: "/lens/name/demo-map/resource/urn%3Aiki%3Aui%3Aexample%3Agraph%3Alenses",
+    clip: 'section.ui-group[aria-label="Demo map"]',
+  },
   // The whole gallery, the Media card (the photo, a visual, the scene) included.
   { name: "gallery", path: "/page/gallery", maxHeight: 3200 },
   { name: "elements", path: "/page/elements" },
