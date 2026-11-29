@@ -206,6 +206,7 @@ fn conforms() {
         .pure("uidemo-workspace-addable")
         .fixture(Fixture::new("ui-page-uidemo", Verb::Source).binding("name", "gallery"))
         .pure("uidemo-header")
+        .pure("uidemo-nav-script")
         .pure("uidemo-title")
         // The gallery image: compiled-in bytes.
         .pure("uidemo-img")
