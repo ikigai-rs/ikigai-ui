@@ -326,7 +326,9 @@ fn conforms() {
             log:calledTool a rdf:Property .
             log:outcome a rdf:Property .
             log:durationMs a rdf:Property .
-            log:argumentsDigest a rdf:Property ."#,
+            log:argumentsDigest a rdf:Property .
+            log:argumentsText a rdf:Property .
+            log:resultText a rdf:Property ."#,
         )
         .pure("ui-example-graph")
         .cacheable("ui-setting-name")
