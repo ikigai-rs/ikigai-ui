@@ -240,6 +240,31 @@ fn wkt(text: &str) -> Result<Geometry, String> {
     }
     let mut r = Wkt { s: text };
     let kind = r.word();
+    const DRAWN: [&str; 6] = [
+        "POINT",
+        "MULTIPOINT",
+        "LINESTRING",
+        "MULTILINESTRING",
+        "POLYGON",
+        "MULTIPOLYGON",
+    ];
+    const OTHER: [&str; 9] = [
+        "GEOMETRYCOLLECTION",
+        "CIRCULARSTRING",
+        "COMPOUNDCURVE",
+        "CURVEPOLYGON",
+        "MULTICURVE",
+        "MULTISURFACE",
+        "POLYHEDRALSURFACE",
+        "TIN",
+        "TRIANGLE",
+    ];
+    if OTHER.contains(&kind.as_str()) {
+        return Err(format!("its WKT kind {kind} is not drawn"));
+    }
+    if !DRAWN.contains(&kind.as_str()) {
+        return Err("it is not a geo: URI or a WKT literal".into());
+    }
     let mut dims = r.word();
     if matches!(dims.as_str(), "Z" | "M" | "ZM") {
         dims = r.word();
@@ -261,8 +286,7 @@ fn wkt(text: &str) -> Result<Geometry, String> {
         "MULTILINESTRING" => Geometry::Lines(r.many(Wkt::positions)?),
         "POLYGON" => Geometry::Regions(vec![r.rings()?]),
         "MULTIPOLYGON" => Geometry::Regions(r.many(Wkt::rings)?),
-        "" => return Err("it is not a geo: URI or a WKT literal".into()),
-        other => return Err(format!("its WKT kind {other} is not drawn")),
+        _ => unreachable!("only the drawn kinds reach here"),
     };
     r.skip();
     if !r.s.is_empty() {
@@ -700,7 +724,10 @@ mod tests {
             .contains("not drawn"));
         assert!(parse("POINT(1 2) trailing").is_err());
         assert!(parse("POLYGON((0 0, 1 1))").unwrap_err().contains("three"));
-        assert!(parse("Vienna").is_err());
+        assert_eq!(
+            parse("Archive lane 4").unwrap_err(),
+            "it is not a geo: URI or a WKT literal"
+        );
         assert!(parse("").unwrap_err().contains("no coordinates"));
     }
 
