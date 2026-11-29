@@ -583,3 +583,153 @@ async fn collapse_maximize_close_and_add_work_with_no_script() {
     let fourth = call(addr, "GET", path, "").await;
     assert_eq!(pane_order(&fourth), ["list", "dashboard", "table"]);
 }
+
+fn sink(iri: &str) -> String {
+    format!("/resolution/iri/{}", iri.replace(':', "%3A"))
+}
+
+/// Autosave's server side (ledger #3954, design section 5A "Persistence"): an edit made in a
+/// second window against an older version is refused as a conflict (409) with the one sentence,
+/// and nothing is written; the toolbar's "Revert to version {m}" and "Save as a new workspace"
+/// are forms that work with no script; and a change to someone else's workspace never writes
+/// it: its edit Sink needs the owner's write, which the viewer does not hold, and its copy Sink
+/// writes version 1 of a new name in the VIEWER's partition, saying whose it was once.
+#[tokio::test(flavor = "current_thread")]
+async fn autosave_refuses_a_stale_edit_and_a_shared_workspace_is_copied_never_written() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(ikigai_ui_demo::serve(listener, Store::default()));
+    let mine = ikigai_ui_demo::WORKSPACE;
+    let edit = sink(&format!("{mine}:edit"));
+
+    // The toolbar, with no script: Revert to the version the page was opened at, and Save as.
+    let page = call(addr, "GET", ikigai_ui_demo::WORKSPACE_PATH, "").await;
+    assert!(page.contains(">Revert to version 1</button>"), "{page}");
+    assert!(page.contains(">Save as a new workspace</button>"), "{page}");
+    assert!(
+        page.contains("value=\"Contacts workspace (copy)\""),
+        "{page}"
+    );
+
+    // Two windows: the first saves version 2, the second (still at 1) is refused, 409.
+    let first = call(addr, "POST", &edit, "if-version=1&op=collapse&pane=list").await;
+    assert!(first.starts_with("HTTP/1.1 200"), "{first}");
+    let second = call(addr, "POST", &edit, "if-version=1&op=close&pane=table").await;
+    assert!(second.starts_with("HTTP/1.1 409"), "{second}");
+    assert!(
+        second.contains("This workspace changed in another window. Showing the latest; your last change was not saved."),
+        "{second}"
+    );
+    let latest = call(addr, "GET", ikigai_ui_demo::WORKSPACE_PATH, "").await;
+    assert!(
+        latest.contains("id=\"pane-table\""),
+        "the refused close wrote nothing"
+    );
+    assert!(
+        latest.contains("name=\"if-version\" value=\"2\""),
+        "{latest}"
+    );
+
+    // The toolbar's revert, as its form posts it: version 1's layout as version 3.
+    let back = call(
+        addr,
+        "POST",
+        &sink(&format!("{mine}:revert")),
+        "if-version=2&to-version=1",
+    )
+    .await;
+    assert!(
+        back.contains("Reverted to version 1, saved as version 3."),
+        "{back}"
+    );
+    let stale_revert = call(
+        addr,
+        "POST",
+        &sink(&format!("{mine}:revert")),
+        "if-version=2&to-version=1",
+    )
+    .await;
+    assert!(stale_revert.starts_with("HTTP/1.1 409"), "{stale_revert}");
+
+    // Save as: version 1 of a new name in the viewer's own partition, then opened.
+    let saved = call(
+        addr,
+        "POST",
+        &sink(&format!("{mine}:copy")),
+        "label=My+layout",
+    )
+    .await;
+    assert!(saved.starts_with("HTTP/1.1 200"), "{saved}");
+    let copy = "urn:iki:ui:workspace:person:urn:person:demo:name:my-layout";
+    assert!(
+        saved.contains(&format!("data-ui-workspace=\"{copy}\"")),
+        "{saved}"
+    );
+    assert!(
+        saved.contains("Saved as a new workspace, \u{201c}My layout\u{201d}."),
+        "{saved}"
+    );
+    let opened = call(addr, "GET", &format!("/workspace/{copy}"), "").await;
+    assert!(opened.starts_with("HTTP/1.1 200"), "{opened}");
+    assert!(opened.contains("My layout"), "{opened}");
+    assert!(
+        opened.contains("name=\"if-version\" value=\"1\""),
+        "{opened}"
+    );
+
+    // Someone else's workspace: readable, never written.
+    let shared = ikigai_ui_demo::SHARED_WORKSPACE;
+    let theirs = call(addr, "GET", ikigai_ui_demo::SHARED_PATH, "").await;
+    assert!(theirs.starts_with("HTTP/1.1 200"), "{theirs}");
+    assert!(
+        theirs.contains("Alice&#39;s contacts") || theirs.contains("Alice's contacts"),
+        "{theirs}"
+    );
+    let refused = call(
+        addr,
+        "POST",
+        &sink(&format!("{shared}:edit")),
+        "if-version=1&op=collapse&pane=list",
+    )
+    .await;
+    assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
+    let taken = call(
+        addr,
+        "POST",
+        &sink(&format!("{shared}:copy")),
+        "label=Alice%27s+contacts+%28copy%29",
+    )
+    .await;
+    assert!(taken.starts_with("HTTP/1.1 200"), "{taken}");
+    assert!(
+        taken.contains(
+            "This is Alice&#39;s workspace. Your change is saved in your own copy, \u{201c}Alice&#39;s contacts (copy)\u{201d}. Alice&#39;s is unchanged."
+        ) || taken.contains(
+            "This is Alice's workspace. Your change is saved in your own copy, \u{201c}Alice's contacts (copy)\u{201d}. Alice's is unchanged."
+        ),
+        "{taken}"
+    );
+    let own = "urn:iki:ui:workspace:person:urn:person:demo:name:alice-s-contacts-copy";
+    assert!(
+        taken.contains(&format!("data-ui-workspace=\"{own}\"")),
+        "{taken}"
+    );
+    // The edit, applied to the copy at its version 1.
+    let applied = call(
+        addr,
+        "POST",
+        &sink(&format!("{own}:edit")),
+        "if-version=1&op=collapse&pane=list",
+    )
+    .await;
+    assert!(applied.starts_with("HTTP/1.1 200"), "{applied}");
+    // Alice's is still version 1, unchanged.
+    let alice = call(addr, "GET", &sink(shared), "").await;
+    assert!(alice.contains("version=1"), "{alice}");
+    assert!(!alice.contains("\"collapsed\""), "{alice}");
+    let v2 = call(addr, "GET", &sink(&format!("{shared}:version:2")), "").await;
+    assert!(
+        !v2.starts_with("HTTP/1.1 200"),
+        "Alice's has one version: {v2}"
+    );
+}

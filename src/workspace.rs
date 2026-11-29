@@ -9,6 +9,8 @@
 //! | `…:name:{name}:version:{n}` | one saved version, never rewritten |
 //! | `…:name:{name}:as-of:{instant}` | the version in force at an RFC 3339 instant |
 //! | `…:name:{name}:edit` | the edit Sink the "Layout" form posts to, with `if-version` (section 5A) |
+//! | `…:name:{name}:revert` | the revert Sink: version `n+1` with an earlier version's content, `to-version` ([`revert`], ledger #3954) |
+//! | `…:name:{name}:copy` | the copy Sink: version 1 of a new name in the caller's own partition ([`copy`], [`copied`], ledger #3954) |
 //! | [`SHAPE`] | the atom's closed SHACL shape; [`validate`] says the same in Rust |
 //! | `urn:iki:ui:screen:workspace:{workspace-iri}` | the workspace as a screen ([`compose`]) |
 //! | `urn:iki:ui:screen:name:workspace:[select:…:][maximize:{key}:][version:{n}:]resource:{workspace-iri}` | the screen under its face name ([`face_name`]); `version:{n}:` pins a page to the saved version its bare name answered, so the page is composed over a name that never changes (ledger #4483) |
@@ -238,6 +240,19 @@ pub fn as_of(workspace: &str, instant: &str) -> Result<String, Error> {
 /// The edit Sink the "Layout" form posts to (section 5A).
 pub fn edit(workspace: &str) -> String {
     format!("{workspace}:edit")
+}
+
+/// The revert Sink (section 5A "The edit"): writes version `n+1` with the content of an earlier
+/// version, `to-version`. History is never rewritten.
+pub fn revert(workspace: &str) -> String {
+    format!("{workspace}:revert")
+}
+
+/// The copy Sink (section 1, section 5A "Persistence"): writes version 1 of a new name in the
+/// CALLER's own partition, labelled `label`. "Save as a new workspace" and the copy a shared
+/// workspace's first change makes both use it.
+pub fn copy(workspace: &str) -> String {
+    format!("{workspace}:copy")
 }
 
 /// The workspace as a screen.
@@ -1436,6 +1451,7 @@ pub fn compose_with(
         node("nav", vec![text("label", "Panes")], list),
     ];
     children.extend(add_form(&whole));
+    children.extend(version_forms(&whole));
     match (maximize, &max_label) {
         (Some(k), Some(m)) => {
             children.push(hinted(
@@ -2856,4 +2872,184 @@ pub fn apply_with(
         ))),
         None => Err(refuse("the edit has no `op`")),
     }
+}
+
+// ---- Autosave, revert and save as (ledger #3954, section 5A "Persistence", section 7 proposal 7) ----
+
+/// What `#status` says, once, when an edit was made against a version that is no longer the
+/// latest (section 5A "The edit"): the page then shows the latest layout.
+pub const CHANGED_ELSEWHERE: &str =
+    "This workspace changed in another window. Showing the latest; your last change was not saved.";
+
+/// `if-version` against the store's latest version (section 5A "The edit"), as every edit,
+/// revert and copy-and-edit Sink checks it before it writes: the same number is fine; an older
+/// (or newer) one is refused as [`Error::Conflict`] (HTTP 409) saying [`CHANGED_ELSEWHERE`], so
+/// the shell's script can tell "changed in another window" from any other refusal; none, or not
+/// a whole number, is an `InvalidArgument` naming `if-version`.
+pub fn check_version(args: &BTreeMap<String, String>, latest: u64) -> Result<(), Error> {
+    match args.get("if-version").map(|v| v.trim().parse::<u64>()) {
+        Some(Ok(n)) if n == latest => Ok(()),
+        Some(Ok(_)) => Err(Error::Conflict(CHANGED_ELSEWHERE.into())),
+        _ => Err(Error::InvalidArgument {
+            name: "if-version".into(),
+            detail: "the edit says no version it was made against".into(),
+        }),
+    }
+}
+
+/// The label a copy gets when nobody names it: "{label} (copy)", within [`MAX_LABEL`] bytes.
+pub fn copy_label(label: &str) -> String {
+    const TAIL: &str = " (copy)";
+    let mut base = label.trim().to_string();
+    while base.len() + TAIL.len() > MAX_LABEL {
+        base.pop();
+    }
+    format!("{}{TAIL}", base.trim_end())
+}
+
+/// A copy of `workspace` labelled `label` (section 1, "Shared"): the same layout, panes and
+/// saved selection, validated as the atom. A host's copy Sink stores [`atom`] of it as version
+/// 1 of [`copy_name`] in the CALLER's partition, never the owner's. An empty label, or one past
+/// [`MAX_LABEL`], is refused naming it.
+pub fn copied(workspace: &Workspace, label: &str) -> Result<Workspace, Error> {
+    let label = label.trim();
+    if label.is_empty() {
+        return Err(refuse("a copy needs a label: what is it called?"));
+    }
+    if label.len() > MAX_LABEL {
+        return Err(refuse(format!(
+            "a label is at most {MAX_LABEL} bytes: this one is {}",
+            label.len()
+        )));
+    }
+    validate(&atom(&Workspace {
+        label: label.to_string(),
+        ..workspace.clone()
+    }))
+}
+
+/// The name a copy is saved under in `person`'s partition: its label as a key (`[a-z0-9-]`, at
+/// most 24 bytes, "workspace" when nothing is left), with `-2`, `-3`… until `taken` says it is
+/// free. Returns the copy's workspace IRI.
+pub fn copy_name(person: &str, label: &str, taken: impl Fn(&str) -> bool) -> Result<String, Error> {
+    let mut base: String = label
+        .chars()
+        .map(|c| {
+            let c = c.to_ascii_lowercase();
+            if c.is_ascii_lowercase() || c.is_ascii_digit() {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    base = base
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    base.truncate(24);
+    let base = base.trim_end_matches('-').to_string();
+    let base = if base.is_empty() {
+        "workspace".to_string()
+    } else {
+        base
+    };
+    let mut n = 1u32;
+    loop {
+        let key = if n == 1 {
+            base.clone()
+        } else {
+            format!("{base}-{n}")
+        };
+        let iri = name(person, &key)?;
+        if !taken(&iri) {
+            return Ok(iri);
+        }
+        n += 1;
+    }
+}
+
+/// The one sentence the first change to someone else's workspace says (section 5A "A shared
+/// workspace"), in `#status` and in the workspace's header, once: "This is Alice's workspace.
+/// Your change is saved in your own copy, "Item 3941 (copy)". Alice's is unchanged."
+pub fn shared_sentence(owner: &str, copy_label: &str) -> String {
+    format!(
+        "This is {owner}'s workspace. Your change is saved in your own copy, \u{201c}{copy_label}\u{201d}. {owner}'s is unchanged."
+    )
+}
+
+/// What a copy Sink answers (section 5A "Save as a new workspace"): the sentence in a status
+/// paragraph marked `data-ui-said`, and a link to the copy's page marked `data-ui-workspace`
+/// with the copy's IRI (the one link the shell's script reads to know where the copy is), so a
+/// form posted with no script opens it with one more click.
+pub fn copied_html(copy: &str, sentence: &str) -> String {
+    fn esc(s: &str) -> String {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    }
+    format!(
+        "<p role=\"status\" data-ui-said>{}</p><p><a href=\"/workspace/{}\" data-ui-workspace=\"{}\">Open the copy</a></p>",
+        esc(sentence),
+        esc(copy),
+        esc(copy)
+    )
+}
+
+/// The workspace toolbar's version forms (section 5A "Persistence"): "Revert to version {m}",
+/// `m` the version this page was composed over (the one in force when it was opened), posting
+/// to the revert Sink with `to-version` and `if-version`; and "Save as a new workspace", a label
+/// (default [`copy_label`]) posting to the copy Sink. Both work with no script.
+fn version_forms(whole: &Whole<'_>) -> Vec<Node> {
+    let m = whole.version.to_string();
+    let revert_form = node(
+        "form",
+        vec![
+            text("label", format!("Version {m}")),
+            text("method", "post"),
+            text("resource", revert(whole.iri)),
+            text("verb", "sink"),
+            text(
+                "description",
+                format!(
+                    "Every change is saved as it is made. Reverting writes version {m}'s layout as a new version."
+                ),
+            ),
+        ],
+        vec![
+            hidden("Made against version", "if-version", m.clone()),
+            hidden("Version to go back to", "to-version", m.clone()),
+            button(format!("Revert to version {m}")),
+        ],
+    );
+    let copy_form = node(
+        "form",
+        vec![
+            text("label", "Save as a new workspace"),
+            text("method", "post"),
+            text("resource", copy(whole.iri)),
+            text("verb", "sink"),
+            text(
+                "description",
+                "Copies this layout into a new workspace of your own, then opens it.",
+            ),
+        ],
+        vec![
+            node(
+                "field",
+                vec![
+                    text("label", "New workspace's label"),
+                    text("name", "label"),
+                    text("input", "text"),
+                    text("value", copy_label(&whole.workspace.label)),
+                    ("required".into(), Value::Bool(true)),
+                ],
+                vec![],
+            ),
+            button("Save as a new workspace"),
+        ],
+    );
+    vec![revert_form, copy_form]
 }

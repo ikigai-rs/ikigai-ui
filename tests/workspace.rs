@@ -177,15 +177,24 @@ fn a_selection_never_writes() {
 
     // Every form that writes is an edit form (the "Layout" form, each pane's "Pane" menu, ledger
     // #3952, and its Collapse toggle, ledger #3953), posting to the edit Sink: 1 + 4 × (move,
-    // tabs, close) + 4 collapse + the 2 reorders. The selection is in none of their fields. The
-    // rest are the four Maximize toggles, GETs of the workspace's own address that keep the
-    // selection and write nothing.
+    // tabs, close) + 4 collapse + the 2 reorders, and the toolbar's "Revert to version {m}" and
+    // "Save as a new workspace" (ledger #3954), posting to the revert and copy Sinks. The
+    // selection is in none of their fields. The rest are the four Maximize toggles, GETs of the
+    // workspace's own address that keep the selection and write nothing.
     let forms = all(&screen, "form");
     let (edits, views): (Vec<&Node>, Vec<&Node>) =
         forms.into_iter().partition(|f| text(f, "method") == "post");
-    assert_eq!(edits.len(), 19);
+    assert_eq!(edits.len(), 21);
+    let sinks = [
+        format!("{WORKSPACE}:edit"),
+        format!("{WORKSPACE}:revert"),
+        format!("{WORKSPACE}:copy"),
+    ];
     for form in edits {
-        assert_eq!(text(form, "resource"), format!("{WORKSPACE}:edit"));
+        assert!(
+            sinks.contains(&text(form, "resource").to_string()),
+            "{form:?}"
+        );
         for field in all(form, "field") {
             assert!(!text(field, "value").contains(chosen), "{field:?}");
         }
@@ -239,8 +248,9 @@ fn a_selection_never_writes_through_the_face() {
     assert_eq!(html.matches("A pane&#39;s content.").count(), 4, "{html}");
 
     // The Layout form, the "Pane" menus' forms (ledger #3952) and the Collapse toggles (ledger
-    // #3953): every one an edit. The four Maximize toggles are GETs that write nothing.
-    assert_eq!(html.matches("<form").count(), 23, "{html}");
+    // #3953): every one an edit; and the toolbar's Revert and "Save as" (ledger #3954), to the
+    // revert and copy Sinks. The four Maximize toggles are GETs that write nothing.
+    assert_eq!(html.matches("<form").count(), 25, "{html}");
     assert_eq!(html.matches("method=\"get\"").count(), 4, "{html}");
     for (at, _) in html.match_indices("<form") {
         let form = &html[at..];
@@ -250,7 +260,14 @@ fn a_selection_never_writes_through_the_face() {
             continue;
         }
         assert!(!form.contains(chosen), "{form}");
-        assert!(form.contains("name%3Aitem%3Aedit\""), "{form}");
+        if form.contains("name%3Aitem%3Acopy\"") {
+            assert!(form.contains(">Save as a new workspace</button>"), "{form}");
+            continue;
+        }
+        assert!(
+            form.contains("name%3Aitem%3Aedit\"") || form.contains("name%3Aitem%3Arevert\""),
+            "{form}"
+        );
         assert!(form.contains("name=\"if-version\""), "{form}");
     }
 }
@@ -1630,4 +1647,144 @@ fn the_version_the_store_answers_is_the_forms_if_version() {
         .collect();
     assert!(versions.len() > 4);
     assert!(versions.iter().all(|v| *v == "7"), "{versions:?}");
+}
+
+// ---- Autosave, revert and save as (ledger #3954, design section 5A "Persistence") ----
+
+#[test]
+fn the_revert_and_copy_sinks_are_named_beside_the_edit() {
+    assert_eq!(workspace::revert(WORKSPACE), format!("{WORKSPACE}:revert"));
+    assert_eq!(workspace::copy(WORKSPACE), format!("{WORKSPACE}:copy"));
+    // Neither is a workspace's bare name.
+    assert!(workspace::parse_name(&workspace::revert(WORKSPACE)).is_none());
+    assert!(workspace::parse_name(&workspace::copy(WORKSPACE)).is_none());
+}
+
+/// Two windows (design section 5A "The edit"): an edit made against a version that is no
+/// longer the latest is a CONFLICT (409), not an invalid argument, so the shell's script can
+/// show the latest layout and say the one sentence; an edit naming no version is invalid.
+#[test]
+fn an_edit_made_against_an_older_version_is_a_conflict() {
+    assert!(workspace::check_version(&args(&[("if-version", "3")]), 3).is_ok());
+    assert!(workspace::check_version(&args(&[("if-version", " 3 ")]), 3).is_ok());
+    match workspace::check_version(&args(&[("if-version", "2")]), 3) {
+        Err(Error::Conflict(m)) => assert_eq!(m, workspace::CHANGED_ELSEWHERE),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        workspace::CHANGED_ELSEWHERE,
+        "This workspace changed in another window. Showing the latest; your last change was not saved."
+    );
+    for none in [args(&[]), args(&[("if-version", "two")])] {
+        match workspace::check_version(&none, 3) {
+            Err(Error::InvalidArgument { name, .. }) => assert_eq!(name, "if-version"),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// A copy (section 1 "Shared", section 5A "Save as a new workspace"): the same layout, panes and
+/// selection under a new label, validated; its name is the label as a key, made unique in the
+/// caller's partition; an empty or overlong label is refused.
+#[test]
+fn a_copy_keeps_the_layout_under_a_new_label_and_name() {
+    let ws = workspace::validate(ITEM).unwrap();
+    assert_eq!(workspace::copy_label("Item 3941"), "Item 3941 (copy)");
+    let long = "x".repeat(workspace::MAX_LABEL);
+    assert!(workspace::copy_label(&long).len() <= workspace::MAX_LABEL);
+    assert!(workspace::copy_label(&long).ends_with(" (copy)"));
+
+    let copy = workspace::copied(&ws, "  Item 3941 (copy) ").unwrap();
+    assert_eq!(copy.label, "Item 3941 (copy)");
+    assert_eq!(copy.layout, ws.layout);
+    assert_eq!(copy.panes, ws.panes);
+    assert_eq!(copy.selection, ws.selection);
+    assert!(workspace::copied(&ws, "   ").is_err());
+    assert!(workspace::copied(&ws, &"x".repeat(workspace::MAX_LABEL + 1)).is_err());
+
+    let first = workspace::copy_name("urn:person:bob", "Item 3941 (copy)", |_| false).unwrap();
+    assert_eq!(
+        first,
+        "urn:iki:ui:workspace:person:urn:person:bob:name:item-3941-copy"
+    );
+    let taken = first.clone();
+    let second =
+        workspace::copy_name("urn:person:bob", "Item 3941 (copy)", |n| n == taken).unwrap();
+    assert_eq!(
+        second,
+        "urn:iki:ui:workspace:person:urn:person:bob:name:item-3941-copy-2"
+    );
+    let bare = workspace::copy_name("urn:person:bob", "!!!", |_| false).unwrap();
+    assert!(bare.ends_with(":name:workspace"), "{bare}");
+    assert!(workspace::parse_name(&second).is_some());
+}
+
+/// The sentence a shared workspace's first change says, and what a copy Sink answers: the
+/// sentence as text, and the one link the shell's script reads to open the copy.
+#[test]
+fn a_shared_workspace_says_whose_it_is_once() {
+    assert_eq!(
+        workspace::shared_sentence("Alice", "Item 3941 (copy)"),
+        "This is Alice's workspace. Your change is saved in your own copy, \u{201c}Item 3941 (copy)\u{201d}. Alice's is unchanged."
+    );
+    let html = workspace::copied_html(
+        "urn:iki:ui:workspace:person:urn:person:bob:name:item-3941-copy",
+        "Saved <b>as</b> \"x\"",
+    );
+    assert!(
+        html.contains(
+            "<p role=\"status\" data-ui-said>Saved &lt;b&gt;as&lt;/b&gt; &quot;x&quot;</p>"
+        ),
+        "{html}"
+    );
+    assert!(html.contains(
+        "href=\"/workspace/urn:iki:ui:workspace:person:urn:person:bob:name:item-3941-copy\""
+    ));
+    assert!(html.contains(
+        "data-ui-workspace=\"urn:iki:ui:workspace:person:urn:person:bob:name:item-3941-copy\""
+    ));
+}
+
+/// The toolbar (section 5A "Persistence"): "Revert to version {m}", `m` the version the page was
+/// composed over, posting to the revert Sink; and "Save as a new workspace", a required label
+/// defaulting to "{label} (copy)", posting to the copy Sink. Both are forms, so both work with
+/// no script.
+#[test]
+fn the_workspace_offers_revert_and_save_as() {
+    let ws = workspace::validate(ITEM).unwrap();
+    let screen = workspace::compose(&ws, WORKSPACE, 12, &BTreeMap::new()).unwrap();
+    model::validate(&screen).unwrap();
+    let forms = all(&screen, "form");
+    let revert = forms
+        .iter()
+        .find(|f| text(f, "resource") == workspace::revert(WORKSPACE))
+        .expect("a revert form");
+    assert_eq!(text(revert, "method"), "post");
+    let fields: BTreeMap<&str, &str> = all(revert, "field")
+        .into_iter()
+        .map(|f| (text(f, "name"), text(f, "value")))
+        .collect();
+    assert_eq!(fields.get("to-version"), Some(&"12"));
+    assert_eq!(fields.get("if-version"), Some(&"12"));
+    let buttons: Vec<&str> = all(revert, "button")
+        .iter()
+        .map(|b| text(b, "label"))
+        .collect();
+    assert_eq!(buttons, ["Revert to version 12"]);
+
+    let copy = forms
+        .iter()
+        .find(|f| text(f, "resource") == workspace::copy(WORKSPACE))
+        .expect("a save-as form");
+    let label = all(copy, "field")
+        .into_iter()
+        .find(|f| text(f, "name") == "label")
+        .expect("a label field");
+    assert_eq!(text(label, "value"), workspace::copy_label(&ws.label));
+    assert_eq!(label.properties.get("required"), Some(&Value::Bool(true)));
+    let buttons: Vec<&str> = all(copy, "button")
+        .iter()
+        .map(|b| text(b, "label"))
+        .collect();
+    assert_eq!(buttons, ["Save as a new workspace"]);
 }
