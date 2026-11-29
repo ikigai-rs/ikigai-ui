@@ -378,6 +378,17 @@ radio lens chooser, linked selection, and checkbox facets. Queries still run und
 the caller's capability and the store's time and answer budgets. A denied graph is
 reported as withheld in words.
 
+Each facet checkbox says how many rows choosing it would select (ledger #3945), as its
+description: "Selects 4 rows.", "Selects no rows.", or "Selects more than {bound} rows."
+past the answer window. A count is the very result request the view makes when that value
+is chosen (the facet's choice replaced, the other facets kept), so it runs the same query
+under the caller's capability and context and is the same cached result. A value over what
+the caller may not read is never counted: it says "Not counted: you may not read what this
+lens reads.", and a view whose result is denied asks for no counts at all. A count never
+fails the view: one that cannot be read (a time budget, a malformed answer) says "Not
+counted: the count could not be read." A render counts at most 64 values; the rest say "Not
+counted: too many facet values to count." A `construct` lens shows no counts.
+
 A vocabulary lens can declare gestures in its JSON definition:
 
 ```json
