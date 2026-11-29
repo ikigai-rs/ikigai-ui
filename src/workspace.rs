@@ -1451,7 +1451,6 @@ pub fn compose_with(
         node("nav", vec![text("label", "Panes")], list),
     ];
     children.extend(add_form(&whole));
-    children.extend(version_forms(&whole));
     match (maximize, &max_label) {
         (Some(k), Some(m)) => {
             children.push(hinted(
@@ -1476,6 +1475,8 @@ pub fn compose_with(
         }
         _ => children.push(compose_layout(&workspace.layout, &whole, &selection, false)),
     }
+    // After the layout, so the panes keep their place on the screen (ledger #3954).
+    children.extend(version_forms(&whole));
     children.push(layout_form(workspace, iri, version));
     Ok(node(
         "group",

@@ -11,8 +11,8 @@
 //    latest; your last change was not saved."; the store wrote one version.
 // 4. A save that fails puts the splitter back to the last saved shares, says why once in
 //    #status, and the workspace's heading is followed by "Not saved".
-// 5. "Revert to version 1" from the toolbar, by keyboard: one revert, the layout back, focus
-//    kept on the button, which still says version 1.
+// 5. "Revert to version {m}" from the toolbar, by keyboard (m the version the page opened at):
+//    one revert, the layout back, focus kept on the button, which still says version m.
 // 6. Someone else's (Alice's) workspace: the first change makes the viewer's own copy, the
 //    address becomes the copy's, #status and a note under the heading say whose it was once,
 //    and Alice's atom is never written; a second change says only its own sentence. Axe there
@@ -126,14 +126,14 @@ test("two windows: the second is refused, shown the latest, and told once", asyn
   // The first window collapses Contacts: version start+1.
   await one.locator("#pane-list > form.ui-pane-toggle > button[aria-expanded]").click();
   await expect(one.locator("#pane-list")).toHaveAttribute("data-ui-collapsed", "true", { timeout: 30000 });
-  // The second, still at the version it opened, closes Table from its menu.
-  await two.locator("#pane-table details[data-ui-pane-menu] > summary").click();
-  const close = two.locator("#pane-table details[data-ui-pane-menu] form", { has: two.locator('input[name="op"][value="close"]') });
+  // The second, still at the version it opened, closes Dashboard (the tab shown) from its menu.
+  await two.locator("#pane-dashboard details[data-ui-pane-menu] > summary").click();
+  const close = two.locator("#pane-dashboard details[data-ui-pane-menu] form", { has: two.locator('input[name="op"][value="close"]') });
   await close.locator("button").click();
   await expect.poll(() => status(two), { timeout: 30000 }).toEqual([CHANGED]);
-  // It shows the latest: Contacts collapsed, as the first window saved it, and Table still there.
+  // It shows the latest: Contacts collapsed, as the first window saved it, and Dashboard still there.
   await expect(two.locator("#pane-list")).toHaveAttribute("data-ui-collapsed", "true");
-  await expect(two.locator("#pane-table")).toHaveCount(1);
+  await expect(two.locator("#pane-dashboard")).toHaveCount(1);
   expect((await latest(request)).version, "one version written").toBe(start + 1);
   expect(a.edits.length + b.edits.length).toBe(2);
   // Its next change is made against the latest, and saved.
@@ -164,9 +164,12 @@ test("a save that fails puts the layout back and says Not saved", async ({ page,
   expect(errors).toEqual([]);
 });
 
-test("Revert to version 1 from the toolbar, by keyboard: the layout back, focus kept", async ({ page, request }) => {
+test("Revert to version {m} from the toolbar, by keyboard: the layout back, focus kept", async ({ page, request }) => {
   const { errors, edits } = await open(page);
-  const revertButton = page.getByRole("button", { name: "Revert to version 1", exact: true });
+  // m is the version in force when the page was opened.
+  const m = (await latest(request)).version;
+  const name = `Revert to version ${m}`;
+  const revertButton = page.getByRole("button", { name, exact: true });
   await expect(revertButton).toBeVisible();
   await expect(page.getByRole("button", { name: "Save as a new workspace", exact: true })).toBeVisible();
   await page.locator("#pane-list > form.ui-pane-toggle > button[aria-expanded]").click();
@@ -177,8 +180,8 @@ test("Revert to version 1 from the toolbar, by keyboard: the layout back, focus 
   await page.keyboard.press("Enter");
   await expect(page.locator("#pane-list")).toHaveAttribute("data-ui-collapsed", "false", { timeout: 30000 });
   const v = (await latest(request)).version;
-  await expect.poll(() => status(page), { timeout: 10000 }).toEqual([`Reverted to version 1, saved as version ${v}.`]);
-  await expect(page.getByRole("button", { name: "Revert to version 1", exact: true })).toBeFocused();
+  await expect.poll(() => status(page), { timeout: 10000 }).toEqual([`Reverted to version ${m}, saved as version ${v}.`]);
+  await expect(page.getByRole("button", { name, exact: true })).toBeFocused();
   expect(edits).toEqual(["edit", "revert"]);
   expect(errors).toEqual([]);
 });
