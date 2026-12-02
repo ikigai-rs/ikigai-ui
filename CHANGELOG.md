@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0
+
+- Moved to ikigai-core 0.5.7 (the core 0.5 cascade, ledger #4666): 0.5.7 turns clean reuse on by default. The library's ikigai dependencies move to their releases on core 0.5: ikigai-fn 0.13.0, ikigai-a11y 0.8.0 and ikigai-sexpr 0.6.0; the dev-dependencies, the demo, the GPUI host and the reader (ikigai-layers 0.13.0, ikigai-vocab 0.5.7) move with it. One ikigai-core is linked. No public API changed and nothing in this crate reads `Invocation::time_left`. The entries below, unreleased until now, ship in 0.7.0.
+
 ## Unreleased
 
 - Workspace 6 (ledger #3955): selection in the address and boosted selection. A pane that `emits` a role reads its lensed screen with `emits={role}` (`lens::EMITS`). The view is unchanged except that each link to a result resource's home is marked `lens::SELECTS`. The html face then makes it a link to the same workspace with `select.{role}=` changed, keeping the rest of the address (`workspace::select_links`), and keeps the home link beside it as "Open". Each pane says the roles it follows as `data-ui-follows`. With no script a selection is a GET of the whole workspace. `shell.js` section 13 boosts it: it fetches the new address once, swaps every pane that follows the role (the one the link is in too, when it follows the role, so the page matches a GET with no script), pushes the URL, keeps focus on the activated link (moved to the same link in the new pane when its own pane was swapped) and says one `#status` sentence. Back and Forward move the following panes. The demo gains a read-only selection workspace and the `contact-part` example lens.

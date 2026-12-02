@@ -195,6 +195,18 @@ fn a_cycle_of_screens_is_refused_naming_the_line() {
 
 #[test]
 fn a_chain_of_screens_past_the_depth_bound_is_refused() {
+    // Each screen in the chain is one nested kernel invocation. Under ikigai-core 0.5 an
+    // unoptimized build needs a little more than the 2 MiB a test thread gets for the 33 nested
+    // invocations (release builds fit), so the chain runs on its own thread with room to spare.
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(chain_past_the_depth_bound)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn chain_past_the_depth_bound() {
     let names: Vec<String> = (0..=screen::MAX_DEPTH).map(|i| format!("d{i}")).collect();
     let sources: Vec<(String, String)> = names
         .iter()
