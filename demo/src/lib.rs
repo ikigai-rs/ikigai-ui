@@ -775,6 +775,7 @@ fn gallery_links() -> String {
         "<section aria-labelledby=\"explore-demo\">\n<h2 id=\"explore-demo\">Explore the demo</h2>\n<ul>\n\
          <li><a href=\"{WORKSPACE_PATH}\">Workspace</a> — Arrange contact views with tabs and panes you can resize, collapse, maximize or add.</li>\n\
          <li><a href=\"{}\">Lenses</a> — See the same contact data as a graph, table, list, dashboard or validation report.</li>\n\
+         <li><a href=\"/workspace/{DEBUG_WORKSPACE}\">Kernel debugger</a> — See what this host's kernel binds, what it caches and what you may do, and how a name resolves, in six linked panes.</li>\n\
          </ul>\n</section>",
         page_href(LENSES_PAGE)
     )

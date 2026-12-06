@@ -351,6 +351,39 @@ one ikigai-web door. It serves four pages in the shared shell:
     <img src="docs/screenshots/support-light.webp" width="480" alt="The support page: a table of each node kind against the gpui and html targets, html rendering every kind and gpui rendering some and falling back to text or a list for the rest; below it, the custom elements, expanded on both targets except the native disclosure and meter, and each target's capabilities.">
   </picture>
 
+### The kernel debugger (ledger #4775)
+
+The front page's "Kernel debugger" link opens
+`/workspace/urn:iki:ui:workspace:person:urn:person:demo:name:debug`: a debugger made of data,
+six lenses and one workspace over the kernel's own readouts, with no renderer written for it.
+
+```sh
+cargo run -p ikigai-ui-demo
+# then open http://127.0.0.1:8080/workspace/urn:iki:ui:workspace:person:urn:person:demo:name:debug
+```
+
+| Pane | Lens | Reads | Drawn as |
+|---|---|---|---|
+| Spaces | `kernel-space` | `urn:kernel:topology` | a tree |
+| Actions | `kernel-action` | `urn:kernel:actions` | a table |
+| Catalog | `kernel-catalog` | `urn:kernel:catalog`, joined with `actions` for each endpoint's door | a table |
+| Cache | `kernel-cache` | `urn:kernel:cache` | a list, grouped by the name each entry hangs from |
+| Explain | `kernel-explain` | `urn:kernel:explain target={name}` | a table: each chain member's answer in words, each required scope held or lacked by the caller |
+| Dependents | `kernel-dependent` | `urn:kernel:dependents thread={name}` | a table: what a cut of the name would recompute |
+
+The lenses are `assets/debug/*.json` and `*.rq`, and the workspace is
+`assets/debug/workspace.json`. A host mounts them with one call,
+`ikigai_ui::debug::mount(person, selected)`, which returns the space and the workspace's IRI
+(the demo's is `ikigai_ui_demo::debugger()`). Each pane reads its readout through
+`urn:iki:ui:lens:readout:name:{readout}[:subject:{iri}]`, under the viewer's capability, and
+never from the cache. Selecting a name in Actions, Catalog, Cache or Dependents (the `name` role)
+focuses Explain and Dependents on it, and the status region says so once.
+
+The demo's viewer does not hold `urn:cap:kernel:inspect`. So Spaces, Catalog, Cache, Explain and
+Dependents each say that they are withheld and name that scope; Actions still answers. The
+panes have no pane for `urn:kernel:uncached` yet: it answers only `text/plain` today. The
+native window does not show the debugger yet.
+
 There is no sign-in yet: the door grants every request a write to the contact service and
 nothing else. Sign-in comes later (#2169). The submissions live in memory and are gone
 when the process stops. `demo/tests/door.rs` drives the door end to end.

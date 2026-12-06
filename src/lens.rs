@@ -1605,10 +1605,17 @@ async fn result(
             // `{focus}` holding one would add a graph of the caller's choosing to the lens's
             // own. A graph name holding one is refused, never joined.
             if let Some(c) = g.chars().find(|c| GRAPH_SEPARATORS.contains(c)) {
+                let separator = match c {
+                    ',' => "a comma",
+                    ' ' => "a space",
+                    '\n' => "a newline",
+                    _ => "a tab",
+                };
                 return Err(refuse(
                     "graph",
                     format!(
-                        "{}: the graph `{g}` holds {c:?}, which separates graphs in a                          `graph=` list, so this lens cannot read it as one graph",
+                        "{}: the graph `{g}` holds {separator}, which separates graphs in a \
+                         `graph=` list, so this lens cannot read it as one graph.",
                         lens.legend
                     ),
                 ));
@@ -3399,6 +3406,38 @@ fn knowledge_examples(mut space: EndpointSpace) -> EndpointSpace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A denial that lists the scopes the caller lacked is said with them (ledger #4775); one
+    /// that does not, with the kernel's own words when they name a scope, else with neither.
+    #[test]
+    fn withheld_says_the_scopes_a_denial_lists() {
+        let listed = ikigai_core::Denial::lacking(
+            "refused",
+            vec!["urn:cap:a".to_string(), "urn:cap:b".to_string()],
+        );
+        assert_eq!(
+            withheld("Lens", "urn:r", &listed),
+            "Lens: withheld. You may not read what this lens reads for urn:r. It needs the \
+             scopes urn:cap:a, urn:cap:b."
+        );
+        let one = ikigai_core::Denial::lacking("refused", vec!["urn:cap:a".to_string()]);
+        assert_eq!(
+            withheld("Lens", "urn:r", &one),
+            "Lens: withheld. You may not read what this lens reads for urn:r. It needs the \
+             scope urn:cap:a."
+        );
+        let said = ikigai_core::Denial::from("capability does not grant `urn:cap:kernel:inspect`");
+        assert_eq!(
+            withheld("Lens", "urn:r", &said),
+            "Lens: withheld. You may not read what this lens reads for urn:r. The kernel says: \
+             capability does not grant `urn:cap:kernel:inspect`."
+        );
+        let bare = ikigai_core::Denial::from("no");
+        assert_eq!(
+            withheld("Lens", "urn:r", &bare),
+            "Lens: withheld. You may not read what this lens reads for urn:r."
+        );
+    }
 
     #[test]
     fn a_lens_query_is_read_only() {

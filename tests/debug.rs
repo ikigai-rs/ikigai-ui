@@ -152,7 +152,24 @@ fn a_focus_holding_a_graph_separator_is_refused_not_joined() {
     // IRI: `{focus}` in `graphs` must never smuggle a second graph in. On the debugger's lenses
     // and on an existing one (asserted-vs-derived names `{focus}` and a resource made from it).
     let (k, _) = host();
-    for lens in ["kernel-explain", "kernel-dependent", "asserted-vs-derived"] {
+    let forged = "urn:a,urn:probe:forged";
+    for (lens, legend, graph) in [
+        (
+            "kernel-explain",
+            "How the name resolves",
+            format!("urn:iki:ui:lens:readout:name:explain:subject:{forged}"),
+        ),
+        (
+            "kernel-dependent",
+            "What a cut would recompute",
+            format!("urn:iki:ui:lens:readout:name:dependents:subject:{forged}"),
+        ),
+        (
+            "asserted-vs-derived",
+            "Asserted beside derived",
+            forged.to_string(),
+        ),
+    ] {
         let at = format!("urn:iki:ui:view:lens:{lens}:resource:urn:a,urn:probe:forged");
         let e = block_on(k.issue(
             Request::new(Verb::Source, Iri::parse(&at).unwrap()),
@@ -160,7 +177,14 @@ fn a_focus_holding_a_graph_separator_is_refused_not_joined() {
         ))
         .err()
         .unwrap_or_else(|| panic!("{lens}: a forged graph list answered"));
-        assert!(e.to_string().contains("separates graphs"), "{lens}: {e}");
+        assert_eq!(
+            e.to_string(),
+            format!(
+                "invalid argument `graph`: {legend}: the graph `{graph}` holds a comma, which \
+                 separates graphs in a `graph=` list, so this lens cannot read it as one graph."
+            ),
+            "{lens}"
+        );
     }
 }
 
@@ -226,4 +250,230 @@ fn the_debug_workspace_composes_with_six_landmarks() {
     ] {
         assert!(s.contains(label), "{label}: {s}");
     }
+}
+
+#[derive(Default)]
+struct Seen(std::sync::Mutex<Vec<ikigai_core::TraceEvent>>);
+
+impl ikigai_core::Tracer for Seen {
+    fn record(&self, event: ikigai_core::TraceEvent) {
+        self.0.lock().unwrap().push(event);
+    }
+}
+
+/// The debug workspace's HTML face, as the demo's page names it.
+fn page(iri: &str) -> String {
+    let face = ikigai_ui::workspace::face_name(iri, &Default::default());
+    format!("urn:iki:ui:html:screen:{face}")
+}
+
+/// One render of the debug workspace's HTML as root, and how many times each readout source
+/// ([`ikigai_ui::lens::READOUT`]) ran while it rendered, by readout. Ledger #4775, fix 2 of the
+/// review: at 49d34be one render ran explain 112 times, dependents 105 and actions 270, because
+/// every node and property of the page read and composed the whole screen again.
+fn render_counting(k: &ikigai_core::Kernel, iri: &str) -> (String, Vec<(&'static str, usize)>) {
+    let seen = Arc::new(Seen::default());
+    k.set_tracer(seen.clone());
+    let html = String::from_utf8(source(k, &page(iri), &Capability::root()).bytes).unwrap();
+    k.clear_tracer();
+    let seen = seen.0.lock().unwrap();
+    let counts = ikigai_ui::lens::READOUTS
+        .iter()
+        .map(|(readout, _)| {
+            let n = seen
+                .iter()
+                .filter(|e| {
+                    let rest = e.target.strip_prefix(ikigai_ui::lens::READOUT);
+                    rest.is_some_and(|r| r == *readout || r.starts_with(&format!("{readout}:")))
+                })
+                .count();
+            (*readout, n)
+        })
+        .collect();
+    (html, counts)
+}
+
+#[test]
+fn one_html_render_reads_each_readout_once_per_pane() {
+    let (k, iri) = host();
+    let (html, counts) = render_counting(&k, &iri);
+    for heading in [
+        "Spaces",
+        "Actions",
+        "Catalog",
+        "Cache",
+        "Explain",
+        "Dependents",
+    ] {
+        assert!(html.contains(&format!(">{heading}</h")), "{heading}");
+    }
+    // One read per readout per pane that names it in `graphs`: actions is named by the action
+    // pane and by the catalog, which joins it for each endpoint's door.
+    let expected = [
+        ("topology", 1),
+        ("catalog", 1),
+        ("actions", 2),
+        ("cache", 1),
+        ("dependents", 1),
+        ("explain", 1),
+    ];
+    assert_eq!(counts, expected, "readout runs in one html render");
+}
+
+/// The part of a workspace page that is pane `key`: from its section to the next pane's.
+fn pane<'a>(html: &'a str, key: &str) -> &'a str {
+    let at = html
+        .find(&format!("id=\"pane-{key}\""))
+        .unwrap_or_else(|| panic!("no pane {key}"));
+    let end = html[at + 1..]
+        .find("class=\"ui-group ui-pane\"")
+        .map_or(html.len(), |e| at + 1 + e);
+    &html[at..end]
+}
+
+/// The lensed view a following pane shows: the resource its "alone" link names.
+fn pane_focus(html: &str, key: &str, lens: &str) -> String {
+    let p = pane(html, key);
+    let marker = format!("<a href=\"/lens/name/{lens}/resource/");
+    let at = p
+        .find(&marker)
+        .unwrap_or_else(|| panic!("{key}: no lensed view"));
+    let rest = &p[at + marker.len()..];
+    let end = rest.find(['?', '"']).unwrap();
+    unpct(&rest[..end])
+}
+
+fn unpct(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            out.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap());
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap()
+}
+
+fn page_html(k: &ikigai_core::Kernel, iri: &str, selected: Option<&str>) -> String {
+    let selection = selected
+        .map(|s| [("name".to_string(), s.to_string())].into_iter().collect())
+        .unwrap_or_default();
+    let face = ikigai_ui::workspace::face_name(iri, &selection);
+    let at = format!("urn:iki:ui:html:screen:{face}");
+    String::from_utf8(source(k, &at, &Capability::root()).bytes).unwrap()
+}
+
+#[test]
+fn mount_starts_the_selection_where_the_host_says() {
+    for selected in ["urn:kernel:catalog", CONTACT] {
+        let (space, iri) = ikigai_ui::debug::mount("urn:person:test", selected).unwrap();
+        let k = common::host_with(None, vec![Arc::new(space) as Arc<dyn Space>]);
+        let html = page_html(&k, &iri, None);
+        assert_eq!(pane_focus(&html, "explain", "kernel-explain"), selected);
+        assert_eq!(pane_focus(&html, "dependent", "kernel-dependent"), selected);
+    }
+}
+
+#[test]
+fn the_emitting_panes_offer_names_and_the_following_panes_follow_them() {
+    let (k, iri) = host();
+    // Something in the cache for the cache and dependents panes to list.
+    source(&k, CONTACT, &Capability::root());
+    let html = page_html(&k, &iri, None);
+    for key in ["action", "catalog", "cache", "dependent"] {
+        assert!(
+            pane(&html, key).contains("data-ui-select=\"name\""),
+            "{key} emits no `name` selection"
+        );
+    }
+    // Select a name in the action pane: the link it offers sets `select.name`.
+    let actions = pane(&html, "action");
+    let marker = "?select.name=";
+    let picked = actions
+        .match_indices(marker)
+        .map(|(at, _)| {
+            let rest = &actions[at + marker.len()..];
+            unpct(&rest[..rest.find(['#', '&', '"']).unwrap()])
+        })
+        .find(|n| n == "urn:kernel:cut")
+        .expect("the action pane offers urn:kernel:cut");
+    assert_ne!(pane_focus(&html, "explain", "kernel-explain"), picked);
+    let after = page_html(&k, &iri, Some(&picked));
+    assert_eq!(pane_focus(&after, "explain", "kernel-explain"), picked);
+    assert_eq!(pane_focus(&after, "dependent", "kernel-dependent"), picked);
+}
+
+#[test]
+fn explain_says_which_required_scopes_the_caller_holds_and_lacks() {
+    // A resource whose declaration requires a scope.
+    let secret = "urn:probe:secret";
+    let scope = "urn:cap:probe:secret";
+    let guarded = ikigai_core::EndpointSpace::new().bind(
+        ikigai_core::Exact::new(secret),
+        ikigai_core::FnEndpoint::new("probe-secret", |_: &ikigai_core::Invocation<'_>| {
+            Ok(ikigai_core::Representation::new(
+                ikigai_core::ReprType::new("text/plain"),
+                b"hush".to_vec(),
+            ))
+        })
+        .with_description(
+            ikigai_core::Description::new("probe-secret")
+                .title("A secret")
+                .summary("Requires a scope.")
+                .verb(Verb::Source)
+                .requires(scope)
+                .output("text/plain"),
+        ),
+    );
+    let (space, _) = ikigai_ui::debug::mount("urn:person:test", CONTACT).unwrap();
+    let k = common::host_with(
+        None,
+        vec![
+            Arc::new(space) as Arc<dyn Space>,
+            Arc::new(guarded) as Arc<dyn Space>,
+        ],
+    );
+    let inspect = "urn:cap:kernel:inspect";
+    let lacked = said(&view(
+        &k,
+        "kernel-explain",
+        secret,
+        &Capability::scoped([inspect]),
+    ));
+    let held = said(&view(
+        &k,
+        "kernel-explain",
+        secret,
+        &Capability::scoped([inspect, scope]),
+    ));
+    for (words, says, not) in [
+        (&lacked, "lacked by the caller", "held by the caller"),
+        (&held, "held by the caller", "lacked by the caller"),
+    ] {
+        assert!(
+            words.contains("scope required") && words.contains(scope),
+            "{words}"
+        );
+        assert!(words.contains(says) && !words.contains(not), "{words}");
+    }
+}
+
+#[test]
+fn the_dependents_pane_lists_only_what_hangs_from_the_selected_name() {
+    let (k, _) = host();
+    let root = Capability::root();
+    source(&k, CONTACT, &root);
+    // A cached answer that does not hang from the contact graph.
+    let other = "urn:iki:ui:template:kind:text";
+    source(&k, other, &root);
+    let cache = said(&view(&k, "kernel-cache", "urn:kernel:cache", &root));
+    assert!(cache.contains(other) && cache.contains(CONTACT), "{cache}");
+    let deps = said(&view(&k, "kernel-dependent", CONTACT, &root));
+    assert!(deps.contains(CONTACT), "{deps}");
+    assert!(!deps.contains(other), "{deps}");
 }
