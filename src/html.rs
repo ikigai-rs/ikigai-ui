@@ -521,56 +521,103 @@ fn model_iri(screen: &str, at: &str) -> Result<Iri, Error> {
 /// cache entry for each node's endpoints to share, so before this every node, property and
 /// child view of the page read and composed the whole screen again: one debugger page ran
 /// `urn:kernel:actions` 270 times. Now the page's root view reads the model ONCE, holds it
-/// under a name made for this page alone (`render-{token}`, 128 random bits), and every node below composes
-/// from that one answer. The name is the request's, not a cache: it is dropped when the page's
-/// root view returns, it answers only the capability the model was read under, and everything
-/// served under it is never cached ([`Expiry::Always`]), as the live model it came from.
+/// under a name made for this page (`render-{n}`, a counter, not a secret) in the table of the
+/// one mounted face ([`Renders`]), and every node below composes from that one answer.
+///
+/// - **The kernel's own.** The table belongs to the space [`crate::space`] built, so a second
+///   kernel in the process (or a second mount) has its own and cannot reach this one's.
+/// - **The request's.** The entry is removed when the page's root view returns, answered,
+///   failed, dropped or panicked ([`Rendering`]'s `Drop`).
+/// - **The capability's.** A held name answers only a capability equal to the one the model
+///   was read under: anything else is `NotFound`, as if nothing were rendering.
+/// - **Never cached.** Every face under a held name, the model door's included, answers through
+///   [`answer`], which marks it [`Expiry::Always`](ikigai_core::Expiry::Always), as the live
+///   model it came from.
+///
+/// Why not a space bound for the request (`Invocation::confine`, as [`crate::region`] does):
+/// confinement cuts the ROOT off (`Scope::confined` in ikigai-core 0.5.7, `src/space.rs`, sets
+/// `severed`), and a page's views, templates and settings resolve from the root, so every one
+/// would be `Unresolved`. Putting a corridor AHEAD of the root is `Kernel::issue_in`, which only
+/// whoever holds the kernel can call, never an endpoint.
 const RENDER: &str = "render-";
+
+/// The most pages one face holds a live model for at once; past it, a page renders the way a
+/// cacheable one does, each node reading its own model (slow for a live screen, never wrong).
+pub(crate) const MAX_HELD: usize = 64;
 
 struct Held {
     root: Arc<Node>,
     capability: ikigai_core::Capability,
 }
 
-fn renders() -> &'static std::sync::Mutex<std::collections::HashMap<String, Held>> {
-    static RENDERS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Held>>> =
-        std::sync::OnceLock::new();
-    RENDERS.get_or_init(Default::default)
+#[derive(Default)]
+struct Table {
+    next: u64,
+    held: std::collections::HashMap<String, Held>,
 }
 
-/// While one page renders, the model it read; removed when the page's root view returns,
-/// whether it answered or failed.
-struct Rendering(String);
+/// The models one mounted html face holds while its pages render: one per page in flight.
+#[derive(Clone, Default)]
+pub(crate) struct Renders(Arc<std::sync::Mutex<Table>>);
 
-impl Rendering {
-    fn hold(root: Arc<Node>, capability: &ikigai_core::Capability) -> Rendering {
-        use std::hash::{BuildHasher, Hasher};
-        static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        // Unguessable: two SipHash outputs under fresh random keys.
-        let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let word = |salt: u64| {
-            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-            h.write_u64(n);
-            h.write_u64(salt);
-            h.finish()
-        };
-        let token = format!("{RENDER}{:016x}{:016x}", word(0), word(1));
-        renders().lock().expect("renders lock").insert(
-            token.clone(),
+impl Renders {
+    fn table(&self) -> std::sync::MutexGuard<'_, Table> {
+        // A panic while holding the lock leaves the table whole: entries are only inserted and
+        // removed, so a poisoned lock is read through.
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Hold `root`, read under `capability`, for one page; `None` when [`MAX_HELD`] are held.
+    fn hold(&self, root: Arc<Node>, capability: &ikigai_core::Capability) -> Option<Rendering> {
+        let mut table = self.table();
+        if table.held.len() >= MAX_HELD {
+            return None;
+        }
+        let name = format!("{RENDER}{}", table.next);
+        table.next += 1;
+        table.held.insert(
+            name.clone(),
             Held {
                 root,
                 capability: capability.clone(),
             },
         );
-        Rendering(token)
+        Some(Rendering {
+            renders: self.clone(),
+            name,
+        })
     }
+
+    /// Whether `screen` names a model a page holds now, not a screen.
+    fn is_held(&self, screen: &str) -> bool {
+        screen.starts_with(RENDER) && self.table().held.contains_key(screen)
+    }
+
+    /// The model held under `screen`, for `capability` only.
+    fn get(&self, screen: &str, capability: &ikigai_core::Capability) -> Option<Arc<Node>> {
+        match self.table().held.get(screen) {
+            Some(h) if &h.capability == capability => Some(h.root.clone()),
+            _ => None,
+        }
+    }
+
+    /// How many pages hold a model now.
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.table().held.len()
+    }
+}
+
+/// While one page renders, the model it read; removed when the page's root view returns,
+/// whether it answered or failed.
+struct Rendering {
+    renders: Renders,
+    name: String,
 }
 
 impl Drop for Rendering {
     fn drop(&mut self) {
-        if let Ok(mut held) = renders().lock() {
-            held.remove(&self.0);
-        }
+        self.renders.table().held.remove(&self.name);
     }
 }
 
@@ -591,14 +638,9 @@ impl std::ops::Deref for NodeRef {
     }
 }
 
-/// Whether `screen` names a model a page holds now, not a screen.
-fn is_held(screen: &str) -> bool {
-    screen.starts_with(RENDER) && renders().lock().expect("renders lock").contains_key(screen)
-}
-
 /// What a face answers under `screen`: never cached when it composes a held, live model.
-fn answer(inv: &Invocation<'_>, rep: Representation) -> Representation {
-    if is_held(inv.bindings.get("screen").unwrap_or_default()) {
+fn answer(inv: &Invocation<'_>, renders: &Renders, rep: Representation) -> Representation {
+    if renders.is_held(inv.bindings.get("screen").unwrap_or_default()) {
         rep.with_expiry(ikigai_core::Expiry::Always)
     } else {
         rep
@@ -609,15 +651,11 @@ fn answer(inv: &Invocation<'_>, rep: Representation) -> Representation {
 /// through the kernel ([`model_endpoint`]), so a render composes the screen once and each
 /// node's endpoints share one cached answer instead of each re-reading the whole screen; or,
 /// when the page holds a live model ([`RENDER`]), the place `at` in that one answer.
-async fn node_at(inv: &Invocation<'_>, at: &str) -> Result<NodeRef, Error> {
+async fn node_at(inv: &Invocation<'_>, renders: &Renders, at: &str) -> Result<NodeRef, Error> {
     let screen = inv.bindings.get("screen").unwrap_or_default();
-    if is_held(screen) {
-        let root = {
-            let held = renders().lock().expect("renders lock");
-            match held.get(screen) {
-                Some(h) if &h.capability == inv.capability => h.root.clone(),
-                _ => return Err(Error::NotFound(format!("{screen}: no page is rendering"))),
-            }
+    if renders.is_held(screen) {
+        let Some(root) = renders.get(screen, inv.capability) else {
+            return Err(Error::NotFound(format!("{screen}: no page is rendering")));
         };
         locate(&root, at)?;
         return Ok(NodeRef::Held(root, at.to_string()));
@@ -639,11 +677,13 @@ fn parent_of(at: &str) -> Option<&str> {
 /// root is [`screen`]: the screen's model read and composed once. Any other node is its
 /// parent's answer, read through the kernel, narrowed to one child (or `r`, its replacement):
 /// a node costs one read of its parent's subtree, never the whole screen.
-pub(crate) fn model_endpoint() -> AsyncFnEndpoint {
+pub(crate) fn model_endpoint(renders: Renders) -> AsyncFnEndpoint {
     AsyncFnEndpoint::new(
         "ui-html-model",
-        |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+        move |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+            let renders = renders.clone();
             Box::pin(async move {
+                let renders = &renders;
                 let at = inv.bindings.get("node").unwrap_or_default();
                 let node = match parent_of(at) {
                     None => {
@@ -653,7 +693,7 @@ pub(crate) fn model_endpoint() -> AsyncFnEndpoint {
                         root
                     }
                     Some(parent) => {
-                        let mut parent = match node_at(inv, parent).await? {
+                        let mut parent = match node_at(inv, renders, parent).await? {
                             NodeRef::Owned(node) => node,
                             held => (*held).clone(),
                         };
@@ -673,7 +713,11 @@ pub(crate) fn model_endpoint() -> AsyncFnEndpoint {
                 };
                 let bytes =
                     serde_json::to_vec(&node).map_err(|e| Error::Endpoint(format!("{at}: {e}")))?;
-                Ok(Representation::new(ReprType::new(model::MEDIA_TYPE), bytes).cacheable())
+                Ok(answer(
+                    inv,
+                    renders,
+                    Representation::new(ReprType::new(model::MEDIA_TYPE), bytes).cacheable(),
+                ))
             })
         },
     )
@@ -734,6 +778,7 @@ fn composers() -> Arc<BTreeMap<&'static str, ikigai_fn::ComposeOver>> {
 
 async fn view(
     inv: &Invocation<'_>,
+    renders: &Renders,
     composers: &BTreeMap<&'static str, ikigai_fn::ComposeOver>,
     at: &str,
 ) -> Result<Representation, Error> {
@@ -751,7 +796,7 @@ async fn view(
     // and every node below composes from it.
     let mut rendering = None;
     let mut held = None;
-    let screen = if !is_held(&screen) {
+    let screen = if !renders.is_held(&screen) {
         let rep = inv
             .issue(Request::new(Verb::Source, model_iri(&screen, "n")?))
             .await?;
@@ -760,11 +805,15 @@ async fn view(
                 .map_err(|e| Error::Endpoint(format!("n: not a composed node: {e}")))?;
             locate(&root, at)?;
             let root = Arc::new(root);
-            let r = Rendering::hold(root.clone(), inv.capability);
-            held = Some(NodeRef::Held(root, at.to_string()));
-            let name = r.0.clone();
-            rendering = Some(r);
-            name
+            match renders.hold(root.clone(), inv.capability) {
+                Some(r) => {
+                    held = Some(NodeRef::Held(root, at.to_string()));
+                    let name = r.name.clone();
+                    rendering = Some(r);
+                    name
+                }
+                None => screen,
+            }
         } else {
             screen
         }
@@ -776,11 +825,11 @@ async fn view(
     let inv = &inv.with_bindings(&named);
     let node = &match held {
         Some(node) => node,
-        None => node_at(inv, at).await?,
+        None => node_at(inv, renders, at).await?,
     };
     // Only an option asks for its parent: whether it is in a choice, and which kind of one.
     let parent = match parent_of(at) {
-        Some(parent) if node.kind == "option" => Some(node_at(inv, parent).await?),
+        Some(parent) if node.kind == "option" => Some(node_at(inv, renders, parent).await?),
         _ => None,
     };
     let parent = parent.as_ref();
@@ -835,16 +884,17 @@ async fn view(
     vars.insert("node", at);
     let rep = composers[kind].invoke(&inv.with_bindings(&vars)).await?;
     drop(rendering);
-    Ok(answer(inv, html_rep(rep.bytes)))
+    Ok(answer(inv, renders, html_rep(rep.bytes)))
 }
 
-pub(crate) fn screen_endpoint() -> AsyncFnEndpoint {
+pub(crate) fn screen_endpoint(renders: Renders) -> AsyncFnEndpoint {
     let composers = composers();
     AsyncFnEndpoint::new(
         "ui-html-screen",
         move |inv: &Invocation<'_>| -> InvokeFuture<'_> {
             let composers = composers.clone();
-            Box::pin(async move { view(inv, &composers, "n").await })
+            let renders = renders.clone();
+            Box::pin(async move { view(inv, &renders, &composers, "n").await })
         },
     )
     .with_description(
@@ -861,15 +911,16 @@ pub(crate) fn screen_endpoint() -> AsyncFnEndpoint {
     )
 }
 
-pub(crate) fn node_endpoint() -> AsyncFnEndpoint {
+pub(crate) fn node_endpoint(renders: Renders) -> AsyncFnEndpoint {
     let composers = composers();
     AsyncFnEndpoint::new(
         "ui-html-node",
         move |inv: &Invocation<'_>| -> InvokeFuture<'_> {
             let composers = composers.clone();
+            let renders = renders.clone();
             Box::pin(async move {
                 let at = inv.bindings.get("node").unwrap_or_default().to_string();
-                view(inv, &composers, &at).await
+                view(inv, &renders, &composers, &at).await
             })
         },
     )
@@ -1105,16 +1156,20 @@ fn holds(node: &Node) -> Option<(usize, usize, &str)> {
     (n <= of && of > 0).then_some((n, of, view))
 }
 
-pub(crate) fn property_endpoint() -> AsyncFnEndpoint {
+pub(crate) fn property_endpoint(renders: Renders) -> AsyncFnEndpoint {
     AsyncFnEndpoint::new(
         "ui-html-property",
-        |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+        move |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+            let renders = renders.clone();
             Box::pin(async move {
+                let renders = &renders;
                 let at = inv.bindings.get("node").unwrap_or_default();
-                let node = &node_at(inv, at).await?;
+                let node = &node_at(inv, renders, at).await?;
                 // An option's choice, the only parent a property reads (ledger #3537).
                 let parent = match parent_of(at) {
-                    Some(parent) if node.kind == "option" => node_at(inv, parent).await.ok(),
+                    Some(parent) if node.kind == "option" => {
+                        node_at(inv, renders, parent).await.ok()
+                    }
                     _ => None,
                 };
                 let name = inv.bindings.get("property").unwrap_or_default();
@@ -1251,6 +1306,7 @@ pub(crate) fn property_endpoint() -> AsyncFnEndpoint {
                     value.ok_or_else(|| Error::NotFound(format!("{at}: no property {name}")))?;
                 Ok(answer(
                     inv,
+                    renders,
                     Representation::new(ReprType::new(crate::TEXT), value.into_bytes()).cacheable(),
                 ))
             })
@@ -1276,13 +1332,15 @@ pub(crate) fn property_endpoint() -> AsyncFnEndpoint {
     )
 }
 
-pub(crate) fn child_endpoint() -> AsyncFnEndpoint {
+pub(crate) fn child_endpoint(renders: Renders) -> AsyncFnEndpoint {
     AsyncFnEndpoint::new(
         "ui-html-child",
-        |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+        move |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+            let renders = renders.clone();
             Box::pin(async move {
+                let renders = &renders;
                 let at = inv.bindings.get("node").unwrap_or_default();
-                let node = &node_at(inv, at).await?;
+                let node = &node_at(inv, renders, at).await?;
                 let screen = inv.bindings.get("screen").unwrap_or_default();
                 let child_view = |path: String| async move {
                     let iri = Iri::parse(format!("{SCREEN_PREFIX}{screen}:node:{path}"))
@@ -1423,7 +1481,7 @@ pub(crate) fn child_endpoint() -> AsyncFnEndpoint {
                 if map {
                     out.push_str("</div>");
                 }
-                Ok(answer(inv, html_rep(out.into_bytes())))
+                Ok(answer(inv, renders, html_rep(out.into_bytes())))
             })
         },
     )
@@ -1442,4 +1500,100 @@ pub(crate) fn child_endpoint() -> AsyncFnEndpoint {
             .input(node_arg())
             .output(crate::HTML),
     )
+}
+
+#[cfg(test)]
+mod held {
+    //! The held live model (ledger #4775): removed with the page, read only under the
+    //! capability it was read under, never cached, and the mount's own.
+    use super::*;
+    use futures::executor::block_on;
+    use ikigai_core::{Capability, EndpointSpace, Expiry, Kernel, UriTemplate};
+
+    fn kernel(renders: &Renders) -> Kernel {
+        Kernel::new(Arc::new(EndpointSpace::new().bind(
+            UriTemplate::parse("urn:iki:ui:html:screen:{screen}:model:{node}").expect("a template"),
+            model_endpoint(renders.clone()),
+        )))
+    }
+
+    fn page() -> Arc<Node> {
+        let node: Node = serde_json::from_str(
+            r#"{"kind":"stack","children":[{"kind":"text","properties":{"text":"held"}}]}"#,
+        )
+        .expect("a node");
+        Arc::new(node)
+    }
+
+    fn child(kernel: &Kernel, name: &str, cap: &Capability) -> Result<Representation, Error> {
+        let iri = Iri::parse(format!("urn:iki:ui:html:screen:{name}:model:n.0")).expect("an IRI");
+        block_on(kernel.issue(Request::new(Verb::Source, iri), cap))
+    }
+
+    fn viewer() -> Capability {
+        Capability::scoped(["urn:cap:ui:view"])
+    }
+
+    #[test]
+    fn a_held_model_is_never_cached_and_gone_with_its_page() {
+        let renders = Renders::default();
+        let kernel = kernel(&renders);
+        let rendering = renders.hold(page(), &viewer()).expect("room to hold");
+        let rep = child(&kernel, &rendering.name, &viewer()).expect("held for its page");
+        assert!(String::from_utf8_lossy(&rep.bytes).contains("held"));
+        assert_eq!(
+            rep.expiry,
+            Expiry::Always,
+            "the model door's answer is never cached"
+        );
+        assert_eq!(
+            kernel.cache_len(),
+            0,
+            "nothing under a held name enters the cache"
+        );
+        let name = rendering.name.clone();
+        drop(rendering);
+        assert_eq!(renders.len(), 0, "the page's return removes its model");
+        assert!(
+            child(&kernel, &name, &viewer()).is_err(),
+            "a held name answers nothing once its page returned"
+        );
+    }
+
+    #[test]
+    fn a_held_model_answers_only_its_own_capability() {
+        let renders = Renders::default();
+        let kernel = kernel(&renders);
+        let rendering = renders.hold(page(), &viewer()).expect("room to hold");
+        for other in [Capability::root(), Capability::scoped(["urn:cap:ui:other"])] {
+            assert!(
+                matches!(
+                    child(&kernel, &rendering.name, &other),
+                    Err(Error::NotFound(_))
+                ),
+                "{other:?} reads a model held for another capability"
+            );
+        }
+    }
+
+    #[test]
+    fn a_second_kernel_cannot_reach_a_held_model() {
+        let ours = Renders::default();
+        let theirs = Renders::default();
+        let rendering = ours
+            .hold(page(), &Capability::root())
+            .expect("room to hold");
+        assert!(child(&kernel(&theirs), &rendering.name, &Capability::root()).is_err());
+    }
+
+    #[test]
+    fn the_table_is_bounded() {
+        let renders = Renders::default();
+        let held: Vec<_> = (0..MAX_HELD)
+            .map(|_| renders.hold(page(), &viewer()).expect("room to hold"))
+            .collect();
+        assert!(renders.hold(page(), &viewer()).is_none());
+        drop(held);
+        assert_eq!(renders.len(), 0);
+    }
 }

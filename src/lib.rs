@@ -698,6 +698,8 @@ pub fn space() -> EndpointSpace {
         space = space.bind(Exact::new(a.iri), artifact_endpoint(*a, file, DIR));
     }
     let space = lens::bind_screens(space);
+    // The live models this space's pages hold while they render: its own, no other kernel's.
+    let renders = html::Renders::default();
     space
         .bind(Exact::new(TOKENS_CSS), tokens_endpoint())
         .bind(template("urn:iki:ui:palette:{name}"), palette_endpoint())
@@ -882,23 +884,23 @@ pub fn space() -> EndpointSpace {
         )
         .bind(
             template("urn:iki:ui:html:screen:{screen}:node:{node}:property:{property}"),
-            html::property_endpoint(),
+            html::property_endpoint(renders.clone()),
         )
         .bind(
             template("urn:iki:ui:html:screen:{screen}:node:{node}:child"),
-            html::child_endpoint(),
+            html::child_endpoint(renders.clone()),
         )
         .bind(
             template("urn:iki:ui:html:screen:{screen}:node:{node}"),
-            html::node_endpoint(),
+            html::node_endpoint(renders.clone()),
         )
         .bind(
             template("urn:iki:ui:html:screen:{screen}:model:{node}"),
-            html::model_endpoint(),
+            html::model_endpoint(renders.clone()),
         )
         .bind(
             template("urn:iki:ui:html:screen:{screen}"),
-            html::screen_endpoint(),
+            html::screen_endpoint(renders.clone()),
         )
         .bind(
             template("urn:iki:ui:face:target:{target}:screen:{screen}"),
