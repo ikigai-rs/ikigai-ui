@@ -80,6 +80,8 @@
 //    and the toolbar's "Revert to version {m}".
 // 13. Workspace selection (ledger #3955): a selection link (a[data-ui-select]) swaps every
 //    pane that follows its role and pushes the new address; with no script it is a GET.
+// 14. Host fetch transport: window.ikigaiUiFetch, if set, receives each shell-owned fetch;
+//    it is looked up at request time so a host script may load later.
 (function () {
   "use strict";
   // Look up the host hook for each request: its script may load after this one.

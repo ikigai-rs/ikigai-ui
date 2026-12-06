@@ -1059,6 +1059,22 @@ await check("a host fetch hook receives workspace saves", async (page) => {
   if (!await page.evaluate(() => window.__hookCalled)) return "host hook was not called";
   if (posts.length !== 1) return `${posts.length} saves`;
 });
+await check("a leaving save reaches the host hook with keepalive and is forwarded", async (page) => {
+  const posts = await workspacePage(page);
+  await page.evaluate(() => {
+    window.ikigaiUiFetch = (url, init) => {
+      window.__leavingKeepalive = init.keepalive;
+      return window.fetch(url, init);
+    };
+  });
+  await page.locator(SPLITTER).focus();
+  await page.keyboard.press("ArrowRight");
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+  await page.waitForFunction(() => window.__leavingKeepalive === true);
+  await page.waitForTimeout(200);
+  if (posts.length !== 1) return `${posts.length} forwarded saves`;
+  if (posts[0]["share.0"] !== "410") return `unexpected save ${JSON.stringify(posts[0])}`;
+});
 const splitState = (page) =>
   page.evaluate((sel) => {
     const s = document.querySelector(sel);

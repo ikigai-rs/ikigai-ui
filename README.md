@@ -175,6 +175,11 @@ window.ikigaiUiFetch = async (url, init) => {
 };
 ```
 
+A save made while leaving passes `keepalive: true` in `init`; the hook must preserve `init`
+when forwarding it. Have anything needed for an async proof ready beforehand: work awaited
+during `pagehide` may not complete. A save lost then has the same result as a leaving save
+that fails today: the server keeps the last saved layout.
+
 A thrown or rejected hook is handled as a failed request. This hook covers only the shell's
 own fetches; htmx, forms, live streams, and navigation need host handling of their own. See the
 [workspace host contract](docs/design/workspace.md#host-request-transport) for the boundaries.
