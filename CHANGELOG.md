@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1
+
+- Hosts can set `window.ikigaiUiFetch` to wrap every request made by the shell itself (ledger #4771). Without the hook, requests use `window.fetch` unchanged.
+
 ## 0.7.0
 
 - Moved to ikigai-core 0.5.7 (the core 0.5 cascade, ledger #4666): 0.5.7 turns clean reuse on by default. The library's ikigai dependencies move to their releases on core 0.5: ikigai-fn 0.13.0, ikigai-a11y 0.8.0 and ikigai-sexpr 0.6.0; the dev-dependencies, the demo, the GPUI host and the reader (ikigai-layers 0.13.0, ikigai-vocab 0.5.7) move with it. One ikigai-core is linked. No public API changed and nothing in this crate reads `Invocation::time_left`.
