@@ -160,6 +160,25 @@ of the shell's contract:
 Set them so that a host's pages and any faces it frames give up at the same moment (the
 `ikigai` command line's `connect.retry.*`).
 
+**Host fetch hook.** A host can set `window.ikigaiUiFetch` in an external script allowed by
+its Content Security Policy. The shell looks it up on every request it makes itself, including
+workspace saves and reads, so the host script may load after `shell.js`. With no function set,
+the shell uses `window.fetch` as before. The hook takes `(url, init)` and returns a promise for
+a `Response`; it may await a per-request proof before forwarding the unchanged options with
+additional headers. For example, in an external script:
+
+```js
+window.ikigaiUiFetch = async (url, init) => {
+  const headers = new Headers(init.headers);
+  headers.set("X-Host-Proof", await makeProof(url, init));
+  return window.fetch(url, { ...init, headers });
+};
+```
+
+A thrown or rejected hook is handled as a failed request. This hook covers only the shell's
+own fetches; htmx, forms, live streams, and navigation need host handling of their own. See the
+[workspace host contract](docs/design/workspace.md#host-request-transport) for the boundaries.
+
 **Write that lapses.** Name the host's session answer on the family
 (`Pages::new(…).session("/auth/session")`, gonk's path) and mark every control that needs
 write with `data-ui-write`, on the control itself or on a form or region around it:
