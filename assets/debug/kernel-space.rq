@@ -1,0 +1,14 @@
+# Each space in the resolution topology, under the space or chain that holds it.
+PREFIX ik: <https://ikigai-rs.dev/ns#>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+SELECT ?focus ?item ?label ?broader WHERE {
+  GRAPH <urn:iki:ui:lens:readout:name:topology> {
+    ?item a ?type .
+    FILTER(?type IN (ik:Chain, ik:Fallback, ik:Mount, ik:Limit, ik:EndpointSpace, ik:Alias,
+                     ik:Level, ik:Rewrite, ik:OpaqueSpace, ik:Confine, ik:DynamicSpace))
+    OPTIONAL { { ?broader ik:space ?item } UNION { ?broader ik:layers/rdf:rest*/rdf:first ?item } }
+    OPTIONAL { ?item ik:prefix ?prefix }
+    OPTIONAL { ?item ik:family ?family }
+    BIND(CONCAT(STRAFTER(STR(?type), "#"), " ", COALESCE(?prefix, ?family, STR(?item))) AS ?label)
+  }
+} ORDER BY ?label

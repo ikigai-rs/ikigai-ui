@@ -16,6 +16,7 @@
 //! | `urn:iki:ui:view:lens:{lens}:resource:{iri}` | data | the lensed view: the legend, a radio chooser among `{iri}`'s lenses, the renderer filled with the result |
 //! | `urn:iki:ui:lens:title:lens:{lens}:resource:{iri}` | text | a lensed page's title: the legend and the resource; a family with [`crate::Pages::lenses`] serves `{base}page:lens:{lens}:resource:{iri}` in the shell, at the door's `/lens/name/{lens}/resource/{iri}` ([`html_href`]) |
 //! | `urn:iki:ui:lens:report:{graph}` | data | `{graph}`'s SHACL validation report, Turtle: `urn:shacl:validate` over `{graph}` (as Turtle, read through `urn:sparql:construct`) against `urn:iki:ui:lens:shapes:{graph}` (a host's binding), every read under the CALLER's capability; a lens joins it to the data by naming it in `graphs` (ledger #3521) |
+//! | `urn:iki:ui:lens:readout:name:{readout}`, `…:name:{readout}:subject:{iri}` | data, live | a kernel readout's Turtle face as a source a lens names in `graphs` (ledger #4775): `urn:kernel:{readout}` read `as=text/turtle`, `{iri}` passed as the one argument that readout declares (`thread` for `dependents`, `target` for `explain`), issued through the invocation so the CALLER's capability decides; never cached ([`READOUTS`]) |
 //! | `urn:iki:ui:lens:shapes:{graph}` | data (a host's) | the SHACL shapes `{graph}` is held to, Turtle |
 //! | `urn:iki:ui:lens:inferred:{graph}` | data | what OWL 2 RL derives from `{graph}` and `{graph}` does not assert: `urn:reason:inferred` over it, Turtle, under the CALLER's capability (ledger #3521) |
 //! | `urn:iki:ui:lens:name:{lens}:action:extend`, `:action:connect` | data / Sink | configured by the lens's `actions` map: a fixed graph, generated forms, the caller's narrow graph-write capability, SHACL pre-flight when shapes exist ([`actions`]) |
@@ -155,6 +156,18 @@ pub const HOME: &str = "urn:iki:ui:home:resource:";
 pub const DEFAULT: &str = "graph";
 /// A graph's SHACL validation report is this plus the graph's IRI.
 pub const REPORT: &str = "urn:iki:ui:lens:report:";
+/// A kernel readout as a lens source: `{READOUT}{readout}`, or `{READOUT}{readout}:subject:{iri}`.
+pub const READOUT: &str = "urn:iki:ui:lens:readout:name:";
+/// The kernel readouts [`READOUT`] reads, each with the argument its subject is passed as (none:
+/// it takes no subject). `uncached` is not here: it has no Turtle face yet (ledger #4782).
+pub const READOUTS: [(&str, Option<&str>); 6] = [
+    ("topology", None),
+    ("catalog", None),
+    ("actions", None),
+    ("cache", None),
+    ("dependents", Some("thread")),
+    ("explain", Some("target")),
+];
 /// The shapes a graph is held to (a host's) are this plus the graph's IRI.
 pub const SHAPES: &str = "urn:iki:ui:lens:shapes:";
 /// What OWL 2 RL derives from a graph, and the graph does not assert, is this plus its IRI.
@@ -2166,10 +2179,7 @@ pub async fn lensed(
                     expand_marked(&template, &fill, &marks)?
                 }
             }
-            Err(Error::Denied(_)) => words_node(format!(
-                "{}: withheld. You may not read what this lens reads for {resource}.",
-                lens.legend
-            )),
+            Err(Error::Denied(d)) => words_node(withheld(&lens.legend, resource, &d)),
             Err(e) => return Err(e),
         },
     };
@@ -3042,6 +3052,75 @@ pub(crate) fn report_endpoint() -> AsyncFnEndpoint {
     )
 }
 
+/// What a lensed view says when the caller may not read what the lens reads: the scopes the
+/// denial names, when it names any.
+/// The denial's scopes when it lists them, else its own words (the kernel's say which scope the
+/// capability does not grant).
+fn withheld(legend: &str, resource: &str, denial: &ikigai_core::Denial) -> String {
+    let mut words =
+        format!("{legend}: withheld. You may not read what this lens reads for {resource}.");
+    let scopes = denial.scopes();
+    if !scopes.is_empty() {
+        let s = if scopes.len() == 1 { "" } else { "s" };
+        words.push_str(&format!(" It needs the scope{s} {}.", scopes.join(", ")));
+    } else if denial.message().contains("urn:cap:") {
+        words.push_str(&format!(" The kernel says: {}.", denial.message()));
+    }
+    words
+}
+
+/// `urn:iki:ui:lens:readout:name:{readout}[:subject:{iri}]`: a kernel readout's Turtle face, live.
+pub(crate) fn readout_endpoint() -> AsyncFnEndpoint {
+    AsyncFnEndpoint::new("ui-lens-readout", |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+        Box::pin(async move {
+            let name = inv.bindings.get("readout").unwrap_or_default().to_string();
+            let subject = inv.bindings.get("iri").map(str::to_string);
+            let (op, argument) = READOUTS
+                .iter()
+                .find(|(op, _)| *op == name)
+                .ok_or_else(|| {
+                    refuse("readout", format!("`{name}` is not a kernel readout a lens reads"))
+                })?;
+            let mut request = Request::new(Verb::Source, iri(&format!("urn:kernel:{op}"))?)
+                .with_arg("as", ArgRef::Inline(b"text/turtle".to_vec()));
+            match (argument, subject) {
+                (Some(arg), Some(s)) => {
+                    iri(&s)?;
+                    request = request.with_arg(*arg, ArgRef::Inline(s.into_bytes()));
+                }
+                (None, None) => {}
+                (Some(arg), None) => {
+                    return Err(refuse(
+                        "iri",
+                        format!("urn:kernel:{op} needs a subject, passed as `{arg}`"),
+                    ))
+                }
+                (None, Some(_)) => {
+                    return Err(refuse("iri", format!("urn:kernel:{op} takes no subject")))
+                }
+            }
+            // Through the invocation: the caller's capability decides, and a denial is the
+            // lens's withheld sentence, naming the scope. Live: never a cached composite.
+            let rep = inv.issue(request).await?;
+            Ok(rep.with_expiry(ikigai_core::Expiry::Always))
+        })
+    })
+    .with_description(
+        Description::new("ui-lens-readout")
+            .input(
+                ikigai_core::ArgSpec::new("readout")
+                    .summary("the kernel readout: topology, catalog, actions, cache, dependents or explain")
+                    .class("http://www.w3.org/2001/XMLSchema#string")
+                    .binding()
+                    .example("cache"),
+            )
+            .title("A kernel readout as a lens source")
+            .summary("urn:kernel:{readout} as Turtle, with the subject passed as the argument the readout declares, read under the caller's capability and never cached.")
+            .verb(Verb::Source)
+            .output("text/turtle"),
+    )
+}
+
 /// `urn:iki:ui:lens:inferred:{iri}`: what OWL 2 RL derives from `{iri}` and it does not assert.
 pub(crate) fn inferred_endpoint() -> AsyncFnEndpoint {
     AsyncFnEndpoint::new("ui-lens-inferred", |inv: &Invocation<'_>| -> InvokeFuture<'_> {
@@ -3103,6 +3182,17 @@ fn fixed(id: &str, title: &str, media: &'static str, bytes: &'static str) -> FnE
         Ok(data(bytes.as_bytes().to_vec(), media))
     })
     .with_description(
+        Description::new(id)
+            .title(title)
+            .summary(title)
+            .verb(Verb::Source)
+            .output(media),
+    )
+}
+
+/// Fixed data bytes as an endpoint, for a space a host mounts ([`crate::debug::mount`]).
+pub(crate) fn fixed_data(id: &str, title: &str, media: &'static str, bytes: Vec<u8>) -> FnEndpoint {
+    FnEndpoint::new(id, move |_: &Invocation<'_>| Ok(data(bytes.clone(), media))).with_description(
         Description::new(id)
             .title(title)
             .summary(title)

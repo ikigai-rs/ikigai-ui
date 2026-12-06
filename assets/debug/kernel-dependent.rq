@@ -1,0 +1,8 @@
+# The live cache entries hanging from the selected name's golden thread: what cutting it makes
+# stale, so the next read of each recomputes it.
+PREFIX ik: <https://ikigai-rs.dev/ns#>
+SELECT ?focus ?recomputes ?state ?type WHERE {
+  GRAPH ?readout {
+    ?entry a ik:CacheEntry ; ik:resolvedFrom ?recomputes ; ik:entryState ?state ; ik:mediaType ?type .
+  }
+} ORDER BY STR(?recomputes)

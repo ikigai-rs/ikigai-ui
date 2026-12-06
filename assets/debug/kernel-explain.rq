@@ -1,0 +1,26 @@
+# A dry run of resolving the selected name: each chain member in the order it is consulted and
+# its answer in words (answered, declined, limited, passed, opaque), the endpoint that answers,
+# and each scope its declaration requires, said held or lacked by the caller.
+PREFIX ik: <https://ikigai-rs.dev/ns#>
+SELECT ?focus ?step ?member ?answer WHERE {
+  GRAPH ?readout {
+    {
+      ?run a ik:DryRun ; ik:consulted ?c .
+      ?c ik:layer ?member ; ik:outcome ?o .
+      OPTIONAL { ?c ik:opaque ?opaque }
+      BIND(STRAFTER(STR(?c), ":consulted:") AS ?n)
+      BIND(CONCAT("member ", ?n) AS ?step)
+      BIND(IF(COALESCE(?opaque, false), "opaque", STRAFTER(STR(?o), "outcome:")) AS ?answer)
+    } UNION {
+      ?run a ik:DryRun ; ik:outcome ?o .
+      OPTIONAL { ?run ik:answer ?endpoint }
+      BIND("resolution" AS ?step)
+      BIND(COALESCE(?endpoint, ?run) AS ?member)
+      BIND(STRAFTER(STR(?o), "outcome:") AS ?answer)
+    } UNION {
+      ?x ik:requires ?member .
+      BIND("scope required" AS ?step)
+      BIND(IF(EXISTS { ?x ik:lacks ?member }, "lacked by the caller", "held by the caller") AS ?answer)
+    }
+  }
+} ORDER BY ?step

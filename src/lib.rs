@@ -117,6 +117,7 @@ use ikigai_core::{
 
 pub mod context;
 pub mod criterion;
+pub mod debug;
 pub mod element;
 pub mod form;
 pub mod html;
@@ -816,6 +817,14 @@ pub fn space() -> EndpointSpace {
         .bind(
             template(&format!("{}{{iri}}", lens::REPORT)),
             lens::report_endpoint(),
+        )
+        .bind(
+            template(&format!("{}{{readout}}:subject:{{iri}}", lens::READOUT)),
+            lens::readout_endpoint(),
+        )
+        .bind(
+            template(&format!("{}{{readout}}", lens::READOUT)),
+            lens::readout_endpoint(),
         )
         .bind(
             template(&format!("{}{{iri}}", lens::INFERRED)),

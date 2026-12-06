@@ -1,5 +1,10 @@
 # Changelog
 
+
+## Unreleased
+
+- A debugger as data (ledger #4775): `ikigai_ui::debug::mount`, six lenses over the kernel's readouts (`kernel-space`, `kernel-catalog`, `kernel-action`, `kernel-cache`, `kernel-dependent`, `kernel-explain`) and the `debug` workspace with linked selection. New source form `urn:iki:ui:lens:readout:name:{readout}[:subject:{iri}]`: a kernel readout's Turtle face, read under the caller's capability, never cached. A withheld lens now says the scope the kernel's denial names.
+
 ## 0.7.0
 
 - Moved to ikigai-core 0.5.7 (the core 0.5 cascade, ledger #4666): 0.5.7 turns clean reuse on by default. The library's ikigai dependencies move to their releases on core 0.5: ikigai-fn 0.13.0, ikigai-a11y 0.8.0 and ikigai-sexpr 0.6.0; the dev-dependencies, the demo, the GPUI host and the reader (ikigai-layers 0.13.0, ikigai-vocab 0.5.7) move with it. One ikigai-core is linked. No public API changed and nothing in this crate reads `Invocation::time_left`.

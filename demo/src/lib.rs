@@ -70,6 +70,14 @@ pub const WORKSPACE_ATOM: &str = include_str!("../assets/workspace.json");
 /// What the demo's workspace can open in a new pane (ledger #3953): its `addable` list, the
 /// three example contact lenses over the selected graph.
 pub const WORKSPACE_ADDABLE: &str = include_str!("../assets/addable.json");
+/// The kernel debugger's workspace (ledger #4775), served at `/workspace/{DEBUG_WORKSPACE}`.
+pub const DEBUG_WORKSPACE: &str = "urn:iki:ui:workspace:person:urn:person:demo:name:debug";
+
+/// The debugger, mounted for the demo's person over its own contact service.
+pub fn debugger() -> (ikigai_core::EndpointSpace, String) {
+    ikigai_ui::debug::mount("urn:person:demo", CONTACT).expect("the debugger mounts")
+}
+
 /// The demo's selection workspace (ledger #3955): the contact list, emitting `part` and
 /// following it (so it marks the part selected), beside the part it selects and the field
 /// table, which follows only `graph`. Read only: a fixed atom,
@@ -1041,6 +1049,9 @@ pub fn root(store: Store) -> Arc<dyn Space> {
     #[allow(unused_mut)]
     let mut spaces: Vec<Arc<dyn Space>> = vec![
         Arc::new(ikigai_ui::space()),
+        // The kernel debugger (ledger #4775): six lenses over the kernel's readouts and the
+        // `debug` workspace, its selection starting on the demo's own contact service.
+        Arc::new(debugger().0),
         Arc::new(family),
         Arc::new(site()),
         Arc::new(service(store)),
