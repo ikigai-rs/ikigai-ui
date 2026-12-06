@@ -188,6 +188,9 @@ meter { width: 12rem; height: 1rem; vertical-align: middle; }
 /* A pane's header toggles (Collapse or Expand, Maximize or Restore): 24px targets (SC 2.5.8). */
 .ui-pane-toggle { display: inline-block; margin: 0 0.5rem 0.5rem 0; }
 .ui-pane-toggle > button { min-height: 24px; min-width: 24px; }
+/* A selection link's "Open" beside it (ledger #3955): a 24px target (SC 2.5.8), so a long name
+   that wraps beside it never crowds it (ledger #4775, the debugger's tables). */
+.ui-select-open { display: inline-block; min-height: 24px; min-width: 24px; line-height: 24px; }
 .ui-pane { margin: 0; padding: 1rem; border: 1px solid var(--line); border-radius: var(--radius); min-width: 0; overflow-wrap: anywhere; }
 .ui-pane > :last-child { margin-bottom: 0; }
 /* The splitter between two children (ledger #3951): a 24px hit area (SC 2.5.8), 44px on a coarse
