@@ -1,8 +1,8 @@
 # Changelog
 
-
 ## Unreleased
 
+- Fixed: a lens whose `graphs` hold `{focus}` refuses a resource holding a `graph=` separator (comma, space, newline, tab) instead of joining it into the list `urn:sparql:*` splits, where `…resource:urn:a,urn:probe:forged` read a second graph of the caller's choosing as the lens's own (ledger #4775). `lens::GRAPH_SEPARATORS` names them.
 - A debugger as data (ledger #4775): `ikigai_ui::debug::mount`, six lenses over the kernel's readouts (`kernel-space`, `kernel-catalog`, `kernel-action`, `kernel-cache`, `kernel-dependent`, `kernel-explain`) and the `debug` workspace with linked selection. New source form `urn:iki:ui:lens:readout:name:{readout}[:subject:{iri}]`: a kernel readout's Turtle face, read under the caller's capability, never cached. A withheld lens now says the scope the kernel's denial names.
 
 ## 0.7.0

@@ -1601,6 +1601,18 @@ async fn result(
     if !graphs.is_empty() {
         for g in &graphs {
             iri(g)?;
+            // urn:sparql:* splits `graph=` on these, and a comma is legal in an IRI: a
+            // `{focus}` holding one would add a graph of the caller's choosing to the lens's
+            // own. A graph name holding one is refused, never joined.
+            if let Some(c) = g.chars().find(|c| GRAPH_SEPARATORS.contains(c)) {
+                return Err(refuse(
+                    "graph",
+                    format!(
+                        "{}: the graph `{g}` holds {c:?}, which separates graphs in a                          `graph=` list, so this lens cannot read it as one graph",
+                        lens.legend
+                    ),
+                ));
+            }
         }
         request = request.with_arg("graph", ArgRef::Inline(graphs.join(" ").into_bytes()));
     }
@@ -1610,6 +1622,9 @@ async fn result(
         None => inv.issue(request).await,
     }
 }
+
+/// What `urn:sparql:*` splits its `graph=` list on: never inside one graph name a lens joins.
+pub const GRAPH_SEPARATORS: [char; 4] = [',', ' ', '\n', '\t'];
 
 /// The graphs `lens` reads for `resource`, `{focus}` filled, narrowed by `context`'s corpus.
 fn graphs_in(context: Option<&context::Context>, lens: &Lens, resource: &str) -> Vec<String> {
@@ -3070,8 +3085,32 @@ fn withheld(legend: &str, resource: &str, denial: &ikigai_core::Denial) -> Strin
 }
 
 /// `urn:iki:ui:lens:readout:name:{readout}[:subject:{iri}]`: a kernel readout's Turtle face, live.
-pub(crate) fn readout_endpoint() -> AsyncFnEndpoint {
-    AsyncFnEndpoint::new("ui-lens-readout", |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+/// `subject`: the door with `:subject:{iri}` (its own id, so each door's contract is its own).
+pub(crate) fn readout_endpoint(subject: bool) -> AsyncFnEndpoint {
+    let id = if subject {
+        "ui-lens-readout-subject"
+    } else {
+        "ui-lens-readout"
+    };
+    let description = Description::new(id).input(
+        ikigai_core::ArgSpec::new("readout")
+            .summary("the kernel readout: topology, catalog, actions, cache, dependents or explain")
+            .class("http://www.w3.org/2001/XMLSchema#string")
+            .binding()
+            .example(if subject { "explain" } else { "cache" }),
+    );
+    let description = if subject {
+        description.input(
+            ikigai_core::ArgSpec::new("iri")
+                .summary("the subject, passed as `thread` to dependents and `target` to explain")
+                .class("http://www.w3.org/2001/XMLSchema#anyURI")
+                .binding()
+                .example("urn:kernel:actions"),
+        )
+    } else {
+        description
+    };
+    AsyncFnEndpoint::new(id, |inv: &Invocation<'_>| -> InvokeFuture<'_> {
         Box::pin(async move {
             let name = inv.bindings.get("readout").unwrap_or_default().to_string();
             let subject = inv.bindings.get("iri").map(str::to_string);
@@ -3106,14 +3145,7 @@ pub(crate) fn readout_endpoint() -> AsyncFnEndpoint {
         })
     })
     .with_description(
-        Description::new("ui-lens-readout")
-            .input(
-                ikigai_core::ArgSpec::new("readout")
-                    .summary("the kernel readout: topology, catalog, actions, cache, dependents or explain")
-                    .class("http://www.w3.org/2001/XMLSchema#string")
-                    .binding()
-                    .example("cache"),
-            )
+        description
             .title("A kernel readout as a lens source")
             .summary("urn:kernel:{readout} as Turtle, with the subject passed as the argument the readout declares, read under the caller's capability and never cached.")
             .verb(Verb::Source)
@@ -3177,21 +3209,13 @@ pub(crate) fn view_endpoint() -> AsyncFnEndpoint {
     )
 }
 
-fn fixed(id: &str, title: &str, media: &'static str, bytes: &'static str) -> FnEndpoint {
-    FnEndpoint::new(id, move |_: &Invocation<'_>| {
-        Ok(data(bytes.as_bytes().to_vec(), media))
-    })
-    .with_description(
-        Description::new(id)
-            .title(title)
-            .summary(title)
-            .verb(Verb::Source)
-            .output(media),
-    )
-}
-
-/// Fixed data bytes as an endpoint, for a space a host mounts ([`crate::debug::mount`]).
-pub(crate) fn fixed_data(id: &str, title: &str, media: &'static str, bytes: Vec<u8>) -> FnEndpoint {
+pub(crate) fn fixed(
+    id: &str,
+    title: &str,
+    media: &'static str,
+    bytes: impl Into<Vec<u8>>,
+) -> FnEndpoint {
+    let bytes: Vec<u8> = bytes.into();
     FnEndpoint::new(id, move |_: &Invocation<'_>| Ok(data(bytes.clone(), media))).with_description(
         Description::new(id)
             .title(title)
@@ -3201,7 +3225,7 @@ pub(crate) fn fixed_data(id: &str, title: &str, media: &'static str, bytes: Vec<
     )
 }
 
-fn bind_lens(
+pub(crate) fn bind_lens(
     space: EndpointSpace,
     name: &str,
     lens: &'static str,

@@ -1,4 +1,4 @@
-# Each cache entry under each golden thread it hangs from, with its state in words.
+# Each cache entry under each name it hangs from (a dependency), with its state in words.
 PREFIX ik: <https://ikigai-rs.dev/ns#>
 SELECT ?focus ?group ?item ?label WHERE {
   GRAPH <urn:iki:ui:lens:readout:name:cache> {

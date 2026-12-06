@@ -6,7 +6,7 @@
 //! | `kernel-space` | `urn:kernel:topology` | `tree` |
 //! | `kernel-catalog` | `urn:kernel:catalog` (and `actions`, for each endpoint's door) | `table` |
 //! | `kernel-action` | `urn:kernel:actions` | `table` |
-//! | `kernel-cache` | `urn:kernel:cache` | `list`, grouped by golden thread |
+//! | `kernel-cache` | `urn:kernel:cache` | `list`, grouped by the name each entry hangs from |
 //! | `kernel-dependent` | `urn:kernel:dependents thread={focus}` | `table` |
 //! | `kernel-explain` | `urn:kernel:explain target={focus}` | `table` |
 //!
@@ -18,8 +18,6 @@
 //! panes emit it; explain and dependents are about it.
 
 use ikigai_core::{EndpointSpace, Error, Exact};
-
-use crate::lens::NAME;
 
 /// The debugger's lenses: (name, lens, query).
 pub const LENSES: [(&str, &str, &str); 6] = [
@@ -74,29 +72,11 @@ pub fn mount(person: &str, selected: &str) -> Result<(EndpointSpace, String), Er
     let iri = crate::workspace::name(person, WORKSPACE_NAME)?;
     let mut space = EndpointSpace::new();
     for (name, lens, query) in LENSES {
-        space = space
-            .bind(
-                Exact::new(format!("{NAME}{name}")),
-                crate::lens::fixed_data(
-                    &format!("ui-lens-{name}"),
-                    "A debugger lens",
-                    "application/json",
-                    lens.as_bytes().to_vec(),
-                ),
-            )
-            .bind(
-                Exact::new(format!("{NAME}{name}:query")),
-                crate::lens::fixed_data(
-                    &format!("ui-lens-{name}-query"),
-                    "A debugger lens's query",
-                    "application/sparql-query",
-                    query.as_bytes().to_vec(),
-                ),
-            );
+        space = crate::lens::bind_lens(space, name, lens, query);
     }
     space = space.bind(
         Exact::new(iri.clone()),
-        crate::lens::fixed_data(
+        crate::lens::fixed(
             "ui-workspace-debug",
             "The kernel debugger workspace",
             "application/json",

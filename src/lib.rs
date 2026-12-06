@@ -820,11 +820,11 @@ pub fn space() -> EndpointSpace {
         )
         .bind(
             template(&format!("{}{{readout}}:subject:{{iri}}", lens::READOUT)),
-            lens::readout_endpoint(),
+            lens::readout_endpoint(true),
         )
         .bind(
             template(&format!("{}{{readout}}", lens::READOUT)),
-            lens::readout_endpoint(),
+            lens::readout_endpoint(false),
         )
         .bind(
             template(&format!("{}{{iri}}", lens::INFERRED)),

@@ -178,6 +178,38 @@ fn conforms() {
              tests/lens.rs resolves against the real reasoner (ledger #3521)",
         );
     }
+    // The kernel debugger (ledger #4775): its lenses, queries and workspace are compiled-in
+    // constants; the readout source is live and inherits each readout's own gate.
+    for (name, _, _) in ikigai_ui::debug::LENSES {
+        suite = suite
+            .pure(format!("ui-lens-{name}"))
+            .pure(format!("ui-lens-{name}-query"));
+    }
+    suite = suite
+        .pure("ui-workspace-debug")
+        .fixture(Fixture::new("ui-lens-readout", Verb::Source).binding("readout", "cache"))
+        .fixture(
+            Fixture::new("ui-lens-readout-subject", Verb::Source)
+                .binding("readout", "explain")
+                .binding("iri", "urn:kernel:actions"),
+        )
+        .live("ui-lens-readout")
+        .live("ui-lens-readout-subject");
+    for id in ["ui-lens-readout", "ui-lens-readout-subject"] {
+        suite = suite
+            .opt_out_check(
+                id,
+                Check::Enforced,
+                "It reads urn:kernel:{readout} through the invocation, so it inherits that \
+                 readout's gate (urn:cap:kernel:inspect for all but actions): no single static \
+                 scope describes every readout. tests/debug.rs proves it.",
+            )
+            .opt_out_check(
+                id,
+                Check::Bodies,
+                "A kernel readout is live and never cached: two reads may differ.",
+            );
+    }
     for id in ["ui-lens-result", "ui-view-lens"] {
         suite = suite.fixture(
             Fixture::new(id, Verb::Source)

@@ -105,17 +105,62 @@ fn a_caller_without_inspect_sees_the_scope_and_still_its_actions() {
 #[test]
 fn the_source_form_refuses_what_is_not_a_readout() {
     let (k, _) = host();
-    for bad in [
-        "urn:iki:ui:lens:readout:name:uncached",
-        "urn:iki:ui:lens:readout:name:cut",
-        "urn:iki:ui:lens:readout:name:explain",
-        "urn:iki:ui:lens:readout:name:cache:subject:urn:a",
+    for (bad, says) in [
+        (
+            "urn:iki:ui:lens:readout:name:uncached",
+            "`uncached` is not a kernel readout a lens reads",
+        ),
+        (
+            "urn:iki:ui:lens:readout:name:cut",
+            "`cut` is not a kernel readout a lens reads",
+        ),
+        (
+            "urn:iki:ui:lens:readout:name:explain",
+            "urn:kernel:explain needs a subject, passed as `target`",
+        ),
+        (
+            "urn:iki:ui:lens:readout:name:cache:subject:urn:a",
+            "urn:kernel:cache takes no subject",
+        ),
     ] {
         let e = block_on(k.issue(
             Request::new(Verb::Source, Iri::parse(bad).unwrap()),
             &Capability::root(),
-        ));
-        assert!(e.is_err(), "{bad}");
+        ))
+        .err()
+        .unwrap_or_else(|| panic!("{bad} answered"));
+        assert!(e.to_string().contains(says), "{bad}: {e}");
+    }
+}
+
+#[test]
+fn the_readout_source_is_never_cacheable() {
+    let (k, _) = host();
+    for at in [
+        "urn:iki:ui:lens:readout:name:actions",
+        "urn:iki:ui:lens:readout:name:cache",
+        "urn:iki:ui:lens:readout:name:explain:subject:urn:kernel:actions",
+    ] {
+        let r = source(&k, at, &Capability::root());
+        assert_eq!(r.expiry, ikigai_core::Expiry::Always, "{at}");
+    }
+}
+
+#[test]
+fn a_focus_holding_a_graph_separator_is_refused_not_joined() {
+    // urn:sparql:* splits `graph=` on comma, space, newline and tab, and a comma is legal in an
+    // IRI: `{focus}` in `graphs` must never smuggle a second graph in. On the debugger's lenses
+    // and on an existing one (asserted-vs-derived names `{focus}` and a resource made from it).
+    let (k, _) = host();
+    for lens in ["kernel-explain", "kernel-dependent", "asserted-vs-derived"] {
+        let at = format!("urn:iki:ui:view:lens:{lens}:resource:urn:a,urn:probe:forged");
+        let e = block_on(k.issue(
+            Request::new(Verb::Source, Iri::parse(&at).unwrap()),
+            &Capability::root(),
+        ))
+        .err()
+        .unwrap_or_else(|| panic!("{lens}: a forged graph list answered"));
+        assert!(e.to_string().contains("separates graphs"), "{lens}: {e}");
     }
 }
 
