@@ -1009,6 +1009,32 @@ fn verify(
             if items != node.children.len() {
                 return Err(format!("{items} <li> for {} children", node.children.len()));
             }
+            // And, as strict as counting every <li> under it: each <li> below the list is one
+            // of its own items or an item of a list nested in it, never a stray one.
+            let nested: usize = list
+                .element
+                .descendants()
+                .skip(1)
+                .filter_map(ElementRef::wrap)
+                .filter(|e| matches!(e.value().name(), "ul" | "ol"))
+                .map(|l| {
+                    l.children()
+                        .filter_map(ElementRef::wrap)
+                        .filter(|e| e.value().name() == "li")
+                        .count()
+                })
+                .sum();
+            let all = list
+                .element
+                .descendants()
+                .filter_map(ElementRef::wrap)
+                .filter(|e| e.value().name() == "li")
+                .count();
+            if all != items + nested {
+                return Err(format!(
+                    "{all} <li> under the list, {items} its own and {nested} in nested lists"
+                ));
+            }
         }
         "alt" => {
             let want = property(node, "alt").unwrap_or_default();
