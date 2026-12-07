@@ -692,14 +692,25 @@ async fn read_palette(inv: &Invocation<'_>, name: &str) -> Result<palette::Table
 /// Configuration-free: the same doors on every call. A host binds this, a directory at
 /// [`DIR`] if it overrides anything, and [`pages`] for its own pages.
 pub fn space() -> EndpointSpace {
+    space_holding(html::Renders::default())
+}
+
+/// [`space`], its html face rendering at most `pages` live pages at once instead of
+/// 64. For tests of what a page past the bound is told (ledger #4775); not a host's knob.
+#[doc(hidden)]
+pub fn space_rendering_at_most(pages: usize) -> EndpointSpace {
+    space_holding(html::Renders::at_most(pages))
+}
+
+fn space_holding(renders: html::Renders) -> EndpointSpace {
     let mut space = artifacts(&ARTIFACTS, DIR).expect("the compiled-in artifacts are a valid set");
     for a in &screen::SOURCES {
         let file = Iri::parse(format!("{DIR}{}", a.file)).expect("a file name");
         space = space.bind(Exact::new(a.iri), artifact_endpoint(*a, file, DIR));
     }
     let space = lens::bind_screens(space);
-    // The live models this space's pages hold while they render: its own, no other kernel's.
-    let renders = html::Renders::default();
+    // `renders`: the live models this space's pages hold while they render: its own, no
+    // other kernel's.
     space
         .bind(Exact::new(TOKENS_CSS), tokens_endpoint())
         .bind(template("urn:iki:ui:palette:{name}"), palette_endpoint())
@@ -1807,6 +1818,7 @@ fn page_endpoint(family: String) -> AsyncFnEndpoint {
                     ),
                 });
             }
+            crate::html::refuse_reserved("name", name)?;
             let theme = page_theme(inv)?;
             let mut vars = Bindings::new();
             vars.insert("family", family.as_str());

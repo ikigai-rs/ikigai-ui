@@ -379,6 +379,7 @@ pub(crate) fn empty_endpoint() -> FnEndpoint {
 /// The screen's model, read through the kernel so every view hangs from it.
 async fn screen(inv: &Invocation<'_>) -> Result<Node, Error> {
     let name = crate::lens::unescape_screen(inv.bindings.get("screen").unwrap_or_default());
+    refuse_reserved("screen", &name)?;
     let iri = Iri::parse(format!("urn:iki:ui:screen:name:{name}")).map_err(|e| {
         Error::InvalidArgument {
             name: "screen".into(),
@@ -539,10 +540,41 @@ fn model_iri(screen: &str, at: &str) -> Result<Iri, Error> {
 /// `severed`), and a page's views, templates and settings resolve from the root, so every one
 /// would be `Unresolved`. Putting a corridor AHEAD of the root is `Kernel::issue_in`, which only
 /// whoever holds the kernel can call, never an endpoint.
-const RENDER: &str = "render-";
+///
+/// **Reserved.** No screen may be named `render-…`: the html face refuses one in words
+/// ([`refuse_reserved`]), as do [`crate::pages`] and the screen compiler where a page or screen
+/// is declared. So a held name can never be taken for a real screen's.
+pub const RENDER: &str = "render-";
 
-/// The most pages one face holds a live model for at once; past it, a page renders the way a
-/// cacheable one does, each node reading its own model (slow for a live screen, never wrong).
+/// The refusal of a screen (or page) whose name begins with [`RENDER`], which the html face
+/// keeps for the pages it is rendering.
+pub(crate) fn refuse_reserved(argument: &str, name: &str) -> Result<(), Error> {
+    if name.starts_with(RENDER) {
+        Err(reserved(argument, name))
+    } else {
+        Ok(())
+    }
+}
+
+fn reserved(argument: &str, name: &str) -> Error {
+    let shown: String = name.chars().take(64).collect();
+    let shown = if shown.len() < name.len() {
+        format!("{shown}…")
+    } else {
+        shown
+    };
+    Error::InvalidArgument {
+        name: argument.into(),
+        detail: format!(
+            "`{shown}`: a name beginning `{RENDER}` is reserved for a page the html face is \
+             rendering, so no screen or page may be so named; name it otherwise"
+        ),
+    }
+}
+
+/// The most pages one face holds a live model for at once. Past it, a live page is refused in
+/// words (try again), never rendered node by node: for a live screen that path re-reads the
+/// whole screen per node, which can take minutes or overflow a small stack.
 pub(crate) const MAX_HELD: usize = 64;
 
 struct Held {
@@ -550,17 +582,32 @@ struct Held {
     capability: ikigai_core::Capability,
 }
 
-#[derive(Default)]
 struct Table {
     next: u64,
+    max: usize,
     held: std::collections::HashMap<String, Held>,
 }
 
 /// The models one mounted html face holds while its pages render: one per page in flight.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct Renders(Arc<std::sync::Mutex<Table>>);
 
+impl Default for Renders {
+    fn default() -> Self {
+        Self::at_most(MAX_HELD)
+    }
+}
+
 impl Renders {
+    /// A table that holds at most `max` pages at once ([`MAX_HELD`] for a mounted face).
+    pub(crate) fn at_most(max: usize) -> Self {
+        Renders(Arc::new(std::sync::Mutex::new(Table {
+            next: 0,
+            max,
+            held: Default::default(),
+        })))
+    }
+
     fn table(&self) -> std::sync::MutexGuard<'_, Table> {
         // A panic while holding the lock leaves the table whole: entries are only inserted and
         // removed, so a poisoned lock is read through.
@@ -570,7 +617,7 @@ impl Renders {
     /// Hold `root`, read under `capability`, for one page; `None` when [`MAX_HELD`] are held.
     fn hold(&self, root: Arc<Node>, capability: &ikigai_core::Capability) -> Option<Rendering> {
         let mut table = self.table();
-        if table.held.len() >= MAX_HELD {
+        if table.held.len() >= table.max {
             return None;
         }
         let name = format!("{RENDER}{}", table.next);
@@ -638,6 +685,17 @@ impl std::ops::Deref for NodeRef {
     }
 }
 
+/// The refusal of a live page past [`MAX_HELD`] pages in flight on one face.
+fn too_many_rendering(held: usize) -> Error {
+    Error::RetryAfter {
+        delay: None,
+        detail: format!(
+            "{held} pages of a live screen are rendering on this face now, the most it \
+             renders at once; try again when one has finished"
+        ),
+    }
+}
+
 /// What a face answers under `screen`: never cached when it composes a held, live model.
 fn answer(inv: &Invocation<'_>, renders: &Renders, rep: Representation) -> Representation {
     if renders.is_held(inv.bindings.get("screen").unwrap_or_default()) {
@@ -655,7 +713,8 @@ async fn node_at(inv: &Invocation<'_>, renders: &Renders, at: &str) -> Result<No
     let screen = inv.bindings.get("screen").unwrap_or_default();
     if renders.is_held(screen) {
         let Some(root) = renders.get(screen, inv.capability) else {
-            return Err(Error::NotFound(format!("{screen}: no page is rendering")));
+            // Not this caller's page, or not rendering: to anyone else, only a reserved name.
+            return Err(reserved("screen", screen));
         };
         locate(&root, at)?;
         return Ok(NodeRef::Held(root, at.to_string()));
@@ -812,7 +871,7 @@ async fn view(
                     rendering = Some(r);
                     name
                 }
-                None => screen,
+                None => return Err(too_many_rendering(renders.table().max)),
             }
         } else {
             screen
@@ -1569,7 +1628,7 @@ mod held {
             assert!(
                 matches!(
                     child(&kernel, &rendering.name, &other),
-                    Err(Error::NotFound(_))
+                    Err(Error::InvalidArgument { .. })
                 ),
                 "{other:?} reads a model held for another capability"
             );
@@ -1584,6 +1643,72 @@ mod held {
             .hold(page(), &Capability::root())
             .expect("room to hold");
         assert!(child(&kernel(&theirs), &rendering.name, &Capability::root()).is_err());
+    }
+
+    /// The review of 9a818e6: `render-0` was a legal screen name, so a screen truly named so
+    /// was taken for the page in flight under that name. Now the name is reserved: a host's
+    /// screen `render-0` is refused in words, never served the other page's model and never
+    /// told "no page is rendering".
+    #[test]
+    fn a_screen_named_like_a_held_page_is_refused_not_served() {
+        let renders = Renders::default();
+        let kernel = Kernel::new(Arc::new(
+            EndpointSpace::new()
+                .bind(
+                    UriTemplate::parse("urn:iki:ui:html:screen:{screen}:model:{node}")
+                        .expect("a template"),
+                    model_endpoint(renders.clone()),
+                )
+                .bind(
+                    ikigai_core::Exact::new("urn:iki:ui:screen:name:render-0"),
+                    ikigai_core::FnEndpoint::new("a-screen-named-render-0", |_| {
+                        Ok(Representation::new(
+                            ReprType::new(model::MEDIA_TYPE),
+                            br#"{"kind":"text","properties":{"text":"the real one"}}"#.to_vec(),
+                        ))
+                    }),
+                ),
+        ));
+        let rendering = renders.hold(page(), &viewer()).expect("room to hold");
+        assert_eq!(
+            rendering.name, "render-0",
+            "the page in flight takes the name"
+        );
+        let words = |e: Error| e.to_string();
+        // The screen itself, asked for by anyone, root included: refused, never read.
+        let iri = Iri::parse("urn:iki:ui:html:screen:render-0:model:n").expect("an IRI");
+        for cap in [Capability::root(), viewer()] {
+            let e = block_on(kernel.issue(Request::new(Verb::Source, iri.clone()), &cap))
+                .expect_err("a screen named render-0 is refused");
+            assert!(
+                words(e).contains("`render-0`: a name beginning `render-` is reserved"),
+                "{cap:?}"
+            );
+        }
+        // A node of it, under another capability: the same words, not the page in flight.
+        let e = child(&kernel, "render-0", &Capability::root()).expect_err("not the held one");
+        let e = words(e);
+        assert!(
+            e.contains("is reserved for a page the html face is rendering"),
+            "{e}"
+        );
+        assert!(
+            !e.contains("held") && !e.contains("no page is rendering"),
+            "{e}"
+        );
+        drop(rendering);
+        let e = child(&kernel, "render-0", &viewer()).expect_err("nothing in flight");
+        assert!(words(e).contains("is reserved"));
+    }
+
+    #[test]
+    fn a_live_page_past_the_bound_is_refused_in_words() {
+        let e = too_many_rendering(MAX_HELD).to_string();
+        assert_eq!(
+            e,
+            "retry later: 64 pages of a live screen are rendering on this face now, the most \
+             it renders at once; try again when one has finished"
+        );
     }
 
     #[test]

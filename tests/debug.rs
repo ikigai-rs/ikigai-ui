@@ -477,3 +477,81 @@ fn the_dependents_pane_lists_only_what_hangs_from_the_selected_name() {
     assert!(deps.contains(CONTACT), "{deps}");
     assert!(!deps.contains(other), "{deps}");
 }
+
+/// The review of 9a818e6: past the bound a live page rendered node by node, the path that read
+/// the debug workspace for minutes as root and overflowed a 2 MiB stack in a debug build. Now
+/// it is refused in words. The bound is 64 on a mounted face; here a face that holds at most
+/// one page, already full (bound 0), and one that holds one (bound 1), so the same page is
+/// refused past the bound and renders within it.
+#[test]
+fn a_live_page_past_the_bound_is_refused_in_words_not_rendered_node_by_node() {
+    let (space, iri) = ikigai_ui::debug::mount("urn:person:test", CONTACT).unwrap();
+    let space: Arc<dyn Space> = Arc::new(space);
+    for (bound, renders) in [(0, false), (1, true)] {
+        let root = Arc::new(ikigai_core::Fallback::new(vec![
+            Arc::new(ikigai_ui::space_rendering_at_most(bound)) as Arc<dyn Space>,
+            Arc::new(common::demo_pages()),
+            space.clone(),
+            Arc::new(common::demo_app()),
+            Arc::new(ikigai_ui::lens::examples()),
+            Arc::new(ikigai_sparql::space()),
+        ]));
+        let k = common::kernel(root);
+        let started = Instant::now();
+        let got = block_on(k.issue(
+            Request::new(Verb::Source, Iri::parse(page(&iri)).unwrap()),
+            &Capability::root(),
+        ));
+        let took = started.elapsed();
+        match (renders, got) {
+            (false, Err(e)) => {
+                assert_eq!(
+                    e.to_string(),
+                    format!(
+                        "retry later: {bound} pages of a live screen are rendering on this face \
+                         now, the most it renders at once; try again when one has finished"
+                    )
+                );
+                assert!(
+                    took.as_secs() < 30,
+                    "refused at once, not after a node-by-node render: {took:?}"
+                );
+            }
+            (true, Ok(rep)) => {
+                assert!(String::from_utf8_lossy(&rep.bytes).contains(">Actions</h"));
+            }
+            (_, got) => panic!("bound {bound}: {:?}", got.map(|r| r.bytes.len())),
+        }
+    }
+}
+
+/// `render-` is the html face's (the review of 9a818e6): a page so named is refused in words
+/// where pages are declared, as a screen so named is by the face.
+#[test]
+fn a_page_or_screen_named_render_is_refused_in_words() {
+    let (space, _) = ikigai_ui::debug::mount("urn:person:test", CONTACT).unwrap();
+    // The screen compiler, which a host places last, where an outline declares a screen.
+    let k = common::host_with(
+        None,
+        vec![
+            Arc::new(space) as Arc<dyn Space>,
+            Arc::new(ikigai_ui::screen::screens()),
+        ],
+    );
+    for iri in [
+        "urn:demo:page:render-0",
+        "urn:iki:ui:screen:name:render-0",
+        "urn:iki:ui:html:screen:render-0",
+    ] {
+        let e = block_on(k.issue(
+            Request::new(Verb::Source, Iri::parse(iri).unwrap()),
+            &Capability::root(),
+        ))
+        .expect_err(iri);
+        assert!(
+            e.to_string()
+                .contains("`render-0`: a name beginning `render-` is reserved"),
+            "{iri}: {e}"
+        );
+    }
+}
