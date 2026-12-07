@@ -544,7 +544,7 @@ fn model_iri(screen: &str, at: &str) -> Result<Iri, Error> {
 /// **Reserved.** No screen may be named `render-…`: the html face refuses one in words
 /// ([`refuse_reserved`]), as do [`crate::pages`] and the screen compiler where a page or screen
 /// is declared. So a held name can never be taken for a real screen's.
-pub const RENDER: &str = "render-";
+const RENDER: &str = "render-";
 
 /// The refusal of a screen (or page) whose name begins with [`RENDER`], which the html face
 /// keeps for the pages it is rendering.
