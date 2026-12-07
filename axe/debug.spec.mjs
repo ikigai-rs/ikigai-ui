@@ -46,7 +46,7 @@ test("the demo's front page links the debugger", async ({ page }) => {
   await expect(link).toHaveAttribute("href", PATH);
 });
 
-test("the debugger: six labelled panes, withheld in words, a selection said once, axe clean", async ({ page }) => {
+test("the debugger: six labeled panes, withheld in words, a selection said once, axe clean", async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 900 });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -61,9 +61,12 @@ test("the debugger: six labelled panes, withheld in words, a selection said once
     await expect(region).toHaveAttribute("id", "pane-" + key);
     await expect(region.locator("h2").first(), `${label}'s heading`).toHaveText(label);
   }
-  // The viewer lacks inspect: the space pane says so in words and names the scope.
-  await expect(page.locator("#pane-space")).toContainText("withheld");
-  await expect(page.locator("#pane-space")).toContainText("urn:cap:kernel:inspect");
+  // The viewer lacks inspect: each of the five panes that read under it says so in words and
+  // names the scope.
+  for (const key of ["space", "catalog", "cache", "explain", "dependent"]) {
+    await expect(page.locator("#pane-" + key), `${key} is withheld in words`).toContainText("withheld");
+    await expect(page.locator("#pane-" + key), `${key} names the scope`).toContainText("urn:cap:kernel:inspect");
+  }
   await expect(page.locator("#pane-action")).not.toContainText("withheld");
   await axe(page, "on the page");
 

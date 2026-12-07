@@ -1601,24 +1601,12 @@ async fn result(
     if !graphs.is_empty() {
         for g in &graphs {
             iri(g)?;
-            // urn:sparql:* splits `graph=` on these, and a comma is legal in an IRI: a
+            // urn:sparql:* splits `graph=` on a comma and on whitespace. `iri` above refuses
+            // whitespace, so a comma, legal in an IRI, is the one that reaches here: a
             // `{focus}` holding one would add a graph of the caller's choosing to the lens's
             // own. A graph name holding one is refused, never joined.
-            if let Some(c) = g.chars().find(|c| GRAPH_SEPARATORS.contains(c)) {
-                let separator = match c {
-                    ',' => "a comma",
-                    ' ' => "a space",
-                    '\n' => "a newline",
-                    _ => "a tab",
-                };
-                return Err(refuse(
-                    "graph",
-                    format!(
-                        "{}: the graph `{g}` holds {separator}, which separates graphs in a \
-                         `graph=` list, so this lens cannot read it as one graph.",
-                        lens.legend
-                    ),
-                ));
+            if let Some(e) = comma_refusal(&lens.legend, g) {
+                return Err(e);
             }
         }
         request = request.with_arg("graph", ArgRef::Inline(graphs.join(" ").into_bytes()));
@@ -1630,8 +1618,37 @@ async fn result(
     }
 }
 
-/// What `urn:sparql:*` splits its `graph=` list on: never inside one graph name a lens joins.
-pub const GRAPH_SEPARATORS: [char; 4] = [',', ' ', '\n', '\t'];
+/// The most characters of a refused graph name a refusal repeats.
+const ECHO: usize = 120;
+
+/// The refusal of a graph name holding a comma, which `urn:sparql:*` would read as two graphs.
+/// The name is repeated at most [`ECHO`] characters long, each control character escaped.
+fn comma_refusal(legend: &str, g: &str) -> Option<Error> {
+    if !g.contains(',') {
+        return None;
+    }
+    let mut shown: String = g
+        .chars()
+        .take(ECHO)
+        .flat_map(|c| {
+            if c.is_control() {
+                c.escape_default().collect::<Vec<_>>()
+            } else {
+                vec![c]
+            }
+        })
+        .collect();
+    if g.chars().nth(ECHO).is_some() {
+        shown.push('…');
+    }
+    Some(refuse(
+        "graph",
+        format!(
+            "{legend}: the graph `{shown}` holds a comma, which separates graphs in a \
+             `graph=` list, so this lens cannot read it as one graph."
+        ),
+    ))
+}
 
 /// The graphs `lens` reads for `resource`, `{focus}` filled, narrowed by `context`'s corpus.
 fn graphs_in(context: Option<&context::Context>, lens: &Lens, resource: &str) -> Vec<String> {
@@ -3405,6 +3422,38 @@ fn knowledge_examples(mut space: EndpointSpace) -> EndpointSpace {
 
 #[cfg(test)]
 mod tests {
+
+    /// Ledger #4775: of the separators `urn:sparql:*` splits `graph=` on, only the comma is
+    /// legal in an IRI. Space, tab and newline are refused as "not an IRI" before the
+    /// separator check, so that check names the comma alone.
+    #[test]
+    fn only_a_comma_reaches_the_separator_refusal() {
+        for g in ["urn:a urn:b", "urn:a\turn:b", "urn:a\nurn:b"] {
+            let e = iri(g).expect_err(g).to_string();
+            assert!(e.contains("is not an IRI"), "{g:?}: {e}");
+        }
+        assert!(iri("urn:a,urn:b").is_ok(), "a comma is legal in an IRI");
+        assert!(comma_refusal("L", "urn:a").is_none());
+        assert_eq!(
+            comma_refusal("L", "urn:a,urn:b").unwrap().to_string(),
+            "invalid argument `graph`: L: the graph `urn:a,urn:b` holds a comma, which \
+             separates graphs in a `graph=` list, so this lens cannot read it as one graph."
+        );
+    }
+
+    #[test]
+    fn the_separator_refusal_echoes_a_bounded_escaped_name() {
+        let long = format!("urn:a,{}", "b".repeat(500));
+        let e = comma_refusal("L", &long).unwrap().to_string();
+        let shown = e.split('`').nth(3).unwrap();
+        assert_eq!(shown.chars().count(), ECHO + 1, "{shown}");
+        assert!(shown.ends_with('…'));
+        let e = comma_refusal("L", "urn:a,\u{1b}[2J\u{7}")
+            .unwrap()
+            .to_string();
+        assert!(e.contains("urn:a,\\u{1b}[2J\\u{7}"), "{e}");
+        assert!(!e.chars().any(|c| c.is_control()), "{e:?}");
+    }
     use super::*;
 
     /// A denial that lists the scopes the caller lacked is said with them (ledger #4775); one
