@@ -1044,6 +1044,37 @@ async function workspacePage(page, answer = { status: 200, body: "" }) {
   await page.locator(SPLITTER + "[data-ui-splitter-ready]").waitFor({ timeout: 3000 });
   return posts;
 }
+await check("a host fetch hook receives workspace saves", async (page) => {
+  const posts = await workspacePage(page);
+  await page.evaluate(() => {
+    window.ikigaiUiFetch = async (url, init) => {
+      window.__hookCalled = true;
+      return window.fetch(url, init);
+    };
+  });
+  await page.locator(SPLITTER).focus();
+  await page.keyboard.press("ArrowRight");
+  await page.locator(SPLITTER).blur();
+  await page.waitForTimeout(500);
+  if (!await page.evaluate(() => window.__hookCalled)) return "host hook was not called";
+  if (posts.length !== 1) return `${posts.length} saves`;
+});
+await check("a leaving save reaches the host hook with keepalive and is forwarded", async (page) => {
+  const posts = await workspacePage(page);
+  await page.evaluate(() => {
+    window.ikigaiUiFetch = (url, init) => {
+      window.__leavingKeepalive = init.keepalive;
+      return window.fetch(url, init);
+    };
+  });
+  await page.locator(SPLITTER).focus();
+  await page.keyboard.press("ArrowRight");
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+  await page.waitForFunction(() => window.__leavingKeepalive === true);
+  await page.waitForTimeout(200);
+  if (posts.length !== 1) return `${posts.length} forwarded saves`;
+  if (posts[0]["share.0"] !== "410") return `unexpected save ${JSON.stringify(posts[0])}`;
+});
 const splitState = (page) =>
   page.evaluate((sel) => {
     const s = document.querySelector(sel);
@@ -1316,6 +1347,28 @@ await check("a refused save puts the layout back and says why once", async (page
   const field = await page.locator('form input[name="share.0"]').inputValue();
   if (field !== "400") return `the Layout form says ${field}`;
 });
+
+for (const mode of ["reject", "throw"]) {
+  await check(`a hook that ${mode}s a save restores it and announces the failure once`, async (page) => {
+    const posts = await workspacePage(page);
+    await page.evaluate((mode) => {
+      window.__said = [];
+      new MutationObserver(() => window.__said.push(document.querySelector("#status").textContent))
+        .observe(document.querySelector("#status"), { childList: true, subtree: true, characterData: true });
+      window.ikigaiUiFetch = () => {
+        if (mode === "throw") throw new Error("host refused");
+        return Promise.reject(new Error("host refused"));
+      };
+    }, mode);
+    await mouseDrag(page, await pixels(page, 100), () => page.mouse.up());
+    await page.waitForFunction(() => /not saved/.test(document.querySelector("#status").textContent));
+    const st = await splitState(page);
+    if (st.now !== 400 || posts.length) return `value ${st.now}, ${posts.length} posts`;
+    if (st.status !== "The layout was not saved: host refused.") return `status ${JSON.stringify(st.status)}`;
+    const said = await page.evaluate(() => window.__said.filter((s) => s.includes("host refused")));
+    if (said.length !== 1) return `announced ${said.length} times`;
+  });
+}
 
 // A save made against a version that is no longer the latest (ledger #3954): a 409, so the
 // splitter goes back, the page shows the latest layout, and #status says the one sentence.

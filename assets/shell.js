@@ -80,6 +80,21 @@
 //    and the toolbar's "Revert to version {m}".
 // 13. Workspace selection (ledger #3955): a selection link (a[data-ui-select]) swaps every
 //    pane that follows its role and pushes the new address; with no script it is a GET.
+// 14. Host fetch transport: window.ikigaiUiFetch, if set, receives each shell-owned fetch;
+//    it is looked up at request time so a host script may load later.
+(function () {
+  "use strict";
+  // Look up the host hook for each request: its script may load after this one.
+  function shellFetch(url, init) {
+    var hook = window.ikigaiUiFetch;
+    if (typeof hook !== "function") return window.fetch(url, init);
+    try {
+      return Promise.resolve(hook(url, init));
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+
 (function () {
   "use strict";
   var KEY = "ikigai-ui:theme";
@@ -815,7 +830,7 @@
     var meta = document.querySelector('meta[name="ikigai-ui-session"]');
     var url = meta && meta.getAttribute("content");
     if (!url || !window.fetch) return;
-    window.fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } })
+    shellFetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } })
       .then(function (r) {
         return r.ok ? r.json() : null;
       })
@@ -1057,7 +1072,7 @@
     return !copied && !!(r && r.querySelector("[data-ui-shared]"));
   }
   function post(url, body, keepalive) {
-    return window.fetch(url, {
+    return shellFetch(url, {
       method: "POST",
       body: body,
       credentials: "same-origin",
@@ -1641,7 +1656,7 @@
   // The page's workspace fetched again, each pane's existing element moved into it.
   function rebuild(root) {
     var url = location.href.split("#")[0];
-    return window.fetch(url, { credentials: "same-origin" }).then(function (r) {
+    return shellFetch(url, { credentials: "same-origin" }).then(function (r) {
       if (!r.ok) throw new Error("the workspace could not be read again (" + r.status + ")");
       return r.text();
     }).then(function (html) {
@@ -2313,7 +2328,7 @@
   // focus stays (a selection link's spot); with none, the selection link that has focus.
   function swap(root, url, roles, at) {
     at = at || spot(document.activeElement && document.activeElement.closest && document.activeElement.closest("a[data-ui-select]"));
-    return window.fetch(url.href, { credentials: "same-origin", headers: { Accept: "text/html" } }).then(function (r) {
+    return shellFetch(url.href, { credentials: "same-origin", headers: { Accept: "text/html" } }).then(function (r) {
       if (!r.ok) throw new Error("the workspace answered " + r.status);
       return r.text();
     }).then(function (html) {
@@ -2386,4 +2401,6 @@
       location.reload();
     });
   });
+})();
+
 })();
