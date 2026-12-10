@@ -990,9 +990,50 @@ fn verify(
             }
         }
         "items" => {
-            let items = tags.iter().filter(|t| t.name == "li").count();
+            // The list's own items: its <li> children, not the items of a list nested in one
+            // (a tree renders as nested lists, ledger #4775).
+            let list = if matches!(subject.name, "ul" | "ol") {
+                subject
+            } else {
+                // A nav's links are the <ul> inside it.
+                tags.iter()
+                    .find(|t| matches!(t.name, "ul" | "ol"))
+                    .ok_or("no <ul> or <ol>")?
+            };
+            let items = list
+                .element
+                .children()
+                .filter_map(ElementRef::wrap)
+                .filter(|e| e.value().name() == "li")
+                .count();
             if items != node.children.len() {
                 return Err(format!("{items} <li> for {} children", node.children.len()));
+            }
+            // And, as strict as counting every <li> under it: each <li> below the list is one
+            // of its own items or an item of a list nested in it, never a stray one.
+            let nested: usize = list
+                .element
+                .descendants()
+                .skip(1)
+                .filter_map(ElementRef::wrap)
+                .filter(|e| matches!(e.value().name(), "ul" | "ol"))
+                .map(|l| {
+                    l.children()
+                        .filter_map(ElementRef::wrap)
+                        .filter(|e| e.value().name() == "li")
+                        .count()
+                })
+                .sum();
+            let all = list
+                .element
+                .descendants()
+                .filter_map(ElementRef::wrap)
+                .filter(|e| e.value().name() == "li")
+                .count();
+            if all != items + nested {
+                return Err(format!(
+                    "{all} <li> under the list, {items} its own and {nested} in nested lists"
+                ));
             }
         }
         "alt" => {
@@ -1264,6 +1305,115 @@ fn every_see_check_holds_on_the_gallery_html() {
         "{verified} probes verified of {probes}:\n{}",
         report.join("\n")
     );
+}
+
+/// The same html SEE checks over the kernel debugger's `debug` workspace (ledger #4775), as root
+/// so every pane answers: each kind on its page, up to three nodes of it, each node as the html
+/// face renders it. A probe that fails on the debugger's page fails here; a kind the page does
+/// not hold is reported, not required (the gallery test above requires every kind).
+#[test]
+fn every_see_check_holds_on_the_debug_workspace_html() {
+    let (space, workspace) =
+        ikigai_ui::debug::mount("urn:person:test", "urn:iki:ui:example:graph:contact").unwrap();
+    let kernel = common::host_with(None, vec![Arc::new(space) as Arc<dyn ikigai_core::Space>]);
+    let sheets = gallery_sheets(&kernel);
+    let screen = ikigai_ui::workspace::face_name(&workspace, &Default::default());
+    let page = render::source(&kernel, &format!("urn:iki:ui:html:screen:{screen}"), &[]).unwrap();
+    for pane in [
+        "Spaces",
+        "Actions",
+        "Catalog",
+        "Cache",
+        "Explain",
+        "Dependents",
+    ] {
+        assert!(page.contains(&format!(">{pane}</h2>")), "{pane}");
+    }
+    // The screen as the html face composes it: every pane's lensed view resolved in place, so
+    // the panes' own tables and lists are checked, not only the workspace around them.
+    let composed = render::source(
+        &kernel,
+        &format!(
+            "urn:iki:ui:html:screen:{}:model:n",
+            screen
+                .bytes()
+                .map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                })
+                .collect::<String>()
+        ),
+        &[],
+    )
+    .unwrap();
+    let source: Node = serde_json::from_str(&composed).unwrap();
+    let face = source.clone();
+    let mut found: Vec<(String, &'static str, Node)> = Vec::new();
+    let mut hinted = 0;
+    for (at, name, node) in criterion::subjects(&source, &face) {
+        let path: String = std::iter::once("n".to_string())
+            .chain(at.iter().map(|i| i.to_string()))
+            .collect::<Vec<_>>()
+            .join(".");
+        // The workspace's own controls (a pane's toggles and menu, its hidden fields, a split)
+        // are drawn by the layout hints' templates, not their kind's: the per-kind probes are
+        // the kind template's, and the workspace specs and axe hold those.
+        let layout = |n: &Node| {
+            n.hint
+                .keys()
+                .any(|k| k.starts_with(ikigai_ui::workspace::HINTS))
+                || n.properties.get("input") == Some(&Value::Text("hidden".into()))
+        };
+        if layout(node) {
+            hinted += 1;
+            continue;
+        }
+        if found.iter().filter(|(_, n, _)| *n == name).count() >= 3 {
+            continue;
+        }
+        found.push((path, name, node.clone()));
+    }
+    let mut rendered = std::collections::BTreeMap::new();
+    let (mut verified, mut failures, mut report) = (0, Vec::new(), Vec::new());
+    for kind in criterion::kinds() {
+        let at: Vec<_> = found.iter().filter(|(_, n, _)| *n == kind).collect();
+        if at.is_empty() {
+            report.push(format!("NOT ON THE PAGE {kind}"));
+            continue;
+        }
+        for (under, n, check) in criterion::criterion(kind, "html").unwrap().checks() {
+            let (Mode::See, Some(probe)) = (check.mode, check.probe.as_deref()) else {
+                continue;
+            };
+            for (path, _, node) in &at {
+                let html = rendered.entry(path.clone()).or_insert_with(|| {
+                    render::source(
+                        &kernel,
+                        &format!("urn:iki:ui:html:screen:{screen}:node:{path}"),
+                        &[],
+                    )
+                    .unwrap()
+                });
+                match verify(probe, check.argument.as_deref(), node, html, &sheets) {
+                    Ok(()) => {
+                        verified += 1;
+                        report.push(format!("ok {kind} html {under} {n} ({probe}) at {path}"));
+                    }
+                    Err(e) => failures.push(format!(
+                        "FAILED {kind} html {under} {n} ({probe}) at {path}: {e}: {}",
+                        check.statement
+                    )),
+                }
+            }
+        }
+    }
+    println!("{}", report.join("\n"));
+    println!(
+        "{verified} SEE checks verified on the debug workspace; {hinted} workspace controls drawn by layout hints not held to their kind's probes"
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(verified > 0, "nothing verified:\n{}", report.join("\n"));
 }
 
 /// The support matrix's accessibility column is each criterion's tally: per target, each kind

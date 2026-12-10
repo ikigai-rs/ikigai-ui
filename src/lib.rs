@@ -117,6 +117,8 @@ use ikigai_core::{
 
 pub mod context;
 pub mod criterion;
+pub mod debug;
+mod echo;
 pub mod element;
 pub mod form;
 pub mod html;
@@ -691,12 +693,25 @@ async fn read_palette(inv: &Invocation<'_>, name: &str) -> Result<palette::Table
 /// Configuration-free: the same doors on every call. A host binds this, a directory at
 /// [`DIR`] if it overrides anything, and [`pages`] for its own pages.
 pub fn space() -> EndpointSpace {
+    space_holding(html::Renders::default())
+}
+
+/// [`space`], its html face rendering at most `pages` live pages at once instead of
+/// 64. For tests of what a page past the bound is told (ledger #4775); not a host's knob.
+#[doc(hidden)]
+pub fn space_rendering_at_most(pages: usize) -> EndpointSpace {
+    space_holding(html::Renders::at_most(pages))
+}
+
+fn space_holding(renders: html::Renders) -> EndpointSpace {
     let mut space = artifacts(&ARTIFACTS, DIR).expect("the compiled-in artifacts are a valid set");
     for a in &screen::SOURCES {
         let file = Iri::parse(format!("{DIR}{}", a.file)).expect("a file name");
         space = space.bind(Exact::new(a.iri), artifact_endpoint(*a, file, DIR));
     }
     let space = lens::bind_screens(space);
+    // `renders`: the live models this space's pages hold while they render: its own, no
+    // other kernel's.
     space
         .bind(Exact::new(TOKENS_CSS), tokens_endpoint())
         .bind(template("urn:iki:ui:palette:{name}"), palette_endpoint())
@@ -818,6 +833,14 @@ pub fn space() -> EndpointSpace {
             lens::report_endpoint(),
         )
         .bind(
+            template(&format!("{}{{readout}}:subject:{{iri}}", lens::READOUT)),
+            lens::readout_endpoint(true),
+        )
+        .bind(
+            template(&format!("{}{{readout}}", lens::READOUT)),
+            lens::readout_endpoint(false),
+        )
+        .bind(
             template(&format!("{}{{iri}}", lens::INFERRED)),
             lens::inferred_endpoint(),
         )
@@ -873,23 +896,23 @@ pub fn space() -> EndpointSpace {
         )
         .bind(
             template("urn:iki:ui:html:screen:{screen}:node:{node}:property:{property}"),
-            html::property_endpoint(),
+            html::property_endpoint(renders.clone()),
         )
         .bind(
             template("urn:iki:ui:html:screen:{screen}:node:{node}:child"),
-            html::child_endpoint(),
+            html::child_endpoint(renders.clone()),
         )
         .bind(
             template("urn:iki:ui:html:screen:{screen}:node:{node}"),
-            html::node_endpoint(),
+            html::node_endpoint(renders.clone()),
         )
         .bind(
             template("urn:iki:ui:html:screen:{screen}:model:{node}"),
-            html::model_endpoint(),
+            html::model_endpoint(renders.clone()),
         )
         .bind(
             template("urn:iki:ui:html:screen:{screen}"),
-            html::screen_endpoint(),
+            html::screen_endpoint(renders.clone()),
         )
         .bind(
             template("urn:iki:ui:face:target:{target}:screen:{screen}"),
@@ -1796,6 +1819,7 @@ fn page_endpoint(family: String) -> AsyncFnEndpoint {
                     ),
                 });
             }
+            crate::html::refuse_reserved("name", name)?;
             let theme = page_theme(inv)?;
             let mut vars = Bindings::new();
             vars.insert("family", family.as_str());

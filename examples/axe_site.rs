@@ -56,7 +56,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .output("application/json"),
         ),
     );
-    let kernel = common::host_with(None, vec![std::sync::Arc::new(atoms)]);
+    // The kernel debugger (ledger #4775): its six panes over this host's own readouts.
+    let (debugger, debug_workspace) =
+        ikigai_ui::debug::mount("urn:person:demo", ikigai_ui::scene::EXAMPLE_GRAPH)?;
+    let kernel = common::host_with(
+        None,
+        vec![std::sync::Arc::new(atoms), std::sync::Arc::new(debugger)],
+    );
     let mut files: Vec<(String, String, Vec<u8>)> = Vec::new();
     // The assets, at the paths the shell links them by (the door's route-table entry:
     // /ui/x is urn:iki:ui:x).
@@ -132,6 +138,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let page = format!("{head}<main id=\"main\" tabindex=\"-1\">\n{body}\n</main>{tail}");
         files.push((
             "/workspace.html".to_string(),
+            common::HTML.to_string(),
+            page.into_bytes(),
+        ));
+    }
+    // The debugger's workspace, as root (every pane answers) and as a viewer without
+    // `urn:cap:kernel:inspect` (five panes say they are withheld and name the scope).
+    for (file, cap) in [
+        ("/debug.html", ikigai_core::Capability::root()),
+        (
+            "/debug-withheld.html",
+            ikigai_core::Capability::scoped(["urn:cap:uidemo:nothing"]),
+        ),
+    ] {
+        let screen = ikigai_ui::workspace::face_name(&debug_workspace, &Default::default());
+        let at = ikigai_core::Iri::parse(format!("urn:iki:ui:html:screen:{screen}"))?;
+        let body = futures::executor::block_on(kernel.issue(
+            ikigai_core::Request::new(ikigai_core::Verb::Source, at),
+            &cap,
+        ))?;
+        let body = String::from_utf8(body.bytes)?;
+        let head = head.replace(
+            "</head>",
+            "<link rel=\"stylesheet\" href=\"/ui/base.css\"></head>",
+        );
+        let page = format!("{head}<main id=\"main\" tabindex=\"-1\">\n{body}\n</main>{tail}");
+        files.push((
+            file.to_string(),
             common::HTML.to_string(),
             page.into_bytes(),
         ));

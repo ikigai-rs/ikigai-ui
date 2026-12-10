@@ -1,0 +1,24 @@
+{
+  "label": "Kernel debugger",
+  "layout": {"split": "row", "children": [
+    {"share": 250, "pane": "space"},
+    {"share": 400, "split": "column", "children": [
+      {"share": 340, "pane": "action"},
+      {"share": 330, "pane": "catalog"},
+      {"share": 330, "pane": "cache"}
+    ]},
+    {"share": 350, "split": "column", "children": [
+      {"share": 500, "pane": "explain"},
+      {"share": 500, "pane": "dependent"}
+    ]}
+  ]},
+  "panes": {
+    "space": {"label": "Spaces", "content": "lens:kernel-space:resource:urn:kernel:topology"},
+    "action": {"label": "Actions", "content": "lens:kernel-action:resource:urn:kernel:actions", "follows": "name", "emits": "name"},
+    "catalog": {"label": "Catalog", "content": "lens:kernel-catalog:resource:urn:kernel:catalog", "follows": "name", "emits": "name"},
+    "cache": {"label": "Cache", "content": "lens:kernel-cache:resource:urn:kernel:cache", "follows": "name", "emits": "name"},
+    "explain": {"label": "Explain", "content": "lens:kernel-explain:resource:{name}", "follows": "name"},
+    "dependent": {"label": "Dependents", "content": "lens:kernel-dependent:resource:{name}", "follows": "name", "emits": "name"}
+  },
+  "selection": {"name": "urn:kernel:actions"}
+}

@@ -1089,6 +1089,10 @@ pub(crate) fn screen_endpoint(id: &'static str, binding: bool) -> AsyncFnEndpoin
         // Synchronous work out of line, as in [`compile`]: this body is one frame of every
         // level of a chain of screens.
         Box::pin(async move {
+            // `render-…` is the html face's, for the pages it is rendering (ledger #4775).
+            if let Some(name) = inv.bindings.get("screen") {
+                crate::html::refuse_reserved("screen", name)?;
+            }
             if inv.request.verb == Verb::Exists {
                 return source_exists(inv).await;
             }

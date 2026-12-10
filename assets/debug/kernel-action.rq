@@ -1,0 +1,11 @@
+# Each door the caller's capability may invoke, and with which verb. A door with a fixed name
+# links to its generated view and form; a template door is shown as its template.
+PREFIX ik: <https://ikigai-rs.dev/ns#>
+SELECT ?focus ?door ?verb WHERE {
+  GRAPH <urn:iki:ui:lens:readout:name:actions> {
+    ?match a ik:ActionMatch ; ik:verb ?verb .
+    OPTIONAL { ?match ik:endpoint ?endpoint }
+    OPTIONAL { ?match ik:template ?template }
+    BIND(COALESCE(?endpoint, ?template) AS ?door)
+  }
+} ORDER BY ?verb STR(?door)

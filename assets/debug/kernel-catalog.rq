@@ -1,0 +1,14 @@
+# Each endpoint: its id, its title, and a door that opens its generated view.
+PREFIX ik: <https://ikigai-rs.dev/ns#>
+SELECT ?focus ?endpoint (SAMPLE(?t) AS ?title) (SAMPLE(?d) AS ?door) WHERE {
+  GRAPH <urn:iki:ui:lens:readout:name:catalog> {
+    ?e a ik:Endpoint ; ik:id ?endpoint .
+    OPTIONAL { ?e ik:title ?t }
+  }
+  # The door is joined only through the endpoint's own contract: an endpoint with none has no
+  # door, never one of another endpoint's.
+  OPTIONAL {
+    GRAPH <urn:iki:ui:lens:readout:name:catalog> { ?e ik:action ?contract }
+    GRAPH <urn:iki:ui:lens:readout:name:actions> { ?match ik:contract ?contract ; ik:endpoint ?d }
+  }
+} GROUP BY ?focus ?endpoint ORDER BY ?endpoint

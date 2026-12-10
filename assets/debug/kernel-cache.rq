@@ -1,0 +1,10 @@
+# Each cache entry under each name it hangs from (a dependency), with its state in words.
+PREFIX ik: <https://ikigai-rs.dev/ns#>
+SELECT ?focus ?group ?item ?label WHERE {
+  GRAPH <urn:iki:ui:lens:readout:name:cache> {
+    ?entry a ik:CacheEntry ; ik:resolvedFrom ?item ; ik:entryState ?state ;
+           ik:mediaType ?type ; ik:hangsFrom ?thread .
+  }
+  BIND(STRAFTER(STR(?thread), "urn:ikigai:thread:") AS ?group)
+  BIND(CONCAT(STR(?item), " (", ?state, ", ", ?type, ")") AS ?label)
+} ORDER BY ?group STR(?item)
