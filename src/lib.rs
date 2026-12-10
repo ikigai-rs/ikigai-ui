@@ -118,6 +118,7 @@ use ikigai_core::{
 pub mod context;
 pub mod criterion;
 pub mod debug;
+mod echo;
 pub mod element;
 pub mod form;
 pub mod html;

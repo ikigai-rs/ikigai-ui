@@ -42,6 +42,7 @@ use ikigai_core::{
     InvokeFuture, Iri, ReprType, Representation, Request, Verb,
 };
 
+use crate::echo::echo;
 use crate::model::{self, Node, Value};
 
 /// A kind's template is this plus the kind's name.
@@ -557,12 +558,7 @@ pub(crate) fn refuse_reserved(argument: &str, name: &str) -> Result<(), Error> {
 }
 
 fn reserved(argument: &str, name: &str) -> Error {
-    let shown: String = name.chars().take(64).collect();
-    let shown = if shown.len() < name.len() {
-        format!("{shown}…")
-    } else {
-        shown
-    };
+    let shown = echo(name);
     Error::InvalidArgument {
         name: argument.into(),
         detail: format!(
@@ -1643,6 +1639,24 @@ mod held {
             .hold(page(), &Capability::root())
             .expect("room to hold");
         assert!(child(&kernel(&theirs), &rendering.name, &Capability::root()).is_err());
+    }
+
+    /// The review of 77b5b2e: the reserved-name refusal repeated a name bounded but not
+    /// escaped. U+202E (RIGHT-TO-LEFT OVERRIDE) is escaped, and a long name bounded.
+    #[test]
+    fn the_reserved_refusal_escapes_and_bounds_the_name() {
+        let e = refuse_reserved("screen", "render-\u{202e}x")
+            .expect_err("reserved")
+            .to_string();
+        assert!(!e.contains('\u{202e}'), "{e:?}");
+        assert!(e.contains("`render-\\u{202e}x`: a name beginning"), "{e}");
+        let long = format!("render-{}", "b".repeat(20_000));
+        let e = refuse_reserved("screen", &long)
+            .expect_err("reserved")
+            .to_string();
+        let shown = e.split('`').nth(3).unwrap();
+        assert_eq!(shown.chars().count(), crate::echo::ECHO + 1, "{shown}");
+        assert!(shown.ends_with('…'));
     }
 
     /// The review of 9a818e6: `render-0` was a legal screen name, so a screen truly named so

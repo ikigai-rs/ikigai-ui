@@ -132,6 +132,7 @@ use serde_json::{json, Value as Json};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::context;
+use crate::echo::echo;
 use crate::model::{self, Node};
 
 /// A lens, by name.
@@ -496,7 +497,7 @@ fn refuse(name: &str, detail: impl std::fmt::Display) -> Error {
 }
 
 fn iri(s: &str) -> Result<Iri, Error> {
-    Iri::parse(s).map_err(|e| refuse("iri", format!("`{s}` is not an IRI: {e}")))
+    Iri::parse(s).map_err(|e| refuse("iri", format!("`{}` is not an IRI: {e}", echo(s))))
 }
 
 impl Lens {
@@ -1618,29 +1619,13 @@ async fn result(
     }
 }
 
-/// The most characters of a refused graph name a refusal repeats.
-const ECHO: usize = 120;
-
 /// The refusal of a graph name holding a comma, which `urn:sparql:*` would read as two graphs.
-/// The name is repeated at most [`ECHO`] characters long, each control character escaped.
+/// The name is repeated as [`echo`] repeats it: bounded and escaped.
 fn comma_refusal(legend: &str, g: &str) -> Option<Error> {
     if !g.contains(',') {
         return None;
     }
-    let mut shown: String = g
-        .chars()
-        .take(ECHO)
-        .flat_map(|c| {
-            if c.is_control() {
-                c.escape_default().collect::<Vec<_>>()
-            } else {
-                vec![c]
-            }
-        })
-        .collect();
-    if g.chars().nth(ECHO).is_some() {
-        shown.push('…');
-    }
+    let shown = echo(g);
     Some(refuse(
         "graph",
         format!(
@@ -3441,8 +3426,33 @@ mod tests {
         );
     }
 
+    /// Ledger #4775, review of 77b5b2e: U+202E (RIGHT-TO-LEFT OVERRIDE) is a format
+    /// character, not a control one, and passes `iri`; each refusal escapes it.
+    #[test]
+    fn the_refusals_escape_a_right_to_left_override() {
+        let e = comma_refusal("L", "urn:a,\u{202e}x").unwrap().to_string();
+        assert!(!e.contains('\u{202e}'), "{e:?}");
+        assert!(e.contains("`urn:a,\\u{202e}x`"), "{e}");
+        let e = iri("urn:a\u{202e} x").expect_err("a space").to_string();
+        assert!(!e.contains('\u{202e}'), "{e:?}");
+        assert!(e.contains("`urn:a\\u{202e} x` is not an IRI"), "{e}");
+    }
+
+    /// Ledger #4775, review of 77b5b2e: `iri`'s refusal repeated a 20,000-character name
+    /// whole. It is bounded as the other refusals are.
+    #[test]
+    fn the_iri_refusal_echoes_a_bounded_name() {
+        let long = format!("urn:a {}", "b".repeat(20_000));
+        let e = iri(&long).expect_err("a space").to_string();
+        let shown = e.split('`').nth(3).unwrap();
+        assert_eq!(shown.chars().count(), crate::echo::ECHO + 1, "{shown}");
+        assert!(shown.ends_with('…'));
+        assert!(e.len() < 1_000, "{} bytes", e.len());
+    }
+
     #[test]
     fn the_separator_refusal_echoes_a_bounded_escaped_name() {
+        use crate::echo::ECHO;
         let long = format!("urn:a,{}", "b".repeat(500));
         let e = comma_refusal("L", &long).unwrap().to_string();
         let shown = e.split('`').nth(3).unwrap();
