@@ -497,7 +497,13 @@ fn refuse(name: &str, detail: impl std::fmt::Display) -> Error {
 }
 
 fn iri(s: &str) -> Result<Iri, Error> {
-    Iri::parse(s).map_err(|e| refuse("iri", format!("`{}` is not an IRI: {e}", echo(s))))
+    // The parser's message repeats the code point it stopped at, so it is escaped too.
+    Iri::parse(s).map_err(|e| {
+        refuse(
+            "iri",
+            format!("`{}` is not an IRI: {}", echo(s), echo(&e.to_string())),
+        )
+    })
 }
 
 impl Lens {
@@ -3433,9 +3439,38 @@ mod tests {
         let e = comma_refusal("L", "urn:a,\u{202e}x").unwrap().to_string();
         assert!(!e.contains('\u{202e}'), "{e:?}");
         assert!(e.contains("`urn:a,\\u{202e}x`"), "{e}");
+        for c in ['\u{2028}', '\u{2029}'] {
+            let e = comma_refusal("L", &format!("urn:a,{c}x"))
+                .unwrap()
+                .to_string();
+            assert!(!e.contains(c), "{:x}: {e:?}", c as u32);
+        }
         let e = iri("urn:a\u{202e} x").expect_err("a space").to_string();
         assert!(!e.contains('\u{202e}'), "{e:?}");
         assert!(e.contains("`urn:a\\u{202e} x` is not an IRI"), "{e}");
+    }
+
+    /// Ledger #4775, review of add937d: the parser's own message repeated the code point it
+    /// stopped at, raw. ESC, U+009B (a C1 control) and U+E0001 (a tag character) appear in
+    /// no `iri` refusal. (U+2028 and U+2029 are legal IRI characters, so `iri` accepts them;
+    /// the refusals that repeat them are tested beside `comma_refusal` and in `echo`.)
+    #[test]
+    fn the_iri_refusal_escapes_the_parsers_message() {
+        for c in [
+            '\u{0}',
+            '\u{1b}',
+            '\u{7f}',
+            '\u{85}',
+            '\u{9b}',
+            '\u{e0001}',
+            '\u{e007f}',
+        ] {
+            let e = iri(&format!("urn:a{c}x"))
+                .expect_err("not an IRI")
+                .to_string();
+            assert!(!e.contains(c), "{:x}: {e:?}", c as u32);
+            assert!(e.contains(&format!("\\u{{{:x}}}", c as u32)), "{e}");
+        }
     }
 
     /// Ledger #4775, review of 77b5b2e: `iri`'s refusal repeated a 20,000-character name

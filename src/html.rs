@@ -1650,6 +1650,12 @@ mod held {
             .to_string();
         assert!(!e.contains('\u{202e}'), "{e:?}");
         assert!(e.contains("`render-\\u{202e}x`: a name beginning"), "{e}");
+        for c in ['\u{2028}', '\u{2029}'] {
+            let e = refuse_reserved("screen", &format!("render-{c}x"))
+                .expect_err("reserved")
+                .to_string();
+            assert!(!e.contains(c), "{:x}: {e:?}", c as u32);
+        }
         let long = format!("render-{}", "b".repeat(20_000));
         let e = refuse_reserved("screen", &long)
             .expect_err("reserved")

@@ -1,8 +1,9 @@
 //! How a refusal repeats a name it was given (ledger #4775): at most [`ECHO`] characters, then
-//! `…`, with each control character (Unicode Cc) and each format character a reader cannot see
-//! (Cf: the bidi controls U+200E, U+200F, U+202A to U+202E and U+2066 to U+2069 among them)
-//! escaped as `\u{…}`. So a refusal can neither run on for pages nor reorder or hide its own
-//! words on the screen or in a log that shows it.
+//! `…`, with each control character (Unicode Cc), each format character a reader cannot see
+//! (Cf: the bidi controls U+200E, U+200F, U+202A to U+202E and U+2066 to U+2069 among them) and
+//! the line and paragraph separators (U+2028, U+2029) escaped as `\u{…}`. So a refusal can
+//! neither run on for pages, nor split its line in a log, nor reorder or hide its own words on
+//! the screen or in a log that shows it.
 
 /// The most characters of a refused name a refusal repeats.
 pub(crate) const ECHO: usize = 120;
@@ -36,11 +37,17 @@ fn format(c: char) -> bool {
         | '\u{E0020}'..='\u{E007F}')
 }
 
+/// Whether `c` is the line or paragraph separator (U+2028, U+2029), which split a line in a
+/// log as a newline does.
+fn separator(c: char) -> bool {
+    matches!(c, '\u{2028}' | '\u{2029}')
+}
+
 /// `name` as a refusal repeats it: bounded to [`ECHO`] characters and escaped.
 pub(crate) fn echo(name: &str) -> String {
     let mut shown = String::new();
     for c in name.chars().take(ECHO) {
-        if c.is_control() || format(c) {
+        if c.is_control() || format(c) || separator(c) {
             shown.push_str(&format!("\\u{{{:x}}}", c as u32));
         } else {
             shown.push(c);
@@ -60,7 +67,7 @@ mod tests {
     fn controls_and_bidi_controls_are_escaped() {
         let bidi = [
             '\u{200E}', '\u{200F}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}',
-            '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+            '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', '\u{2028}', '\u{2029}',
         ];
         for c in bidi {
             let shown = echo(&format!("a{c}b"));
