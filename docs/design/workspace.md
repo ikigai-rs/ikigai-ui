@@ -401,6 +401,27 @@ tiling window manager. Each item below is a **requirement**, and each one names 
 equivalent. None of them changes a decision in section 8. They are how decisions 1, 3, 5, 8 and
 10 behave when the layout moves under a person's hand.
 
+### Host request transport
+
+A host may assign `window.ikigaiUiFetch` from an external script, including one loaded after
+`shell.js`. The name is specific to this UI and the window property is accessible to an ordinary
+CSP-allowed script. Each shell-owned request looks up the function anew and passes its original
+`url` and `init`. It returns a promise for a `Response` and may be async. An absent function uses
+`window.fetch` unchanged; a throw or rejection follows the existing request failure path. This
+covers the session JSON read, edit/revert/copy POSTs, the workspace rebuild read, and the
+selection HTML read. The hook must preserve the supplied `init` when forwarding, including
+`keepalive: true` for a save made while leaving. Have anything needed for async work ready
+beforehand, because work awaited during `pagehide` may not complete. A save lost this way
+has the same result as a leaving save that fails today: the server keeps the last saved layout.
+
+| Server access | Can a host add a header? | Covered by this hook? |
+|---|---|---|
+| htmx requests, including live-view refetches | Yes, with `htmx:configRequest`. | No; htmx sends them. |
+| Plain form submissions | No arbitrary headers through the native form API; a host can intercept submission and send it itself. | No. |
+| `EventSource` push stream (the shell opens this stream itself) | The native API has no arbitrary-header option. The host must provide another authentication mechanism or transport. | No. |
+| `navigator.sendBeacon` | The native API has no arbitrary-header option. The host must provide another mechanism. The shell does not call it. | No. |
+| Link navigation (including full-page fallback) | No arbitrary headers through a normal navigation. The host must use another mechanism. | No. |
+
 ### The edit: one Sink for every change
 
 Every change to the layout is **one edit**, written through one Sink on the atom:
