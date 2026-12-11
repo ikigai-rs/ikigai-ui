@@ -571,12 +571,17 @@ query at `urn:iki:ui:lens:name:{name}:query` to map a different vocabulary to
 the same renderer columns.
 
 The `answer` and `passage` lenses read the answer that ikigai-knowledge's decision
-trail returns: `urn:knowledge:trail:corpus:{c}` with `as=text/turtle`. Point a
-host's `answer` lens `graphs` at that answer and set the focus to the answer's
-IRI. Each claim is one `oa:Annotation` at `{answer}#claim-{n}`. The claim's
-sentence is the annotation's `oa:bodyValue`. Its target names the cited passage
-with `oa:hasSource`, an `oa:TextQuoteSelector`, and an `oa:TextPositionSelector`.
-The answer lists claims in `n` order. It reads three terms from the published
+trail returns with `as=text/turtle`. Each topic's answer has its own keyed IRI,
+`urn:knowledge:trail:corpus:{c}:topic:{digest}`, where `{digest}` is the hex
+BLAKE3 of the topic text (`ikigai_knowledge::trail_answer_iri`). Point a host's
+`answer` lens `graphs` at that answer, and set the focus to the keyed IRI. A
+focus of the unkeyed `urn:knowledge:trail:corpus:{c}` matches no claim, so the
+answer lens is empty and reports no error. Each claim is one `oa:Annotation` at
+`{answer}#claim-{digest}-{n}`, where `{digest}` is the claim's own digest. Focus
+the passage lens on that IRI. The claim's sentence is the annotation's
+`oa:bodyValue`. Its target names the cited passage with `oa:hasSource`, an
+`oa:TextQuoteSelector`, and an `oa:TextPositionSelector`. The answer lists claims
+in `n` order, the number after the last hyphen. It reads three terms from the published
 [`https://ikigai-rs.dev/ns/knowledge#`](https://ikigai-rs.dev/ns/knowledge)
 vocabulary on the answer's own IRI. `knowledge:abstained` makes the answer say
 that it abstains. `knowledge:removedClaims` reports how many claims the citation

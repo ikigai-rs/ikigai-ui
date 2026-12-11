@@ -2,8 +2,10 @@ PREFIX knowledge: <https://ikigai-rs.dev/ns/knowledge#>
 PREFIX oa: <http://www.w3.org/ns/oa#>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
-# ikigai-knowledge's decision-trail answer (urn:knowledge:trail:corpus:{c}, as=text/turtle):
-# one oa:Annotation per claim at {answer}#claim-{n}, its sentence the annotation's
+# ikigai-knowledge's decision-trail answer (as=text/turtle), named for its topic since ikigai-knowledge
+# edd24e5: urn:knowledge:trail:corpus:{c}:topic:{digest}, {digest} the hex BLAKE3 of the topic
+# text. ?focus is that keyed IRI. One oa:Annotation per claim at {answer}#claim-{digest}-{n}
+# ({digest} the claim's own), listed in {n} order, its sentence the annotation's
 # oa:bodyValue, its passage the target's source, quoted and positioned by its selectors. The
 # answer's own IRI carries knowledge:abstained, knowledge:removedClaims and
 # knowledge:truncated, each only when it applies.
@@ -17,7 +19,10 @@ SELECT ?focus ?claim ?statement ?annotation ?source ?document ?quote ?start ?end
     FILTER NOT EXISTS { ?focus knowledge:abstained true }
     ?annotation a oa:Annotation ; oa:bodyValue ?statement ; oa:hasTarget ?target .
     FILTER(STRSTARTS(STR(?annotation), CONCAT(STR(?focus), "#claim-")))
-    BIND(xsd:integer(STRAFTER(STR(?annotation), CONCAT(STR(?focus), "#claim-"))) AS ?order)
+    # {n} is what follows the last hyphen: #claim-{digest}-{n} from ikigai-knowledge, #claim-{n}
+    # in the examples.
+    BIND(xsd:integer(REPLACE(STRAFTER(STR(?annotation), CONCAT(STR(?focus), "#claim-")),
+                             "^.*-", "")) AS ?order)
     BIND(?annotation AS ?claim)
     ?target oa:hasSource ?source ; oa:hasSelector ?quoted, ?position .
     ?quoted a oa:TextQuoteSelector ; oa:exact ?quote .

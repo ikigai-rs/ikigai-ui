@@ -1,7 +1,8 @@
-# Copied verbatim from ikigai-knowledge's own test output at c7ce52b (PR 5, ledger #3888):
-# tests/trail.rs, a_draft_with_no_grounded_claim_abstains,
-# urn:knowledge:trail:corpus:work with topic=oxigraph and as=text/turtle.
+# Copied verbatim from ikigai-knowledge's own test output at edd24e5 (PR 19, ledger #4926):
+# tests/trail.rs, a_draft_with_no_grounded_claim_abstains, the answer
+# urn:knowledge:trail:corpus:work:topic:{digest} with topic=oxigraph and as=text/turtle,
+# {digest} the hex BLAKE3 of "oxigraph".
 @prefix knowledge: <https://ikigai-rs.dev/ns/knowledge#> .
 @prefix oa: <http://www.w3.org/ns/oa#> .
-<urn:knowledge:trail:corpus:work> knowledge:abstained true ;
+<urn:knowledge:trail:corpus:work:topic:146d67ca5190b4895fe4645efcbb31609b05b8a0a6e9fca83796e8c9f17a3c68> knowledge:abstained true ;
 	knowledge:removedClaims 2 .

@@ -1659,14 +1659,20 @@ fn a_passage_uses_the_callers_graph_and_leaves_mismatched_text_unmarked() {
         .all(|node| ikigai_ui::model::role(node).is_none()));
 }
 
-/// ikigai-knowledge's own decision trail, `urn:knowledge:trail:corpus:work` with
-/// `as=text/turtle`, as its tests answer it (ledger #3915), through the answer lens, and its
-/// first claim's passage over the ledger comment it cites.
+/// The keyed answer IRI ikigai-knowledge gives the topic `oxigraph` over the corpus `work`
+/// since edd24e5 (ledger #4926): `urn:knowledge:trail:corpus:{c}:topic:{digest}`, `{digest}`
+/// the hex BLAKE3 of the topic text.
+const KEYED_TRAIL: &str = "urn:knowledge:trail:corpus:work:topic:\
+    146d67ca5190b4895fe4645efcbb31609b05b8a0a6e9fca83796e8c9f17a3c68";
+
+/// ikigai-knowledge's own decision trail, its keyed answer for `topic=oxigraph` with
+/// `as=text/turtle`, as its tests answer it (ledger #3915, #4926), through the answer lens
+/// focused on that keyed IRI, and its first claim's passage over the ledger comment it cites.
 #[test]
 fn a_real_decision_trail_renders_through_the_answer_lens() {
     use scraper::Html;
 
-    const TRAIL: &str = "urn:knowledge:trail:corpus:work";
+    const TRAIL: &str = KEYED_TRAIL;
     let ledger = r#"
         @prefix ledger: <https://ikigai-rs.dev/ns/ledger#> .
         <urn:iki:ledger:default:comment:4a> ledger:body
@@ -1731,7 +1737,9 @@ fn a_real_decision_trail_renders_through_the_answer_lens() {
     let words = page.root_element().text().collect::<String>();
     assert!(words.contains("Brian decided to adopt oxigraph"), "{words}");
 
-    let passage = view(&kernel, "passage", &format!("{TRAIL}#claim-1"), &cap).unwrap();
+    let first_claim =
+        format!("{TRAIL}#claim-340ca50e0f665d6e2a9c829a963aff715c6284b7b65e2e7a190a3a61aca0a975-1");
+    let passage = view(&kernel, "passage", &first_claim, &cap).unwrap();
     let cited = of(&passage, "text")
         .into_iter()
         .find(|node| ikigai_ui::model::role(node) == Some("cited"))
@@ -1760,6 +1768,76 @@ fn a_real_decision_trail_renders_through_the_answer_lens() {
     );
     assert!(said(&abstained).contains("2 claims were removed"));
     assert_eq!(of(&abstained, "list").len(), 1, "no citations");
+}
+
+/// The answer lens over a keyed-subject trail (ledger #4936): focused on the keyed answer IRI it
+/// renders each claim, in its `n` order and not its claim digest's; focused on the unkeyed
+/// `urn:knowledge:trail:corpus:{c}` it renders no claim, since no claim is named under it.
+#[test]
+fn the_answer_lens_reads_the_keyed_trail_answer_in_claim_order() {
+    let real = include_str!("fixtures/knowledge-trail-work.ttl");
+    // The same answer with its two claims numbered the other way round, so the claim whose
+    // digest sorts first is the second.
+    let swapped = real
+        .replace("a975-1", "a975-#")
+        .replace("e605-2", "e605-1")
+        .replace("a975-#", "a975-2");
+    let answer = |turtle: String, focus: &str| {
+        let space = EndpointSpace::new()
+            .bind(
+                Exact::new("urn:iki:ui:lens:name:answer"),
+                fixed(
+                    "host-answer-lens",
+                    "application/json",
+                    r#"{"renderer":"answer","legend":"Decision trail","bound":30,"graphs":["urn:host:trail"]}"#
+                        .into(),
+                ),
+            )
+            .bind(
+                Exact::new("urn:host:trail"),
+                fixed("host-trail", "text/turtle", turtle),
+            );
+        let kernel = common::host_with(None, vec![Arc::new(space)]);
+        view(&kernel, "answer", focus, &Capability::root()).unwrap()
+    };
+    let claims = |n: &Node| -> Vec<String> {
+        of(n, "list")
+            .first()
+            .map(|list| list.children.iter().map(said).collect())
+            .unwrap_or_default()
+    };
+
+    let keyed = answer(real.into(), KEYED_TRAIL);
+    let got = claims(&keyed);
+    assert_eq!(got.len(), 3, "{}", said(&keyed));
+    assert!(
+        got[0].contains("Brian decided to adopt oxigraph"),
+        "{got:?}"
+    );
+    assert!(
+        got[1].contains("The migration of old graphs is still open."),
+        "{got:?}"
+    );
+    assert!(got[2].contains("3 claims were removed"), "{got:?}");
+
+    let swapped = answer(swapped, KEYED_TRAIL);
+    let got = claims(&swapped);
+    assert_eq!(got.len(), 3, "{}", said(&swapped));
+    assert!(
+        got[0].contains("The migration of old graphs is still open."),
+        "{got:?}"
+    );
+    assert!(
+        got[1].contains("Brian decided to adopt oxigraph"),
+        "{got:?}"
+    );
+
+    let unkeyed = answer(real.into(), "urn:knowledge:trail:corpus:work");
+    assert!(
+        claims(&unkeyed).iter().all(|c| !c.contains("oxigraph")),
+        "{}",
+        said(&unkeyed)
+    );
 }
 
 // The map renderer (ledger #3887): points and regions from `geo:` URIs and WKT literals, with a
