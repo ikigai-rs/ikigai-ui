@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The answer lens follows ikigai-knowledge's keyed trail answer (ledger #4936, after ikigai-knowledge edd24e5, ledger #4926). The README now names the answer `urn:knowledge:trail:corpus:{c}:topic:{digest}` (`{digest}` the hex BLAKE3 of the topic text), and says the host must focus that IRI: the unkeyed `urn:knowledge:trail:corpus:{c}` matches no claim and gives an empty answer lens with no error. The trail fixtures are ikigai-knowledge's output at edd24e5, under the keyed subject with claims at `{answer}#claim-{digest}-{n}`. Fix: `assets/lens/answer.rq` orders those claims by the `{n}` after the last hyphen; it read `{digest}-{n}` as no number and listed claims in digest order. `#claim-{n}` still orders as before.
+
 ## 0.7.1
 
 - Hosts can set `window.ikigaiUiFetch` to wrap every request made by the shell itself (ledger #4771). Without the hook, requests use `window.fetch` unchanged.
