@@ -16,6 +16,7 @@
 //! | `urn:iki:ui:view:lens:{lens}:resource:{iri}` | data | the lensed view: the legend, a radio chooser among `{iri}`'s lenses, the renderer filled with the result |
 //! | `urn:iki:ui:lens:title:lens:{lens}:resource:{iri}` | text | a lensed page's title: the legend and the resource; a family with [`crate::Pages::lenses`] serves `{base}page:lens:{lens}:resource:{iri}` in the shell, at the door's `/lens/name/{lens}/resource/{iri}` ([`html_href`]) |
 //! | `urn:iki:ui:lens:report:{graph}` | data | `{graph}`'s SHACL validation report, Turtle: `urn:shacl:validate` over `{graph}` (as Turtle, read through `urn:sparql:construct`) against `urn:iki:ui:lens:shapes:{graph}` (a host's binding), every read under the CALLER's capability; a lens joins it to the data by naming it in `graphs` (ledger #3521) |
+//! | `urn:iki:ui:lens:readout:name:{readout}`, `…:name:{readout}:subject:{iri}` | data, live | a kernel readout's Turtle face as a source a lens names in `graphs` (ledger #4775): `urn:kernel:{readout}` read `as=text/turtle`, `{iri}` passed as the one argument that readout declares (`thread` for `dependents`, `target` for `explain`), issued through the invocation so the CALLER's capability decides; never cached ([`READOUTS`]) |
 //! | `urn:iki:ui:lens:shapes:{graph}` | data (a host's) | the SHACL shapes `{graph}` is held to, Turtle |
 //! | `urn:iki:ui:lens:inferred:{graph}` | data | what OWL 2 RL derives from `{graph}` and `{graph}` does not assert: `urn:reason:inferred` over it, Turtle, under the CALLER's capability (ledger #3521) |
 //! | `urn:iki:ui:lens:name:{lens}:action:extend`, `:action:connect` | data / Sink | configured by the lens's `actions` map: a fixed graph, generated forms, the caller's narrow graph-write capability, SHACL pre-flight when shapes exist ([`actions`]) |
@@ -131,6 +132,7 @@ use serde_json::{json, Value as Json};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::context;
+use crate::echo::echo;
 use crate::model::{self, Node};
 
 /// A lens, by name.
@@ -155,6 +157,18 @@ pub const HOME: &str = "urn:iki:ui:home:resource:";
 pub const DEFAULT: &str = "graph";
 /// A graph's SHACL validation report is this plus the graph's IRI.
 pub const REPORT: &str = "urn:iki:ui:lens:report:";
+/// A kernel readout as a lens source: `{READOUT}{readout}`, or `{READOUT}{readout}:subject:{iri}`.
+pub const READOUT: &str = "urn:iki:ui:lens:readout:name:";
+/// The kernel readouts [`READOUT`] reads, each with the argument its subject is passed as (none:
+/// it takes no subject). `uncached` is not here: it has no Turtle face yet (ledger #4782).
+pub const READOUTS: [(&str, Option<&str>); 6] = [
+    ("topology", None),
+    ("catalog", None),
+    ("actions", None),
+    ("cache", None),
+    ("dependents", Some("thread")),
+    ("explain", Some("target")),
+];
 /// The shapes a graph is held to (a host's) are this plus the graph's IRI.
 pub const SHAPES: &str = "urn:iki:ui:lens:shapes:";
 /// What OWL 2 RL derives from a graph, and the graph does not assert, is this plus its IRI.
@@ -483,7 +497,13 @@ fn refuse(name: &str, detail: impl std::fmt::Display) -> Error {
 }
 
 fn iri(s: &str) -> Result<Iri, Error> {
-    Iri::parse(s).map_err(|e| refuse("iri", format!("`{s}` is not an IRI: {e}")))
+    // The parser's message repeats the code point it stopped at, so it is escaped too.
+    Iri::parse(s).map_err(|e| {
+        refuse(
+            "iri",
+            format!("`{}` is not an IRI: {}", echo(s), echo(&e.to_string())),
+        )
+    })
 }
 
 impl Lens {
@@ -1588,6 +1608,13 @@ async fn result(
     if !graphs.is_empty() {
         for g in &graphs {
             iri(g)?;
+            // urn:sparql:* splits `graph=` on a comma and on whitespace. `iri` above refuses
+            // whitespace, so a comma, legal in an IRI, is the one that reaches here: a
+            // `{focus}` holding one would add a graph of the caller's choosing to the lens's
+            // own. A graph name holding one is refused, never joined.
+            if let Some(e) = comma_refusal(&lens.legend, g) {
+                return Err(e);
+            }
         }
         request = request.with_arg("graph", ArgRef::Inline(graphs.join(" ").into_bytes()));
     }
@@ -1596,6 +1623,22 @@ async fn result(
         Some(scopes) => inv.issue_attenuated(request, scopes).await,
         None => inv.issue(request).await,
     }
+}
+
+/// The refusal of a graph name holding a comma, which `urn:sparql:*` would read as two graphs.
+/// The name is repeated as [`echo`] repeats it: bounded and escaped.
+fn comma_refusal(legend: &str, g: &str) -> Option<Error> {
+    if !g.contains(',') {
+        return None;
+    }
+    let shown = echo(g);
+    Some(refuse(
+        "graph",
+        format!(
+            "{legend}: the graph `{shown}` holds a comma, which separates graphs in a \
+             `graph=` list, so this lens cannot read it as one graph."
+        ),
+    ))
 }
 
 /// The graphs `lens` reads for `resource`, `{focus}` filled, narrowed by `context`'s corpus.
@@ -2166,10 +2209,7 @@ pub async fn lensed(
                     expand_marked(&template, &fill, &marks)?
                 }
             }
-            Err(Error::Denied(_)) => words_node(format!(
-                "{}: withheld. You may not read what this lens reads for {resource}.",
-                lens.legend
-            )),
+            Err(Error::Denied(d)) => words_node(withheld(&lens.legend, resource, &d)),
             Err(e) => return Err(e),
         },
     };
@@ -3042,6 +3082,92 @@ pub(crate) fn report_endpoint() -> AsyncFnEndpoint {
     )
 }
 
+/// What a lensed view says when the caller may not read what the lens reads: the scopes the
+/// denial names, when it names any.
+/// The denial's scopes when it lists them, else its own words (the kernel's say which scope the
+/// capability does not grant).
+fn withheld(legend: &str, resource: &str, denial: &ikigai_core::Denial) -> String {
+    let mut words =
+        format!("{legend}: withheld. You may not read what this lens reads for {resource}.");
+    let scopes = denial.scopes();
+    if !scopes.is_empty() {
+        let s = if scopes.len() == 1 { "" } else { "s" };
+        words.push_str(&format!(" It needs the scope{s} {}.", scopes.join(", ")));
+    } else if denial.message().contains("urn:cap:") {
+        words.push_str(&format!(" The kernel says: {}.", denial.message()));
+    }
+    words
+}
+
+/// `urn:iki:ui:lens:readout:name:{readout}[:subject:{iri}]`: a kernel readout's Turtle face, live.
+/// `subject`: the door with `:subject:{iri}` (its own id, so each door's contract is its own).
+pub(crate) fn readout_endpoint(subject: bool) -> AsyncFnEndpoint {
+    let id = if subject {
+        "ui-lens-readout-subject"
+    } else {
+        "ui-lens-readout"
+    };
+    let description = Description::new(id).input(
+        ikigai_core::ArgSpec::new("readout")
+            .summary("the kernel readout: topology, catalog, actions, cache, dependents or explain")
+            .class("http://www.w3.org/2001/XMLSchema#string")
+            .binding()
+            .example(if subject { "explain" } else { "cache" }),
+    );
+    let description = if subject {
+        description.input(
+            ikigai_core::ArgSpec::new("iri")
+                .summary("the subject, passed as `thread` to dependents and `target` to explain")
+                .class("http://www.w3.org/2001/XMLSchema#anyURI")
+                .binding()
+                .example("urn:kernel:actions"),
+        )
+    } else {
+        description
+    };
+    AsyncFnEndpoint::new(id, |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+        Box::pin(async move {
+            let name = inv.bindings.get("readout").unwrap_or_default().to_string();
+            let subject = inv.bindings.get("iri").map(str::to_string);
+            let (op, argument) = READOUTS
+                .iter()
+                .find(|(op, _)| *op == name)
+                .ok_or_else(|| {
+                    refuse("readout", format!("`{name}` is not a kernel readout a lens reads"))
+                })?;
+            let mut request = Request::new(Verb::Source, iri(&format!("urn:kernel:{op}"))?)
+                .with_arg("as", ArgRef::Inline(b"text/turtle".to_vec()));
+            match (argument, subject) {
+                (Some(arg), Some(s)) => {
+                    iri(&s)?;
+                    request = request.with_arg(*arg, ArgRef::Inline(s.into_bytes()));
+                }
+                (None, None) => {}
+                (Some(arg), None) => {
+                    return Err(refuse(
+                        "iri",
+                        format!("urn:kernel:{op} needs a subject, passed as `{arg}`"),
+                    ))
+                }
+                (None, Some(_)) => {
+                    return Err(refuse("iri", format!("urn:kernel:{op} takes no subject")))
+                }
+            }
+            // Through the invocation: the caller's capability decides, and a denial is the
+            // lens's withheld sentence, naming the scope. Live: never a cached composite.
+            let rep = inv.issue(request).await?;
+            Ok(rep.with_expiry(ikigai_core::Expiry::Always))
+        })
+    })
+    .with_description(
+        description
+            .title("A kernel readout as a lens source")
+            .summary("urn:kernel:{readout} as Turtle, with the subject passed as the argument the readout declares, read under the caller's capability and never cached.")
+            .verb(Verb::Source)
+            .output("text/turtle"),
+    )
+}
+
 /// `urn:iki:ui:lens:inferred:{iri}`: what OWL 2 RL derives from `{iri}` and it does not assert.
 pub(crate) fn inferred_endpoint() -> AsyncFnEndpoint {
     AsyncFnEndpoint::new("ui-lens-inferred", |inv: &Invocation<'_>| -> InvokeFuture<'_> {
@@ -3098,11 +3224,14 @@ pub(crate) fn view_endpoint() -> AsyncFnEndpoint {
     )
 }
 
-fn fixed(id: &str, title: &str, media: &'static str, bytes: &'static str) -> FnEndpoint {
-    FnEndpoint::new(id, move |_: &Invocation<'_>| {
-        Ok(data(bytes.as_bytes().to_vec(), media))
-    })
-    .with_description(
+pub(crate) fn fixed(
+    id: &str,
+    title: &str,
+    media: &'static str,
+    bytes: impl Into<Vec<u8>>,
+) -> FnEndpoint {
+    let bytes: Vec<u8> = bytes.into();
+    FnEndpoint::new(id, move |_: &Invocation<'_>| Ok(data(bytes.clone(), media))).with_description(
         Description::new(id)
             .title(title)
             .summary(title)
@@ -3111,7 +3240,7 @@ fn fixed(id: &str, title: &str, media: &'static str, bytes: &'static str) -> FnE
     )
 }
 
-fn bind_lens(
+pub(crate) fn bind_lens(
     space: EndpointSpace,
     name: &str,
     lens: &'static str,
@@ -3284,7 +3413,125 @@ fn knowledge_examples(mut space: EndpointSpace) -> EndpointSpace {
 
 #[cfg(test)]
 mod tests {
+
+    /// Ledger #4775: of the separators `urn:sparql:*` splits `graph=` on, only the comma is
+    /// legal in an IRI. Space, tab and newline are refused as "not an IRI" before the
+    /// separator check, so that check names the comma alone.
+    #[test]
+    fn only_a_comma_reaches_the_separator_refusal() {
+        for g in ["urn:a urn:b", "urn:a\turn:b", "urn:a\nurn:b"] {
+            let e = iri(g).expect_err(g).to_string();
+            assert!(e.contains("is not an IRI"), "{g:?}: {e}");
+        }
+        assert!(iri("urn:a,urn:b").is_ok(), "a comma is legal in an IRI");
+        assert!(comma_refusal("L", "urn:a").is_none());
+        assert_eq!(
+            comma_refusal("L", "urn:a,urn:b").unwrap().to_string(),
+            "invalid argument `graph`: L: the graph `urn:a,urn:b` holds a comma, which \
+             separates graphs in a `graph=` list, so this lens cannot read it as one graph."
+        );
+    }
+
+    /// Ledger #4775, review of 77b5b2e: U+202E (RIGHT-TO-LEFT OVERRIDE) is a format
+    /// character, not a control one, and passes `iri`; each refusal escapes it.
+    #[test]
+    fn the_refusals_escape_a_right_to_left_override() {
+        let e = comma_refusal("L", "urn:a,\u{202e}x").unwrap().to_string();
+        assert!(!e.contains('\u{202e}'), "{e:?}");
+        assert!(e.contains("`urn:a,\\u{202e}x`"), "{e}");
+        for c in ['\u{2028}', '\u{2029}'] {
+            let e = comma_refusal("L", &format!("urn:a,{c}x"))
+                .unwrap()
+                .to_string();
+            assert!(!e.contains(c), "{:x}: {e:?}", c as u32);
+        }
+        let e = iri("urn:a\u{202e} x").expect_err("a space").to_string();
+        assert!(!e.contains('\u{202e}'), "{e:?}");
+        assert!(e.contains("`urn:a\\u{202e} x` is not an IRI"), "{e}");
+    }
+
+    /// Ledger #4775, review of add937d: the parser's own message repeated the code point it
+    /// stopped at, raw. ESC, U+009B (a C1 control) and U+E0001 (a tag character) appear in
+    /// no `iri` refusal. (U+2028 and U+2029 are legal IRI characters, so `iri` accepts them;
+    /// the refusals that repeat them are tested beside `comma_refusal` and in `echo`.)
+    #[test]
+    fn the_iri_refusal_escapes_the_parsers_message() {
+        for c in [
+            '\u{0}',
+            '\u{1b}',
+            '\u{7f}',
+            '\u{85}',
+            '\u{9b}',
+            '\u{e0001}',
+            '\u{e007f}',
+        ] {
+            let e = iri(&format!("urn:a{c}x"))
+                .expect_err("not an IRI")
+                .to_string();
+            assert!(!e.contains(c), "{:x}: {e:?}", c as u32);
+            assert!(e.contains(&format!("\\u{{{:x}}}", c as u32)), "{e}");
+        }
+    }
+
+    /// Ledger #4775, review of 77b5b2e: `iri`'s refusal repeated a 20,000-character name
+    /// whole. It is bounded as the other refusals are.
+    #[test]
+    fn the_iri_refusal_echoes_a_bounded_name() {
+        let long = format!("urn:a {}", "b".repeat(20_000));
+        let e = iri(&long).expect_err("a space").to_string();
+        let shown = e.split('`').nth(3).unwrap();
+        assert_eq!(shown.chars().count(), crate::echo::ECHO + 1, "{shown}");
+        assert!(shown.ends_with('…'));
+        assert!(e.len() < 1_000, "{} bytes", e.len());
+    }
+
+    #[test]
+    fn the_separator_refusal_echoes_a_bounded_escaped_name() {
+        use crate::echo::ECHO;
+        let long = format!("urn:a,{}", "b".repeat(500));
+        let e = comma_refusal("L", &long).unwrap().to_string();
+        let shown = e.split('`').nth(3).unwrap();
+        assert_eq!(shown.chars().count(), ECHO + 1, "{shown}");
+        assert!(shown.ends_with('…'));
+        let e = comma_refusal("L", "urn:a,\u{1b}[2J\u{7}")
+            .unwrap()
+            .to_string();
+        assert!(e.contains("urn:a,\\u{1b}[2J\\u{7}"), "{e}");
+        assert!(!e.chars().any(|c| c.is_control()), "{e:?}");
+    }
     use super::*;
+
+    /// A denial that lists the scopes the caller lacked is said with them (ledger #4775); one
+    /// that does not, with the kernel's own words when they name a scope, else with neither.
+    #[test]
+    fn withheld_says_the_scopes_a_denial_lists() {
+        let listed = ikigai_core::Denial::lacking(
+            "refused",
+            vec!["urn:cap:a".to_string(), "urn:cap:b".to_string()],
+        );
+        assert_eq!(
+            withheld("Lens", "urn:r", &listed),
+            "Lens: withheld. You may not read what this lens reads for urn:r. It needs the \
+             scopes urn:cap:a, urn:cap:b."
+        );
+        let one = ikigai_core::Denial::lacking("refused", vec!["urn:cap:a".to_string()]);
+        assert_eq!(
+            withheld("Lens", "urn:r", &one),
+            "Lens: withheld. You may not read what this lens reads for urn:r. It needs the \
+             scope urn:cap:a."
+        );
+        let said = ikigai_core::Denial::from("capability does not grant `urn:cap:kernel:inspect`");
+        assert_eq!(
+            withheld("Lens", "urn:r", &said),
+            "Lens: withheld. You may not read what this lens reads for urn:r. The kernel says: \
+             capability does not grant `urn:cap:kernel:inspect`."
+        );
+        let bare = ikigai_core::Denial::from("no");
+        assert_eq!(
+            withheld("Lens", "urn:r", &bare),
+            "Lens: withheld. You may not read what this lens reads for urn:r."
+        );
+    }
 
     #[test]
     fn a_lens_query_is_read_only() {

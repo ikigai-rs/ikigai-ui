@@ -200,7 +200,33 @@ fn conforms() {
             Fixture::new("ui-lens-inferred", Verb::Source)
                 .binding("iri", ikigai_ui::lens::EXAMPLE_LOG),
         )
-        .namespace("urn:iki:ui:example:graph:log:");
+        // A kernel readout as a lens source (ledger #4775): explain, about a kernel name. It is
+        // live: each read issues the readout again. Its gate is the readout's own (inspect for all but actions), not one scope.
+        .fixture(Fixture::new("ui-lens-readout", Verb::Source).binding("readout", "cache"))
+        .fixture(
+            Fixture::new("ui-lens-readout-subject", Verb::Source)
+                .binding("readout", "explain")
+                .binding("iri", "urn:kernel:actions"),
+        )
+        .live("ui-lens-readout")
+        .live("ui-lens-readout-subject");
+    for id in ["ui-lens-readout", "ui-lens-readout-subject"] {
+        suite = suite.opt_out_check(
+            id,
+            Check::Enforced,
+            "It reads urn:kernel:{readout} through the invocation, so it inherits that \
+             readout's gate (urn:cap:kernel:inspect for all but actions): no single static \
+             scope describes every readout. tests/debug.rs proves a caller without inspect \
+             is refused for the cache and answered for actions.",
+        );
+        suite = suite.opt_out_check(
+            id,
+            Check::Bodies,
+            "A kernel readout is live and never cached (ledger #4775): two reads may differ, so \
+             method agreement cannot be established by comparing them.",
+        );
+    }
+    suite = suite.namespace("urn:iki:ui:example:graph:log:");
     for id in ["reason-closure", "reason-inferred"] {
         suite = suite.opt_out_check(
             id,
