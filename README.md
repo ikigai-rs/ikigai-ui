@@ -680,6 +680,11 @@ Two of those decisions stand as amended on 2026-11-01 (ledger #2133, carried out
   carries `}` or `;`, a value that is not a color or a pair below its floor refuses the stylesheet,
   naming why (ledger #3529). The native face reads the same table.
 
+### Design notes
+
+- The [ui-config design](docs/design/ui-config.md) describes how a host can ship, select and trust
+  named arrangements of screens, slots, lenses, flows and setting defaults.
+
 ## License
 
 MIT OR Apache-2.0. htmx is 0BSD (`vendor/htmx-2.0.4.LICENSE`).
