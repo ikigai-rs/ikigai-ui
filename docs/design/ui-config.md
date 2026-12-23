@@ -1,7 +1,9 @@
 # Design: ui-configs
 
-Status: **decided 2026-12-22; not built.** This is a design document. It changes
-no code.
+Status: **decided 2026-12-22; partly built.** This is a design document. The
+setting stack of section 2 and a person's preferences are built (`setting::Stack`,
+`preference`, ledger #5203); the ui-config resource itself, its slots, flows and
+trust are not.
 
 A **ui-config** is a named arrangement of screens, slots, lenses, flows and setting
 defaults. A host ships one or more, one of them the default. A host that allows it
@@ -20,7 +22,7 @@ where wanted.
 |---|---|---|
 | Screens | Outline, s-expression and Lisp screens compile to the model (`src/lib.rs:29-32`). Forms come from a resource's contract (`src/form.rs:4-7`). Generated views read its contract, data and shapes (`src/view.rs:11-18`). Lenses render query results with named templates (`src/lens.rs:1-2`). | Nothing names the set of screens a host presents. |
 | Directory | `urn:iki:ui:dir:{path}` replaces a shipped artifact per name (`src/lib.rs:49-53`). | It cannot add a name (`src/lib.rs:61-62`). |
-| Settings | A host-built screen space answers `urn:iki:ui:setting:name:{target,theme,locale,density,viewer}` ahead of root defaults (`src/setting.rs:1-11`, `src/setting.rs:28-40`). | The full order in section 2 is not defined. A person's preference has no name. |
+| Settings | A host-built screen space answers `urn:iki:ui:setting:name:{name}` ahead of root defaults for `target`, `theme`, `locale`, `density`, `viewer` and the accessibility settings `motion`, `text-scale`, `spacing`, `target-size`, contrast being asked for through the theme (`high-contrast`) (`src/setting.rs:1-14`, `src/setting.rs:41-64`). | The order of section 2 is implemented (`setting::Stack`, `src/setting.rs:304`), with the ui-config's place in it still empty, and a host can pin a setting; neither a pin nor a request value overrides a person's accessibility value (`setting::is_accessibility`, section 2). A person's preferences are one resource, `urn:iki:ui:preference:person:{p}`, its pairs in the body (`src/preference.rs:38`, `src/preference.rs:338`). The demo host binds it and its preferences screen (`/page/preferences`), but no host injects a stack into its faces yet, and no face reads an accessibility setting: only their defaults hold. |
 | Workspace | Panes saved per person (`src/workspace.rs:1-8`) and a composed `addable` list (`src/workspace.rs:2824-2831`). | It is one person's layout, not what a host ships. |
 | Slots | Designed (a visual space with named slots and contributions under the narrower of two capabilities). | Not built. |
 | Trust | None in this crate for supplied configs. | Signed artifacts were "later". |
@@ -36,7 +38,7 @@ where wanted.
 | a config's own screen | `urn:iki:ui:config:name:{c}:screen:name:{s}` | composition | never a host name |
 | source | `urn:iki:ui:config:source:name:{s}` | data | where, which trust set, refresh |
 | active config | `urn:iki:ui:setting:name:config` | setting | resolved through the stack in section 2 |
-| a person's preference | `urn:iki:ui:preference:person:{p}:name:{setting}` | **ATOM** | written by Sink, in the personal space |
+| a person's preferences | `urn:iki:ui:preference:person:{p}` | **resource** | one per person, the `(setting, value)` pairs in its body, written whole by Sink (decided 2026-12-23: ikigai-ui PR 119, decision 12) |
 | profile | `urn:iki:ui:profile:name:{profile}` | list of names | a named set of setting values |
 | inventory | `urn:iki:ui:inventory` | composition | what a config here may use, under the caller's capability |
 | flow | `urn:iki:ui:flow:name:{f}` | data | ordered steps, each with a gate |
@@ -44,7 +46,7 @@ where wanted.
 | flow draft | `urn:iki:ui:flow:name:{f}:draft:person:{p}` | **ATOM** | only for a wizard with unsaved answers |
 | preview | `urn:iki:ui:config:name:{c}:preview:grant:{set}` | composition | the config under a named grant set |
 
-Two atoms. Everything a person sees is composed.
+One atom, and one resource per person for their preferences. Everything a person sees is composed.
 
 Code that cannot be a composition: the model-to-outline compiler, the signature
 check, and the builder libraries for TypeScript and Python (which live in their
@@ -55,7 +57,18 @@ own repositories).
 - **The setting stack.** A setting resolves through, in order: the host's
   default, the operator's configuration, the active ui-config's defaults, the
   person's preference, an explicit value at the point of use. The last present
-  wins. A host can pin a setting.
+  wins, with one exception. A host can pin a setting.
+- **A person's accessibility value is theirs.** For the accessibility settings
+  (`motion`, `text-scale`, `spacing`, `target-size`, and `theme`, which carries
+  contrast), neither a host's pin NOR an explicit value at the point of use
+  overrides a value the person stated: a pair in their stored preferences
+  (`auto` included) or the value of the profile they chose. A pin or a
+  point-of-use value fills such a setting only where the person stated none.
+  This departs from this section's first rule (the last present wins) by the
+  owner's decision of 2026-12-23 (ikigai-ui PR 119, decision 16). Any other
+  pinned setting ignores every source after the host's, and any other setting
+  follows the point-of-use value (`setting::Stack::resolve`;
+  `setting::request_space` binds no accessibility setting the person stated).
 - **The config's corridor.** A supplied config composes inside a region confined
   to the names it declares (`src/region.rs:1-18`). It declares no authority, so
   it holds none.
@@ -127,15 +140,18 @@ caller must hold, or a condition on a resource.
 
 ## 7. Accessibility
 
-- Needs that are VALUES (text scale, spacing, contrast, motion, target size,
-  verbosity, timing) are settings, gathered into profiles, honored by every
-  ui-config through the setting stack.
+- Needs that are VALUES (text scale, spacing, motion, target size, verbosity,
+  timing) are settings, gathered into profiles, honored by every ui-config
+  through the setting stack. Contrast is asked for through the theme
+  (`high-contrast`; decided 2026-12-23: ikigai-ui PR 119, decision 3), not a
+  setting of its own.
 - Needs that change STRUCTURE (a simplified arrangement, a focus arrangement, a
   linear one) are alternate ui-configs a host ships beside its default.
 - A person's profile belongs to them. It is readable and writable only by them,
   never written to a log, and never required in order to use a host.
-- On the HTML face, the browser's stated preferences (reduced motion, contrast,
-  forced colors, color scheme) give the defaults of the matching settings.
+- On the HTML face, the browser's stated preferences (reduced motion, forced
+  colors, color scheme) give the defaults of the matching settings, and
+  `prefers-contrast: more` selects the high-contrast theme under `auto`.
 - Each profile is a column in the support matrix, with Pass, Fail or Blocked and
   its evidence.
 - The native (GPUI) face exposes no accessibility tree today

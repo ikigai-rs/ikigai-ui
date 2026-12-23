@@ -24,7 +24,11 @@
 //    sentence is said there too (politely, visually hidden, since the note is on screen),
 //    prefixed with the control's accessible name. A request clears #status, except one made by
 //    an element inside [data-ui-quiet]: badges, watchers and polls retry on their own, so their
-//    requests and their failures are never messages.
+//    requests and their failures are never messages. A form whose Sink answers a sentence
+//    marked [data-ui-said][data-ui-keep] (a person's preferences, ledger #5203) is swapped for
+//    its re-rendered self, the form of the same id read again from the page, so it shows what
+//    is stored now; focus returns to the same control (by its place among the form's controls,
+//    as a button has no id), and #status then says the sentence once, politely.
 // 4. Focus after a swap (D13). A swap into #main moves focus to its first heading (or #main); a
 //    swap that took the focused element gives focus to the element with the same id in the new
 //    content, else to the swapped region, so a swap never leaves focus on <body> after taking it.
@@ -447,6 +451,40 @@
     if (d.target && d.target.removeAttribute) d.target.removeAttribute("aria-busy");
     var s = d.xhr && bySession.get(d.xhr);
     if (s && d.successful && sessions.indexOf(s) >= 0) endSession(s);
+  });
+
+  // A form whose Sink answers one sentence marked [data-ui-said][data-ui-keep] (a person's
+  // preferences, ledger #5203) is not swapped for the sentence: it is swapped for its
+  // re-rendered self, the element of the same id read again from this page's address, so it
+  // shows what is stored now (a cleared choice back at "No preference", a profile's effect).
+  // Focus follows rule 4 (the control of the same id), and #status says the sentence once,
+  // politely, after the swap (the refetch's request would clear it otherwise). If the refetch
+  // fails, the form stays as it is and the sentence is still said.
+  document.addEventListener("htmx:beforeSwap", function (e) {
+    var d = e.detail || {};
+    var elt = d.elt;
+    if (!elt || !elt.matches || !elt.matches("form[data-ui-form]") || !d.xhr) return;
+    if (d.xhr.status < 200 || d.xhr.status >= 300) return;
+    var text = d.xhr.responseText || "";
+    if (text.indexOf("data-ui-keep") < 0) return;
+    var p = new DOMParser().parseFromString(text, "text/html").querySelector("[data-ui-said][data-ui-keep]");
+    if (!p) return;
+    d.shouldSwap = false;
+    var sentence = p.textContent;
+    // The control that had focus, by its place among the form's controls (a button has no id).
+    var at = Array.prototype.indexOf.call(elt.elements || [], document.activeElement);
+    var say = function () {
+      var fresh = elt.id && document.getElementById(elt.id);
+      if (fresh && fresh !== elt && at >= 0 && fresh.elements && fresh.elements[at]) {
+        focusOn(fresh.elements[at]);
+      }
+      status(sentence, false);
+    };
+    if (!elt.id || !window.htmx || !window.htmx.ajax) { say(); return; }
+    var sel = "#" + (window.CSS && CSS.escape ? CSS.escape(elt.id) : elt.id);
+    window.htmx.ajax("GET", window.location.pathname + window.location.search, {
+      target: elt, swap: "outerHTML", select: sel
+    }).then(say, say);
   });
 
   // ---- 4. focus after a swap ------------------------------------------------------------------

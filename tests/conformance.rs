@@ -72,15 +72,36 @@ fn conforms() {
                     .output("application/json"),
             ),
         );
+    // A person's preferences (ledger #5203), bound as a host binds them, holding one pair of the
+    // probe person's so every verb has something to answer for them.
+    let prefs = ikigai_ui::preference::Preferences::new();
+    let preference = ikigai_core::EndpointSpace::new().bind(
+        ikigai_core::UriTemplate::parse(format!("{}{{p}}", ikigai_ui::preference::PREFIX)).unwrap(),
+        prefs.endpoint(),
+    );
     let root = common::root(
         None,
         vec![
             Arc::new(common::form_models()),
             Arc::new(probe),
             Arc::new(atom),
+            Arc::new(preference),
         ],
     );
     let kernel = common::kernel(root.clone());
+    let probe_person = "urn:person:probe";
+    let as_probe = ikigai_core::Capability::scoped(["urn:cap:demo:ui"])
+        .with_principal(probe_person)
+        .unwrap();
+    let seed = ikigai_core::Request::new(
+        Verb::Sink,
+        ikigai_core::Iri::parse(ikigai_ui::preference::name(probe_person).unwrap()).unwrap(),
+    )
+    .with_arg(
+        "content",
+        ikigai_core::ArgRef::Inline(b"motion reduce\n".to_vec()),
+    );
+    futures::executor::block_on(kernel.issue(seed, &as_probe)).expect("the probe's preference");
     let pages = Arc::new(common::demo_pages());
     let mut suite = Suite::new()
         .pure("test-action-probe")
@@ -106,6 +127,50 @@ fn conforms() {
             "resource:urn:iki:ui:workspace:person:urn:person:probe:name:probe",
         ))
         .pure("ui-shape-workspace")
+        .pure("ui-profile-name")
+        // The preference endpoint, probed as its own person: every verb, the setting `motion`.
+        .fixture(
+            Fixture::new("ui-preference", Verb::Source)
+                .binding("p", probe_person)
+                .capability(as_probe.clone()),
+        )
+        .fixture(Fixture::new("ui-preference", Verb::Exists).capability(as_probe.clone()))
+        .fixture(
+            Fixture::new("ui-preference", Verb::Sink)
+                .arg("content", "motion reduce\n")
+                .capability(as_probe.clone()),
+        )
+        // Existence-sensitive (ledger #5203): under no grants the kernel's floor refuses every
+        // verb and collapses the refusal to `Unresolved`, so no caller learns a preference
+        // exists. ikigai-conformance 0.16.0 expects a typed `Denied` there.
+        // A person's value is read fresh, never served from the cache.
+        .live("ui-preference")
+        .opt_out_check(
+            "ui-preference",
+            Check::Bodies,
+            "live by decision (a person's current value, read fresh), so two independent \
+             calls cannot establish that invoke and invoke_body agree; its Source reads no \
+             body. tests/setting_stack.rs reads the value back after each Sink and Delete.",
+        )
+        .opt_out_check(
+            "ui-preference",
+            Check::Outputs,
+            "waived per endpoint, as the suite waives, but needed for Delete alone: Delete \
+             takes no content, so the pipeline probe cannot fire it (unwaived, the run says \
+             `unprobed: ui-preference delete OUTPUTS`). Source (text/plain), Sink (text/html) \
+             and Exists are probed by the fixtures above and pass unwaived. \
+             tests/setting_stack.rs a_second_person_never_reads_or_writes_the_first_persons_preference \
+             deletes as the owner and reads the default back.",
+        )
+        .opt_out_check(
+            "ui-preference",
+            Check::Enforced,
+            "existence-sensitive: the kernel collapses its capability floor's refusal to \
+             Unresolved, never Denied. tests/setting_stack.rs \
+             no_principal_or_two_is_not_found_on_every_verb_and_root_reads proves the floor \
+             (no principal: Unresolved) and the handler (two principals: NotFound) on every \
+             verb, and a_second_person_never_reads_or_writes_the_first_persons_preference the per-person check.",
+        )
         .cacheable("test-action-probe")
         .cacheable("ui-lens-extend")
         .cacheable("ui-lens-connect");
@@ -579,6 +644,7 @@ fn conforms() {
         "ui-face-target-screen",
         "ui-face-screen",
         "ui-setting-name",
+        "ui-preference",
         "ui-structure-name",
         "ui-example-structure",
         "ui-element-name",

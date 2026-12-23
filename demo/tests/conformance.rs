@@ -52,7 +52,58 @@ fn conforms() {
         ikigai_ui_demo::root(store),
     ]));
     let kernel = ikigai_ui_demo::kernel(root.clone());
+    // The demo person's preferences (ledger #5203), holding one pair so every verb has
+    // something to answer for them; probed as that person.
+    let as_person = ikigai_core::Capability::scoped(Vec::<String>::new())
+        .with_principal(ikigai_ui_demo::PERSON)
+        .unwrap();
+    let seed = ikigai_core::Request::new(
+        Verb::Sink,
+        ikigai_core::Iri::parse(ikigai_ui::preference::name(ikigai_ui_demo::PERSON).unwrap())
+            .unwrap(),
+    )
+    .with_arg(
+        "content",
+        ikigai_core::ArgRef::Inline(b"motion reduce\n".to_vec()),
+    );
+    futures::executor::block_on(kernel.issue(seed, &as_person)).expect("the person's preference");
     let mut suite = Suite::new()
+        .fixture(
+            Fixture::new("ui-preference", Verb::Source)
+                .binding("p", ikigai_ui_demo::PERSON)
+                .capability(as_person.clone()),
+        )
+        .fixture(Fixture::new("ui-preference", Verb::Exists).capability(as_person.clone()))
+        .fixture(
+            Fixture::new("ui-preference", Verb::Sink)
+                .arg("content", "motion=reduce")
+                .arg("content-type", "application/x-www-form-urlencoded")
+                .capability(as_person.clone()),
+        )
+        // As in ikigai-ui's tests/conformance.rs: live by decision, existence-sensitive.
+        .live("ui-preference")
+        .opt_out_check(
+            "ui-preference",
+            Check::Bodies,
+            "live by decision (a person's current value, read fresh); its Source reads no \
+             body. ikigai-ui's tests/setting_stack.rs reads the value back after each write.",
+        )
+        .opt_out_check(
+            "ui-preference",
+            Check::Outputs,
+            "waived per endpoint, as the suite waives, but needed for Delete alone: Delete \
+             takes no content, so the pipeline probe cannot fire it (ikigai-ui's \
+             tests/conformance.rs, unwaived, says `unprobed: ui-preference delete OUTPUTS`). \
+             Source, Sink and Exists are probed by the fixtures above. ikigai-ui's \
+             tests/setting_stack.rs deletes as the owner and reads the default back.",
+        )
+        .opt_out_check(
+            "ui-preference",
+            Check::Enforced,
+            "existence-sensitive: the kernel collapses its capability floor's refusal to \
+             Unresolved, never Denied. ikigai-ui's tests/setting_stack.rs \
+             no_principal_or_two_is_not_found_on_every_verb_and_root_reads proves both answers.",
+        )
         .pure("test-action-probe")
         .pure("ui-lens-operations")
         .pure("test-workspace-atom")
@@ -383,6 +434,10 @@ fn conforms() {
         .fixture(Fixture::new("ui-face-screen", Verb::Source).binding("screen", "gallery"))
         .pure("ui-face-screen")
         .pure("ui-setting-name")
+        // A profile is compiled in (`include_str!`), so its answer is a pure function of its
+        // name. If profiles ever load from a host's files, the endpoint must `depends_on` the
+        // file instead.
+        .pure("ui-profile-name")
         .pure("ui-structure-name")
         .pure("ui-example-structure")
         // The embedded 3D scene (ledger #3514), as ikigai-ui's tests/conformance.rs registers it.

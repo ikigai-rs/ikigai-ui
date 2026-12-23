@@ -419,6 +419,43 @@ fn a_region_inherits_the_screen_settings_and_nests_bounded() {
     assert!(matches!(err, Error::InvalidArgument { .. }), "{err}");
 }
 
+/// A region passes inside the settings a screen runs under (`setting::NAMES`) and no more:
+/// every name it passes is read when the region is composed, so each one is a name the
+/// screen's cache entry hangs from. The accessibility settings (ledger #5203) are read by the
+/// setting stack and the preferences screen, not inside a region; passing them too added five
+/// dependency edges to every narrowed composition, and the kernel debugger's cache pane, which
+/// lists those edges, went past its SPARQL time budget on the macOS runner.
+#[test]
+fn a_region_hangs_from_the_screen_settings_and_not_the_accessibility_settings() {
+    let kernel = host(
+        vec![(
+            "one",
+            screen(vec![region(
+                "",
+                None,
+                vec![serde_json::json!({"kind": "text", "properties": {"content": "inside"}})],
+            )]),
+        )],
+        Arc::default(),
+    );
+    let iri = "urn:iki:ui:face:target:html:screen:one";
+    let request = Request::new(Verb::Source, Iri::parse(iri).unwrap());
+    face(&kernel, iri, &Capability::root()).unwrap();
+    assert!(kernel.is_cached(&request, &Capability::root()));
+    for (name, _, _) in ikigai_ui::setting::ACCESS {
+        kernel.cut(format!("{}{name}", ikigai_ui::setting::PREFIX).as_str());
+        assert!(
+            kernel.is_cached(&request, &Capability::root()),
+            "a region screen hangs from the {name} setting"
+        );
+    }
+    kernel.cut(format!("{}theme", ikigai_ui::setting::PREFIX).as_str());
+    assert!(
+        !kernel.is_cached(&request, &Capability::root()),
+        "a region screen no longer hangs from the theme it reads"
+    );
+}
+
 #[test]
 fn regions_are_validated() {
     let bad = [

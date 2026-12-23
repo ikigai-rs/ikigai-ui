@@ -59,8 +59,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The kernel debugger (ledger #4775): its six panes over this host's own readouts.
     let (debugger, debug_workspace) =
         ikigai_ui::debug::mount("urn:person:demo", ikigai_ui::scene::EXAMPLE_GRAPH)?;
-    let spaces: Vec<std::sync::Arc<dyn ikigai_core::Space>> =
-        vec![std::sync::Arc::new(atoms), std::sync::Arc::new(debugger)];
+    // The preferences screen (ledger #5203): one form, a setting and a profile the person chose
+    // and the rest at "No preference".
+    let stated = ikigai_ui::preference::parse_body(b"motion reduce\nprofile calm\n", None)?;
+    let preferences =
+        serde_json::to_vec(&ikigai_ui::preference::screen("urn:person:demo", &stated)?)?;
+    let preferences = ikigai_core::EndpointSpace::new().bind(
+        ikigai_core::Exact::new("urn:iki:ui:screen:name:preferences"),
+        ikigai_core::FnEndpoint::new(
+            "axe-preferences-screen",
+            move |_: &ikigai_core::Invocation<'_>| {
+                Ok(ikigai_core::Representation::new(
+                    ikigai_core::ReprType::new(ikigai_ui::model::MEDIA_TYPE),
+                    preferences.clone(),
+                )
+                .cacheable())
+            },
+        )
+        .with_description(
+            ikigai_core::Description::new("axe-preferences-screen")
+                .title("The preferences screen")
+                .summary("The axe site's preferences screen.")
+                .verb(ikigai_core::Verb::Source)
+                .output(ikigai_ui::model::MEDIA_TYPE),
+        ),
+    );
+    let spaces: Vec<std::sync::Arc<dyn ikigai_core::Space>> = vec![
+        std::sync::Arc::new(atoms),
+        std::sync::Arc::new(debugger),
+        std::sync::Arc::new(preferences),
+    ];
     let kernel = common::host_with(None, spaces.clone());
     // The debugger's pages are written from a kernel of their own over the same spaces (ledger
     // #5240), whose cache holds what the debugger itself reads: the cache pane reads the whole
@@ -110,7 +138,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .split_once("<main id=\"main\" tabindex=\"-1\">")
         .expect("the shell's main");
     let (_, tail) = rest.split_once("</main>").expect("the shell's main");
-    for (screen, title) in [("gallery", "Gallery"), ("elements", "Elements")] {
+    for (screen, title) in [
+        ("gallery", "Gallery"),
+        ("elements", "Elements"),
+        ("preferences", "Preferences"),
+    ] {
         let body = ikigai_ui::testkit::render::source(
             &kernel,
             &format!("urn:iki:ui:html:screen:{screen}"),

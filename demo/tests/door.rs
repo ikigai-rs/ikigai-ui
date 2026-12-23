@@ -847,3 +847,145 @@ async fn autosave_refuses_a_stale_edit_and_a_shared_workspace_is_copied_never_wr
         "Alice's has one version: {v2}"
     );
 }
+
+/// The preferences page (ledger #5203): one form posting the demo person's one preferences
+/// resource, every control labeled by its setting and opening with "No preference"; a save
+/// through the door answers one sentence (which the shell says in the page's one status region,
+/// swapping the form for its re-rendered self: shell.js, `data-ui-keep`); the next page shows
+/// the new values; a save that leaves a choice at "No preference" clears it; a value not in the
+/// setting's list is refused without being echoed.
+#[tokio::test(flavor = "current_thread")]
+async fn the_preferences_page_saves_announces_and_shows_a_change() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(ikigai_ui_demo::serve(listener, Store::default()));
+
+    let page = call(addr, "GET", "/page/preferences", "").await;
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(page.contains("<h1>Preferences</h1>"), "{page}");
+    assert_eq!(
+        page.matches("id=\"status\"").count(),
+        1,
+        "one status region"
+    );
+    for label in [
+        "Motion",
+        "Text scale (percent)",
+        "Spacing",
+        "Target size",
+        "Theme",
+        "Profile",
+    ] {
+        assert!(
+            page.contains(&format!(">{label}<")),
+            "labeled {label}: {page}"
+        );
+    }
+    assert!(
+        !page.contains(">value<"),
+        "no control is labeled by its input's name"
+    );
+    assert_eq!(
+        page.matches(" data-ui-form ").count(),
+        1,
+        "one form: {page}"
+    );
+    assert!(page.contains("action=\"/preference\""), "{page}");
+    assert!(page.contains(">Save preferences<"), "{page}");
+    assert!(
+        page.contains("<option value=\"\" selected>No preference</option>"),
+        "nothing stated yet: {page}"
+    );
+    assert!(!page.contains("Clear "), "no separate clear forms: {page}");
+
+    let saved = call(
+        addr,
+        "POST",
+        "/preference",
+        "motion=reduce&spacing=&profile=calm&=",
+    )
+    .await;
+    assert!(saved.starts_with("HTTP/1.1 200"), "{saved}");
+    assert!(
+        saved.contains("<p data-ui-said data-ui-keep>Your preferences are saved.</p>"),
+        "{saved}"
+    );
+    assert!(!saved.contains("role=\"status\""), "no second live region");
+
+    let next = call(addr, "GET", "/page/preferences", "").await;
+    assert!(
+        next.contains("value=\"reduce\" selected"),
+        "the next page shows the new value: {next}"
+    );
+    assert!(
+        next.contains("value=\"calm\" selected"),
+        "the Profile choice shows the chosen profile: {next}"
+    );
+
+    let refused = call(addr, "POST", "/preference", "motion=sideways").await;
+    assert!(!refused.starts_with("HTTP/1.1 200"), "{refused}");
+    assert!(
+        !refused.contains("sideways"),
+        "the value is never echoed: {refused}"
+    );
+    // A body with no pair is refused, never a clear.
+    let empty = call(addr, "POST", "/preference", "").await;
+    assert!(!empty.starts_with("HTTP/1.1 200"), "{empty}");
+    let kept = call(addr, "GET", "/page/preferences", "").await;
+    assert!(kept.contains("value=\"reduce\" selected"), "{kept}");
+
+    // Saving with Motion at "No preference" clears it; the rest of the set is what was sent.
+    let cleared = call(addr, "POST", "/preference", "motion=&profile=calm").await;
+    assert!(cleared.starts_with("HTTP/1.1 200"), "{cleared}");
+    let after = call(addr, "GET", "/page/preferences", "").await;
+    assert!(!after.contains("value=\"reduce\" selected"), "{after}");
+    assert!(after.contains("value=\"calm\" selected"), "{after}");
+
+    // The preferences are the demo person's alone: no other route reaches them.
+    let elsewhere = call(
+        addr,
+        "POST",
+        &format!(
+            "/resolution/iri/{}",
+            ikigai_ui::preference::name(ikigai_ui_demo::PERSON)
+                .unwrap()
+                .replace(':', "%3A")
+        ),
+        "motion=reduce",
+    )
+    .await;
+    assert!(!elsewhere.starts_with("HTTP/1.1 200"), "{elsewhere}");
+}
+
+/// A save with no script (no `HX-Request`) is answered 303 back to the preferences page, which
+/// then shows the stored value: the form works without JavaScript.
+#[tokio::test(flavor = "current_thread")]
+async fn a_preferences_post_without_script_goes_back_to_the_page() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(ikigai_ui_demo::serve(listener, Store::default()));
+    let body = "motion=reduce&text-scale=150";
+    let request = format!(
+        "POST /preference HTTP/1.1\r\nHost: {addr}\r\n\
+         Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).await.unwrap();
+    assert!(answer.starts_with("HTTP/1.1 303"), "{answer}");
+    let location = answer
+        .lines()
+        .find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.eq_ignore_ascii_case("location")
+                .then(|| v.trim().to_string())
+        })
+        .unwrap_or_else(|| panic!("no Location: {answer}"));
+    assert!(location.ends_with("/page/preferences"), "{location}");
+    let page = call(addr, "GET", "/page/preferences", "").await;
+    assert!(page.contains("value=\"reduce\" selected"), "{page}");
+    assert!(page.contains("value=\"150\" selected"), "{page}");
+}

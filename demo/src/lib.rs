@@ -15,6 +15,8 @@
 //! | `urn:iki:uidemo:page:lens:{lens}:resource:{iri}` | composition | a lensed view of `{iri}` in the shell ([`ikigai_ui::Pages::lenses`]); the door's `/lens/name/{lens}/resource/{iri}` |
 //! | `urn:iki:ui:workspace:person:urn:person:demo:name:contacts` | data | the demo's one workspace atom ([`WORKSPACE`]), a fixture over the example lenses |
 //! | `urn:iki:ui:workspace:person:{who}:name:{name}` with `:edit`, `:revert`, `:copy`, `:version:{n}`, `:addable` | service, data | the workspaces' edit, revert and copy Sinks over an in-memory store of every version of every workspace ([`Layouts`], ledgers #3952, #3954), and each version: the demo's own, Alice's shared one ([`SHARED_WORKSPACE`], readable, never writable here) and the viewer's copies |
+//! | `urn:iki:ui:preference:person:{p}` | resource | a person's preferences, one resource whose body holds the pairs ([`ikigai_ui::preference`]), held in memory; the door's `/preference` posts the demo person's, under that person's principal ([`PREFERENCE_PATH`]) |
+//! | `urn:iki:ui:screen:name:preferences` | composition | the demo person's preferences screen ([`ikigai_ui::preference::screen_at`]), read fresh from their preferences and hanging from that one resource, so a change recomputes it; the page `preferences` shows it |
 //! | `urn:iki:uidemo:page:workspace:{iri}` | composition | a workspace in the shell ([`ikigai_ui::Pages::workspaces`]); the door's `/workspace/{iri}` ([`WORKSPACE_PATH`]) |
 //!
 //! The contact form is not written by hand: it is the `form` node ikigai-ui generates from the
@@ -97,6 +99,12 @@ description is projected from; the same generation works from an OpenAPI documen
 model. Submitting it calls the Sink that contract describes.";
 
 const LENSES_PAGE: &str = "lenses";
+/// The preferences page (ledger #5203): served at `/page/preferences`, not in the header.
+pub const PREFERENCES_PAGE: (&str, &str) = ("preferences", "Preferences");
+/// Where the door posts the demo person's preferences.
+pub const PREFERENCE_PATH: &str = "/preference";
+/// The demo person's preferences screen.
+pub const PREFERENCES_SCREEN: &str = "urn:iki:ui:screen:name:preferences";
 const NAV_SCRIPT_PATH: &str = "/demo-nav.js";
 const HTML: &str = "text/html; charset=utf-8";
 const JSON: &str = "application/json";
@@ -752,6 +760,7 @@ fn page_name(inv: &Invocation<'_>) -> Result<(&'static str, &'static str), Error
     PAGES
         .iter()
         .copied()
+        .chain(std::iter::once(PREFERENCES_PAGE))
         .find(|(n, _)| *n == name)
         .ok_or_else(|| Error::NotFound(format!("no demo page `{name}`")))
 }
@@ -820,6 +829,11 @@ fn fragment_parts(name: &str) -> (&'static str, &'static str, Option<&'static st
             None,
         ),
         "contact" => ("<h1>Contact</h1>", "urn:iki:ui:html:screen:contact", None),
+        "preferences" => (
+            "<h1>Preferences</h1>\n<p>Each setting you state holds on every screen: neither this host nor a request overrides it. A preference is yours alone.</p>",
+            "urn:iki:ui:html:screen:preferences",
+            None,
+        ),
         _ => (
             "<h1>Support</h1>\n<p>What each target renders of each node kind.</p>",
             ikigai_ui::target::SUPPORT,
@@ -1036,6 +1050,40 @@ pub async fn prefixes(kernel: &Kernel) -> Result<ikigai_core::Scope, ikigai_core
     Ok(scope)
 }
 
+/// The demo person's preferences ([`PERSON`], one fixed person, no sign-in): the one resource
+/// every person's preferences are (readable and writable by that person only), and the
+/// preferences screen, built per read from the person's stated pairs.
+pub fn preferences(prefs: ikigai_ui::preference::Preferences) -> EndpointSpace {
+    use ikigai_ui::preference;
+    let store = prefs.clone();
+    EndpointSpace::new()
+        .bind(
+            UriTemplate::parse(format!("{}{{p}}", preference::PREFIX)).expect("a template"),
+            prefs.endpoint(),
+        )
+        .bind(
+            Exact::new(PREFERENCES_SCREEN),
+            FnEndpoint::new("uidemo-preferences-screen", move |inv: &Invocation<'_>| {
+                // Hang from the person's one preferences resource: a Sink or Delete cuts it.
+                inv.depends_on(preference::name(PERSON)?);
+                let node = preference::screen_at(PERSON, &store.of(PERSON), Some(PREFERENCE_PATH))?;
+                Ok(Representation::new(
+                    ReprType::new(ikigai_ui::model::MEDIA_TYPE),
+                    serde_json::to_vec(&node).map_err(|e| Error::Endpoint(e.to_string()))?,
+                )
+                .cacheable())
+            })
+            .with_description(
+                Description::new("uidemo-preferences-screen")
+                    .title("Preferences")
+                    .summary("The demo person's preferences screen, from the settings' contracts.")
+                    .verb(Verb::Source)
+                    .verb(Verb::Meta)
+                    .output(ikigai_ui::model::MEDIA_TYPE),
+            ),
+        )
+}
+
 /// The root space: ikigai-ui, the page family, the site, the service, the screens' sources,
 /// and last ikigai-ui's screens, each compiled from its source.
 pub fn root(store: Store) -> Arc<dyn Space> {
@@ -1049,6 +1097,7 @@ pub fn root(store: Store) -> Arc<dyn Space> {
         .expect("a valid family");
     #[allow(unused_mut)]
     let mut spaces: Vec<Arc<dyn Space>> = vec![
+        Arc::new(preferences(ikigai_ui::preference::Preferences::new())),
         Arc::new(ikigai_ui::space()),
         // The kernel debugger (ledger #4775): six lenses over the kernel's readouts and the
         // `debug` workspace, its selection starting on the demo's own contact service.
@@ -1110,6 +1159,17 @@ pub fn door() -> EdgeConfig {
                 "/workspace/{+iri}",
                 &format!("{BASE}page:workspace:{{+iri}}"),
             ),
+            // The demo person's preference (ledger #5203): this route alone carries their
+            // principal, which the preference's Sink requires; a post without script goes back
+            // to the page.
+            Route {
+                pattern: PREFERENCE_PATH.to_string(),
+                iri_template: format!("{}{PERSON}", ikigai_ui::preference::PREFIX),
+                redirect: Some(format!("{BASE}page:{}", PREFERENCES_PAGE.0)),
+                cap: Some(vec![format!("urn:cap:principal:{PERSON}")]),
+                cors: None,
+                csp: None,
+            },
             route("/ui/{+rest}", "urn:iki:ui:{+rest}"),
             route("/img/{name}", &format!("{BASE}img:{{name}}")),
             route("/resolution/iri/{+iri}", "{+iri}"),
