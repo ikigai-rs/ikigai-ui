@@ -42,7 +42,7 @@ pub const DEFAULTS: [(&str, &str); 5] = [
 /// closed list of values. `auto` defers to what the face already follows: on the HTML face the
 /// browser's stated preferences (`prefers-reduced-motion`, `prefers-contrast`), through the
 /// token stylesheet's media queries.
-pub const ACCESS: [(&str, &str, &[&str]); 5] = [
+pub const ACCESS: &[(&str, &str, &[&str])] = &[
     ("motion", "auto", &["auto", "reduce", "full"]),
     ("contrast", "auto", &["auto", "more", "standard"]),
     ("text-scale", "100", &["100", "125", "150", "200"]),
@@ -50,10 +50,10 @@ pub const ACCESS: [(&str, &str, &[&str]); 5] = [
     ("target-size", "standard", &["standard", "large"]),
 ];
 /// The stack's sources, in order, nearest last ([`Stack`]).
-pub const SOURCES: [Source; 5] = [
+pub const SOURCES: &[Source] = &[
     Source::Library,
     Source::Host,
-    Source::Config,
+    Source::UiConfig,
     Source::Preference,
     Source::Request,
 ];
@@ -210,14 +210,16 @@ pub(crate) fn default_endpoint() -> FnEndpoint {
 /// Where a setting's value came from: the stack's sources, farthest first. The last one present
 /// wins, unless the host pinned the setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum Source {
     /// The library's default ([`default_of`]).
     Library,
     /// The host's configuration.
     Host,
     /// The active ui-config's defaults. Empty until the ui-config resource exists: the place is
-    /// kept so it lands between the host and the person.
-    Config,
+    /// kept so it lands between the host and the person. Not the operator's configuration:
+    /// that is [`Source::Host`].
+    UiConfig,
     /// The person's own preference (`urn:iki:ui:preference:person:{p}:name:{setting}`), or the
     /// value of the profile they chose, which a preference for one setting beats.
     Preference,
@@ -231,7 +233,7 @@ impl Source {
         match self {
             Source::Library => "library",
             Source::Host => "host",
-            Source::Config => "config",
+            Source::UiConfig => "ui-config",
             Source::Preference => "preference",
             Source::Request => "request",
         }
@@ -240,6 +242,7 @@ impl Source {
 
 /// One setting's answer from a [`Stack`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Resolved {
     /// The value.
     pub value: String,
@@ -324,7 +327,7 @@ impl Stack {
             source: Source::Library,
             pinned: self.pinned.contains(name),
         };
-        for source in SOURCES {
+        for &source in SOURCES {
             if answer.pinned && source > Source::Host {
                 break;
             }
@@ -343,76 +346,78 @@ impl Stack {
             .collect()
     }
 
-    /// The screen space for this stack: a space named `{id}:stack:{hash}`, binding every setting
-    /// at `urn:iki:ui:setting:name:{name}` to its answer. The name carries a hash of the answers,
-    /// so a changed stack (a preference written) is a new name and its screens a new cache
-    /// entry: an open page that asks again is answered afresh. A host gives each person their own
-    /// `id` (`…:person:{p}`), so two people's screens never share an entry. Each setting's Meta
-    /// says its source, and that it is pinned when it is.
+    /// The screen space for this stack: a space named `id`, binding every setting at
+    /// `urn:iki:ui:setting:name:{name}` to its answer, each pinned setting's Meta saying so.
+    ///
+    /// The name is `id` alone and carries no value, nor any digest of one: the kernel writes a
+    /// space's name into every trace event. The kernel keys its cache on that name and takes the
+    /// name as a claim that the doors behind it are the same, so a host gives one id to one
+    /// fixed stack. A stack that holds a person's preferences is
+    /// [`crate::preference::Preferences::space`], whose settings read the person's current
+    /// value when asked.
     pub fn space(&self, id: &str) -> Result<EndpointSpace, crate::ConfigError> {
-        let resolved = self.resolved();
-        let mut h = Fnv::default();
-        for (n, r) in &resolved {
-            h.write(n.as_bytes());
-            h.write(&[0]);
-            h.write(r.value.as_bytes());
-            h.write(&[0, u8::from(r.pinned)]);
-        }
-        let name = format!("{id}:stack:{:016x}", h.0);
-        let name = Iri::parse(&name).map_err(|e| invalid(format!("`{id}` is not an IRI: {e}")))?;
-        let mut space = EndpointSpace::new().named(name);
-        for (n, r) in resolved {
-            space = space.bind(Exact::new(format!("{PREFIX}{n}")), stacked(n, r));
-        }
-        Ok(space)
+        let me = self.clone();
+        stack_space(
+            id,
+            self,
+            Arc::new(move |_: &Invocation<'_>, name: &str| me.resolve(name)),
+        )
     }
 
     /// The scope a host issues a face request in: [`Stack::space`] injected ahead of the root.
     pub fn scope(&self, id: &str) -> Result<Scope, crate::ConfigError> {
         Ok(Scope::empty().with(Arc::new(self.space(id)?)))
     }
-}
 
-/// FNV-1a, 64 bits: a stable hash for a stack's space name (no dependency, the same on every
-/// platform and every run).
-struct Fnv(u64);
-
-impl Default for Fnv {
-    fn default() -> Self {
-        Fnv(0xcbf2_9ce4_8422_2325)
+    /// Whether the host pinned `name`.
+    pub fn is_pinned(&self, name: &str) -> bool {
+        self.pinned.contains(name)
     }
 }
 
-impl Fnv {
-    fn write(&mut self, bytes: &[u8]) {
-        for b in bytes {
-            self.0 ^= u64::from(*b);
-            self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
-        }
+/// How a stack space answers setting `name` for one invocation.
+pub(crate) type Answer = Arc<dyn Fn(&Invocation<'_>, &str) -> Option<Resolved> + Send + Sync>;
+
+/// A space named `id` binding every setting to `answer`, which runs when the setting is asked
+/// (so it may read live state and hang its answer from it). `stack` says which are pinned.
+pub(crate) fn stack_space(
+    id: &str,
+    stack: &Stack,
+    answer: Answer,
+) -> Result<EndpointSpace, crate::ConfigError> {
+    let name = Iri::parse(id).map_err(|e| invalid(format!("`{id}` is not an IRI: {e}")))?;
+    let mut space = EndpointSpace::new();
+    for n in all_names() {
+        space = space.bind(
+            Exact::new(format!("{PREFIX}{n}")),
+            stacked(n, stack.resolve(n).expect("a setting"), answer.clone()),
+        );
     }
+    // Named after the last binding: `bind` drops a name given before it.
+    Ok(space.named(name))
 }
 
-fn stacked(name: &str, resolved: Resolved) -> FnEndpoint {
-    let summary = if resolved.pinned {
+fn stacked(name: &'static str, fixed: Resolved, answer: Answer) -> FnEndpoint {
+    // Meta states what the host fixed (a pin and its source), never a person's value.
+    let summary = if fixed.pinned {
         format!(
             "The setting `{name}`, as text. Pinned by the host: every source after the host's \
              configuration is ignored. Source: {}.",
-            resolved.source.word()
+            fixed.source.word()
         )
     } else {
-        format!(
-            "The setting `{name}`, as text, the last source present in the stack. Source: {}.",
-            resolved.source.word()
-        )
+        format!("The setting `{name}`, as text, the last source present in the stack.")
     };
-    let title = if resolved.pinned {
+    let title = if fixed.pinned {
         "A UI setting (pinned)"
     } else {
         "A UI setting"
     };
-    let value = resolved.value;
-    FnEndpoint::new("ui-setting-stack", move |_: &Invocation<'_>| {
-        Ok(Representation::new(ReprType::new(MEDIA_TYPE), value.clone().into_bytes()).cacheable())
+    FnEndpoint::new("ui-setting-stack", move |inv: &Invocation<'_>| {
+        let value = answer(inv, name)
+            .ok_or_else(|| Error::NotFound(format!("{PREFIX}{name}")))?
+            .value;
+        Ok(Representation::new(ReprType::new(MEDIA_TYPE), value.into_bytes()).cacheable())
     })
     .with_description(
         Description::new("ui-setting-stack")
