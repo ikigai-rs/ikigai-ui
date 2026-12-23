@@ -612,7 +612,8 @@ fingerprint (README:537-541). Nothing Desk sends authorizes anyone who does not 
   questions and their answers. Written in the clear on purpose: the certificate (public), its
   fingerprint, host records, cursors and unread numbers, preferences.
 - Today's reader writes `client.key` in the clear, owner-only (`lib.rs:142-143`). Desk replaces
-  that, and imports an existing reader key once into the keystore and then deletes the file.
+  that, and imports an existing reader key once into the keystore and then deletes the file, as
+  one atomic migration with a sealed backup (`## Upgrade from older versions`).
 
 ### 8.3 Revoked, lapsed or expired
 
@@ -679,6 +680,65 @@ issues or accepts these other values that a holder could present:
   what any client's requests show.
 - **The window title and system notifications** never contain entry text. A notification says
   "3 new entries in {layer label}" and only when the person turns notifications on.
+
+## Upgrade from older versions
+
+Desk has no released version yet, so every stored shape below is version 1. The rules exist now
+so the first release can be read by every later one, and so a person moving from
+`ikigai-reader` loses nothing.
+
+### Persisted state
+
+The config home is `{home}` (its location is decision 18). Every file is written whole to a
+temporary name in the same directory, flushed, and renamed over the old one, so a crash leaves
+the old file or the new one, never half of either.
+
+| Atom | File | Format | Version field | Holds |
+|---|---|---|---|---|
+| host | `{home}/host/{h}.toml` | TOML | `version = 1` | label, descriptor URL, door, pinned server certificate PEM and SHA-256, lobby and grants names, added at |
+| identity | `{home}/identity/{h}.crt` and `{home}/identity/{h}.toml` | PEM; TOML | `version = 1` in the TOML | the certificate; its fingerprint, key algorithm and ikigai-secret key name. The key is in the keystore, never here |
+| cursor | `{home}/cursor/{h}.toml` | TOML | `version = 1` | epoch; last `seq` per layer (numbers only) |
+| unread | `{home}/unread/{h}.toml` | TOML | `version = 1` | epoch; last opened `seq` per layer (numbers only) |
+| preference | `{home}/preference.toml` | TOML | `version = 1` | `name = value` pairs (section 2.2, `{p}` is decision 7) |
+| draft (only if decision 11 keeps them) | `{home}/draft/{h}/{d}.age` | age ciphertext of TOML | `version = 1` inside the plaintext | field values, idempotency key |
+| migration record | `{home}/migrated.toml` | TOML | `version = 1` | which migrations finished, and when |
+| control socket, launch files | `{home}/run/` (0700) | socket; one-time HTML | none: never read across versions, removed at start | — |
+
+**The rule for reading older shapes.** Each file is read by its `version`. A reader knows every
+version up to its own and reads each older one by an explicit conversion, tested on a fixture of
+that version kept in the repository. A file with no `version` is version 1. A file whose version
+is **newer** than the reader knows is never rewritten or deleted: Desk shows "This data was
+written by a newer Desk" and opens that host read-only. A file that does not parse is moved aside
+to `{name}.unreadable-{time}` and said in the status region, never silently replaced. Desk
+rewrites a file in its own version only when the person changes it, so a downgrade still reads
+everything untouched.
+
+### Importing an `ikigai-reader` identity
+
+The reader keeps `client.crt` and `client.key` (Ed25519, mode 0600) in `$IKIGAI_READER_HOME`, else
+`~/.config/ikigai-reader` (`apps/reader/src/lib.rs:107-113`, `lib.rs:127-145`). At first start,
+if that directory holds a pair and `migrated.toml` does not record the import, Desk offers it on
+the trusted path ("Use the identity ikigai-reader made for {host}?"). It is one migration, done
+so that it is **idempotent and atomic**:
+
+1. **Backup.** Seal both files with age into `{home}/backup/reader-{time}.age`, to an age
+   recipient whose identity is in the keystore, and fsync. No second clear copy of the key is
+   ever made: the reader's own file stays where it is until step 6.
+2. **Check the key.** If decision 8 chooses an algorithm ikigai-quic's client does not take for
+   Ed25519, stop here: the reader's files stay where they are, the backup is deleted, and Desk
+   makes a new identity, which needs a new join.
+3. **Write to the keystore** under the name `desk.host.{h}.tls`. A write of the same name with
+   the same bytes is a no-op, so a repeat is harmless.
+4. **Read back** the key from the keystore and compare it byte for byte, and write the identity
+   atom.
+5. **Record** the import in `migrated.toml` (atomic rename).
+6. **Remove** the reader's `client.key` (the certificate stays; it is public).
+
+**A crash part-way** is resumed from the first step not recorded: steps 1-4 are repeatable and
+leave the reader's files untouched; until step 5 is recorded Desk treats the import as not done
+and starts again at step 1; after step 5 and before step 6, the next start only removes the key.
+If the keystore write or read-back fails, nothing is removed and the person is told. The backup
+is deleted 30 days after a recorded import, or by the person from the host screen.
 
 ## 10. Accessibility
 
