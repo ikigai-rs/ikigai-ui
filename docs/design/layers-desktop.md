@@ -20,6 +20,11 @@ How citations read:
   ikigai-gonk's `src/onboard.rs` on its `main` branch. All three are public and were read on
   2026-12-23.
 - `README.md:N` is this repository's README.
+- `ikigai-web 0.7.0 (crate) README:N` and `ikigai-web 0.7.0 (crate) src/…:N` are the crate
+  `ikigai-web` 0.7.0 as published on crates.io, the inbound-HTTP library the demo host depends on
+  (`demo/Cargo.toml:31`; its source lives in the ikigai-cli workspace under `crates/ikigai-web`).
+  It is not the repository `ikigai-rs/ikigai-web`, which is a separate stand-alone server whose
+  crate is `ikigai-web-server`; this document cites nothing from that one.
 - `ikigai-secret README:N` is ikigai-secret 0.6.0's README. `ikigai-quic` citations are
   ikigai-quic 0.8.1.
 - `enroll.shapes.ttl` and `enroll.toml` are in ikigai-layers 0.13.0's `onboard/layers/`.
@@ -124,7 +129,7 @@ moving a host does not rename the person's data. `{layer}` is the host's layer n
 | a tuple | `urn:iki:desk:tuple:host:{h}:layer:{layer}:subject:{s}` | composition | a pending tuple (`rd tuple=`) | never |
 | an offer | `urn:iki:desk:offer:host:{h}:layer:{layer}:subject:{s}` | composition | a tuple typed `ik:Offer`, with whether the caller may take it | never |
 | a receipt | `urn:iki:desk:receipt:host:{h}:layer:{layer}:id:{id}` | composition | the host's `urn:layer:{layer}:receipt:{id}` with lease state | never |
-| my takes | `urn:iki:desk:take:host:{h}` | composition | receipts whose taker is the caller's principal, held leases first | never |
+| my takes | `urn:iki:desk:take:host:{h}` | composition | receipts whose taker is the caller's principal, held leases first: this machine's only (section 12.1) | never |
 | a draft | `urn:iki:desk:draft:host:{h}:layer:{layer}:id:{d}` | **ATOM** | an unsent entry or offer: its field values and its `idempotency-key` | **sealed** (age, key in the keystore), section 9 |
 | a question | `urn:iki:desk:question:id:{q}` | **ATOM** | what an agent asks its person, and the answer (section 11) | memory only |
 | a join | `urn:iki:desk:join:host:{h}` | Sink edge | posts one `onb:JoinRequest` to the host's lobby | no |
@@ -337,10 +342,14 @@ is refused (the client treats that as "pending", `onboard.py:148`). The client p
 from 5 s to 300 s for up to a day (client README:49-52; `onboard.py:228`). Whether Desk polls the
 same way, or checks only at start, at reconnect and on "Check now", is decision 9. The
 recommendation is to poll as the client does while the window is open, because the person is
-otherwise left to guess when to press a button. gonk reads trusted certificates at start, so an
-approved certificate may need gonk restarted before it is accepted (`onboard.rs:56-58`); Desk says
-"Approved; {host label} may take a few minutes to let you in" if the first connection after
-approval is refused.
+otherwise left to guess when to press a button. The layer host's door reads its trust list at
+every handshake, so an approved certificate is accepted on the next connection, unless the
+operator set `onboard.trust_reload = "start"`, in which case the door must be restarted first
+and the host's `urn:layer:onboard:status` says so (README:411-414). (gonk's own note that it reads
+trusted certificates at start, `onboard.rs:56-58`, is about gonk's clients, the `onb:gonkGrant`
+half of an entitlement, not the layer host's door.) So Desk says "Approved; {host label} may need
+its operator to restart it before you can connect" only when the first connection after approval
+is refused, and keeps the approval.
 
 ### 4.3 Joining a public feed through open join
 
@@ -492,7 +501,7 @@ one text area. But a SHACL reader **does** exist: `src/view.rs` reads a shape in
 the host reads, flattened and compacted, taking `sh:targetClass`, `sh:property`, `sh:path`,
 `sh:name` and `sh:order` (`src/view.rs:19-26`, its context at `src/view.rs:70-76`), and
 generates views from it. `form::from_shape` is built **on that reader**, extending its context
-with `sh:datatype`, `sh:minCount`, `sh:maxLength` and `sh:in` (section 16, increment 3).
+with `sh:datatype`, `sh:minCount`, `sh:maxLength` and `sh:in` (section 16, increment 1).
 
 ### 6.1a How an entry of any shape is displayed
 
@@ -546,6 +555,9 @@ answer.
   when the layer's `[result]` requires one (README:181-184).
 - **Before a lease ends**, Desk says once in the status region, five minutes before its end,
   "Your lease on {offer} ends at {time}", with "Renew" beside it (SC 2.2.1), never a counter.
+  A lease of five minutes or less is said at once, when the take succeeds, in the same words
+  and with the same "Renew". The lease choice itself says each duration's end as a time before
+  the person takes, so a short lease is never a surprise.
 - **A receipt** shows the attempt number, the state (`held`, `done`, `lapsed`, README:833-836),
   the result, and the tuple as taken. A lapsed receipt says "Your lease ended at {time}; the
   offer went back to the space."
@@ -559,8 +571,10 @@ answer.
   wait=60` per host (README:59, 727-745). It is a long poll the host answers on an event, which
   the README calls "nobody polls" (README:33-34). When it answers, the next wait starts at once.
 - **What is refetched.** An event names its layer, `kind` and IRI, but not the entry's type
-  (README:722-725). On 0.14.1 the kinds are `say`, `out`, `taken` and `sweep`; a `sweep` names a
-  retention batch and the layer, not an entry (README 0.14.1:817-820). Desk cuts the thread of the page
+  (README:722-725). On 0.14.1 the kinds are `say`, `out`, `taken` and `sweep` (README
+  0.14.1:817-820), and `returned`, which a lapsed lease logs when its tuple goes back to the
+  space (README 0.14.1:933-935); a `sweep` names a retention batch and the layer, not an entry.
+  Desk cuts the thread of the page
   of entries (or the tuple list) for that layer, and of the unread count. It does not fetch the
   entry itself until a screen shows it. A `taken` or `returned` event cuts that tuple's offer and
   my takes.
@@ -578,7 +592,8 @@ answer.
   screen while a control in it has focus. It says "New entries; press F5 to show them" in its
   status line instead.
 - **What no event announces.** No feed event says that a layer's definition, shapes or scheme
-  changed, or that the caller's grant changed (README 0.14.1:817-820 lists every kind). So:
+  changed, or that the caller's grant changed (the kinds are `say`, `out`, `taken` and `sweep`,
+  README 0.14.1:817-820, and `returned`, README 0.14.1:933-935). So:
   - *A changed grant* reaches Desk as a Denied on a read, a write or the wait, or as a different
     `urn:layers:me` at the next connection. Desk then drops its cached grant, rereads
     `urn:layers:me`, and recomposes. A layer that left the grant leaves every list; an open
@@ -663,17 +678,24 @@ principal (README:409-410).
 Desk's credential to a host is the client certificate, bound to its holder (section 8.1). Desk
 issues or accepts these other values that a holder could present:
 
-- **The loopback launch token and session secret** (the only bearer values Desk issues;
-  section 10.1 gives the whole scheme). The launch token authorizes one browser tab to start
-  one session on Desk's loopback HTML face; the session secret then authorizes that tab to act
-  with the person's Desk capability. They **cannot be bound to a key the browser holds**: a
-  browser has no client certificate for this, and WebAuthn on `127.0.0.1` at every press would
-  be a sign-in the person repeats with no gain (decision 16 weighs it). Limits: each is 256
-  random bits, held by Desk in memory only as its SHA-256, never logged. The launch token is
-  minted **per press**, never put in an argument list or a URL, single use, and void after 60
-  seconds. The session secret lives only in the tab's `sessionStorage` (scoped to the origin,
-  which includes the port), is sent only as a request header to Desk's own origin, is never a
-  cookie, and ends when Desk quits or the person ends it from the window.
+- **The loopback launch token, typed launch code and session secret** (the only bearer values
+  Desk issues; section 10.1 gives the whole scheme). The launch token, or the typed launch code
+  when a sandboxed browser cannot read the launch file, authorizes one browser tab to start one
+  session on Desk's loopback HTML face; the session secret then authorizes that tab to act with
+  the person's Desk capability, the push stream included. They **cannot be bound to a key the
+  browser holds**: a browser has no client certificate for this, and WebAuthn on `127.0.0.1` at
+  every press would be a sign-in the person repeats with no gain (decision 16 weighs it).
+  Limits: the launch token and the session secret are each 256 random bits; Desk holds each
+  only as its SHA-256 in memory and never logs them. The launch token is minted **per press**,
+  never put in an argument list or a URL, single use, and void after 60 seconds. It is written
+  in exactly one place, the one-time launch file (mode 0600, in a 0700 directory of the config
+  home, deleted on first use or at 60 seconds); `/_desk/open` is the one write Desk admits on it
+  alone. The typed launch code is 50 bits, shown only in Desk's window, single use, and void
+  after five wrong entries in all or when the person closes its dialog; it is accepted only from
+  Desk's own origin. The session secret lives only in the tab's `sessionStorage` (scoped to the
+  origin, which includes the port), is sent only as a request header to Desk's own origin (by
+  script, for views, form submits and the stream alike), is never a cookie or a URL parameter,
+  and ends when Desk quits or the person ends it from the window.
 - **An invite's pairing code** (accepted, never sent). The code itself never leaves Desk. What
   Desk presents is `onb:proof = HMAC-SHA256(code, fingerprint)` (section 4.2; gonk
   `onboard.rs:880-899`), which **is bound to the certificate's fingerprint**: it authorizes
@@ -701,7 +723,7 @@ issues or accepts these other values that a holder could present:
   nothing they read.
 - **Logs** name a host by `{h}`, a layer by name, an error kind, and a count. Desk never logs
   entry text, titles, authors' principals, fingerprints of others, pairing codes, question
-  text, a launch token or a session secret. `eprintln!` of an error passes through the same filter (today
+  text, a launch token, a launch code or a session secret. `eprintln!` of an error passes through the same filter (today
   `main.rs:24-27` prints host errors whole).
 - **Preferences** may reveal a disability (text size, contrast, motion, verbosity). They live in
   the config home, are readable and writable only by the person (`ui-config.md:135-136`), are
@@ -720,18 +742,23 @@ so the first release can be read by every later one, and so a person moving from
 
 The config home is `{home}` (its location is decision 18). Every file is written whole to a
 temporary name in the same directory, flushed, and renamed over the old one, so a crash leaves
-the old file or the new one, never half of either.
+the old file or the new one, never half of either. `{home}` and every directory in it are mode
+0700, and every file 0600, on macOS and Linux; on Windows each has an access list that admits
+only the person's account (section 12).
 
-| Atom | File | Format | Version field | Holds |
+| Atom | File (mode) | Format | Version field | Holds |
 |---|---|---|---|---|
-| host | `{home}/host/{h}.toml` | TOML | `version = 1` | label, descriptor URL, door, pinned server certificate PEM and SHA-256, lobby and grants names, added at |
-| identity | `{home}/identity/{h}.crt` and `{home}/identity/{h}.toml` | PEM; TOML | `version = 1` in the TOML | the certificate; its fingerprint, key algorithm and ikigai-secret key name. The key is in the keystore, never here |
-| cursor | `{home}/cursor/{h}.toml` | TOML | `version = 1` | epoch; last `seq` per layer (numbers only) |
-| unread | `{home}/unread/{h}.toml` | TOML | `version = 1` | epoch; last opened `seq` per layer (numbers only) |
-| preference | `{home}/preference.toml` | TOML | `version = 1` | `name = value` pairs (section 2.2, `{p}` is decision 19) |
-| draft (only if decision 11 keeps them) | `{home}/draft/{h}/{d}.age` | age ciphertext of TOML | `version = 1` inside the plaintext | field values, idempotency key |
-| migration record | `{home}/migrated.toml` | TOML | `version = 1` | which migrations finished, and when |
-| control socket, launch files | `{home}/run/` (0700) | socket; one-time HTML | none: never read across versions, removed at start | — |
+| host | `{home}/host/{h}.toml` (0600) | TOML | `version = 1` | label, descriptor URL, door, pinned server certificate PEM and SHA-256, lobby and grants names, added at |
+| identity | `{home}/identity/{h}.crt` and `{home}/identity/{h}.toml` (0600) | PEM; TOML | `version = 1` in the TOML | the certificate; its fingerprint, key algorithm and ikigai-secret key name. The key is in the keystore, never here |
+| cursor | `{home}/cursor/{h}.toml` (0600) | TOML | `version = 1` | epoch; last `seq` per layer (numbers only) |
+| unread | `{home}/unread/{h}.toml` (0600) | TOML | `version = 1` | epoch; last opened `seq` per layer (numbers only) |
+| agent | `{home}/agent/{a}.toml` (0600) | TOML | `version = 1` | the agent's name, its list of Desk scopes, when the person granted it (section 11); no secret |
+| preference | `{home}/preference.toml` (0600) | TOML | `version = 1` | `name = value` pairs (section 2.2, `{p}` is decision 19) |
+| draft (only if decision 11 keeps them) | `{home}/draft/{h}/{d}.age` (0600) | age ciphertext of TOML | `version = 1` inside the plaintext | field values, idempotency key |
+| migration record | `{home}/migrated.toml` (0600) | TOML | `version = 1` | which migrations finished, and when |
+| reader-import backup | `{home}/backup/reader-{time}.age` (0600, in a 0700 directory) | age ciphertext of the reader's `client.crt` and `client.key` | the import's own version, recorded in `migrated.toml` | the reader's identity, sealed, until deleted 30 days after the import |
+| control socket, launch files | `{home}/run/` (0700; files 0600) | socket; one-time HTML | none: never read across versions, removed at start | a launch file lives at most 60 seconds (section 10.1) |
+| instance lock | `{home}/run/lock` (0600) | an advisory lock | none | held while Desk runs (section 12.1) |
 
 **The rule for reading older shapes.** Each file is read by its `version`. A reader knows every
 version up to its own and reads each older one by an explicit conversion, tested on a fixture of
@@ -789,42 +816,96 @@ accessible way in. The ui-config design asks this of any host with a native wind
 
 ### 10.1 The loopback door
 
-- **The door.** Desk serves the HTML face through **ikigai-web**, the door the demo host uses
-  (`demo/Cargo.toml:31`, ikigai-web 0.7.0; `demo/src/lib.rs:1131`). On loopback, ikigai-web
-  treats every request as root unless the host gives it a capability function (ikigai-web
-  README:56-58; the demo passes one, `demo/src/lib.rs:35`). Desk's function answers **no
-  capability** for any request without a valid session secret, and the person's Desk
-  capability for one with it. The push stream that live views need (`data-ui-push`, README.md:207)
-  is that door's to serve: README.md:207 names `/_ikigai/push` as the cli door's path, and I
-  found no event stream in ikigai-web 0.7.0's source. It must exist first (section 16).
-- **Bind.** `127.0.0.1` on a port the system chooses, never `0.0.0.0`. `::1` only when
-  `127.0.0.1` cannot be bound. ikigai-web's rule on loopback admits a `Host` of `127.0.0.1`,
-  `[::1]` or `localhost` with its port ignored, and answers any other name `421` (ikigai-web
-  README:56-61), which stops DNS rebinding. **The `::1` rule:** on the IPv6 listener the only
-  address Desk opens is `http://[::1]:{port}/`, with the brackets; a session made on one origin
-  is useless on the other, because its secret is in that origin's `sessionStorage`. Desk adds
-  one rule of its own: the `Host` port must be its own port, so a page on another loopback port
-  cannot name it.
+- **The door.** Desk serves the HTML face through the crate ikigai-web 0.7.0, the inbound-HTTP
+  library the demo host uses (`demo/Cargo.toml:31`; `demo/src/lib.rs:1131`). The library makes
+  no request root by default: every `serve*` function takes a `CapFn`, which maps each request to
+  the capability it runs under (ikigai-web 0.7.0 (crate) `src/lib.rs:1119-1154`), and
+  `public_cap()` is the empty capability (ikigai-web 0.7.0 (crate) `src/lib.rs:144-149`). The
+  demo passes its own `cap()`, one fixed capability for every request (`demo/src/lib.rs:1124-1126`).
+  Desk's `CapFn` answers the empty capability for a request without a valid `Desk-Session`
+  header, and, for one with it, the person's Desk capability plus `urn:cap:kernel:listen` (for
+  the push stream below).
+- **Admission comes before the kernel.** Three answers never reach the kernel, so an empty
+  capability does not refuse them: `OPTIONS`, the `?description` face and the push stream
+  (ikigai-web 0.7.0 (crate) README:52-58). So "the shell and nothing else" for a request without
+  a session is enforced in Desk's own `AdmitFn` (`EdgeConfig::admit_fn`), which sees every
+  request before the door gives any answer. Without a valid `Desk-Session` it admits only a
+  `GET` or `HEAD` of the shell document and its static assets, and the one launch write below.
+  Everything else is refused `403` there, `OPTIONS`, `?description` and the stream included.
+- **Bind and `Host`.** `127.0.0.1` on a port the system chooses, never `0.0.0.0`. `::1` only
+  when `127.0.0.1` cannot be bound. The library has no built-in `Host` rule: a host refuses a
+  misdirected request with `421` from its own `AdmitFn` (ikigai-web 0.7.0 (crate) README:52-58;
+  the doctest at ikigai-web 0.7.0 (crate) `src/lib.rs:270-310` does exactly this for one name).
+  Desk writes the whole rule, name and port, in its `AdmitFn`: the `Host` must be exactly
+  `127.0.0.1:{port}`, or on the IPv6 listener `[::1]:{port}` with the brackets, where `{port}`
+  is Desk's own. Any other name (`localhost` included) or any other port is `421`. This stops
+  DNS rebinding, and stops a page on another loopback port from naming Desk. A session made on
+  one of the two origins is useless on the other, because its secret is in that origin's
+  `sessionStorage`.
+- **The push stream.** Live views use the library's server push: with `EdgeConfig::push` set, a
+  `GET /_ikigai/push` answers `text/event-stream`, backed by a kernel cut listener under the
+  request's capability, and a capability without `urn:cap:kernel:listen` is refused `403`
+  (ikigai-web 0.7.0 (crate) README:381-417 and `src/push.rs`). The demo does not set `push`
+  (`demo/src/lib.rs:1097`, `door()`). Desk sets it, and its `CapFn` adds the listen scope only
+  for a request with a valid session, so the stream is authorized as every other request is.
+- **The session, not a cookie.** Cookies are not isolated by port (RFC 6265, section 8.5) and
+  `SameSite` treats every port of `127.0.0.1` as one site, so a cookie Desk set would also be
+  sent to any other server on a loopback port, including one another local user runs, which
+  could replay it to Desk. So Desk sets **no cookie**. Every document Desk serves is **the shell
+  only**, with no host content; the shell reads the secret from `sessionStorage` (which another
+  port's page cannot read, since an origin includes its port) and sends every view request,
+  every form submit and the push stream by script, with the header `Desk-Session`. Today a
+  page's document carries its content and a form submits natively; under this scheme neither
+  does (section 16). A request without the header gets the shell and nothing else. A write also
+  needs an `Origin` equal to Desk's own: Desk's `AdmitFn` calls the library's
+  `OriginCheck::check` (ikigai-web 0.7.0 (crate) README:455-462), which refuses an `Origin` of
+  `null`, with the one exception below. The scheme is decision 16.
+- **The stream carries the header too.** The shell opens the stream with `EventSource` today
+  (`assets/shell.js:598-608`; README.md:214-216), and `EventSource` cannot send a request
+  header. Under decision 16 option (a) the shell opens it with `fetch`, sending `Desk-Session`,
+  and reads the event-stream body itself. The URL carries only `path=` parameters, never the
+  secret (the library refuses any other parameter `400`, ikigai-web 0.7.0 (crate)
+  README:396-399, and a secret in a URL would be in histories and logs). `fetch` does not
+  reconnect or send `Last-Event-ID` on its own, so the shell reopens the stream itself after an
+  end or an error, with a backoff, and treats every reopen as a `resync`: it refetches every live
+  view once, as it already does when a stream is reopened (README.md:223-225).
 - **Launch (one token per press).** "Open in browser", the Help menu item and `--browser` each
   ask the running Desk to mint a fresh launch token. `--browser` reaches a running instance
   through Desk's control socket: a Unix domain socket in a 0700 directory of the config home on
   macOS and Linux, a named pipe whose access list admits only the person's account on Windows.
   With no running instance, `--browser` starts Desk, which then does the same. The token never
   enters an argument list, which other local users can read (`/proc/{pid}/cmdline` on Linux,
-  `ps` on macOS): Desk writes a one-time HTML file, mode 0600 in that 0700 directory, whose form
-  POSTs the token to `/_desk/open`, and opens **that file's path** with `open`, `xdg-open` or
-  `start`. The file is deleted on first use or after 60 seconds. `/_desk/open` checks the
+  `ps` on macOS). Desk writes it in **exactly one place**: a one-time HTML file, mode 0600 in
+  that 0700 directory, deleted on first use or after 60 seconds, whichever comes first. The
+  file's form POSTs the token to `/_desk/open` and **submits itself** when the page loads, and
+  Desk opens **that file's path** with `open`, `xdg-open` or `start`. `/_desk/open` checks the
   token's hash, refuses it ever after, and answers a no-store bootstrap page that puts a new
   session secret into `sessionStorage` and replaces its own location with `/`, so neither value
   is in the history.
-- **The session, not a cookie.** Cookies are not isolated by port (RFC 6265, section 8.5) and
-  `SameSite` treats every port of `127.0.0.1` as one site, so a cookie Desk set would also be
-  sent to any other server on a loopback port, including one another local user runs, which
-  could replay it to Desk. So Desk sets **no cookie**. Every document Desk serves is the shell
-  with no host content; the shell reads the secret from `sessionStorage` (which another port's
-  page cannot read, since an origin includes its port) and fetches every view with the header
-  `Desk-Session`. A request without it gets the shell and nothing else. A write also needs an
-  `Origin` equal to Desk's own. The scheme is decision 16.
+  - **The one write admitted on the token alone.** A page loaded from a file has an opaque
+    origin, so its POST arrives with `Origin: null`, which the Origin rule above and test 10
+    refuse. Desk's `AdmitFn` therefore admits exactly one write without Desk's `Origin` and
+    without a session: a `POST /_desk/open` whose `Origin` is `null` or absent and whose body
+    is the token alone. A forged POST from any other page gains nothing without the 256-bit
+    token, and the endpoint grants no more than a fresh session.
+  - **Timing.** The person does nothing within the 60 seconds: the form submits itself, so the
+    limit bounds only the time between the press and the browser loading the file. It is no
+    time limit on the person (SC 2.2.1). A slow browser is answered by pressing again.
+  - **A used or expired token.** `/_desk/open` answers `403`, `no-store`, with a page that
+    starts no session, carries no host content and says: "This link to Desk was already used or
+    has expired. Nothing was opened. Go back to Desk and choose Open in your browser again."
+  - **A browser that cannot read the config home.** A sandboxed browser may not read Desk's
+    file: a Snap browser cannot read hidden folders in the home folder, and a Flatpak browser
+    reads only files handed to it through the document portal. On Linux, Desk opens the file
+    through the desktop portal's `OpenFile` when one is present, which hands the file itself to
+    the browser. When a token is not used within its 60 seconds, Desk's window says "Your
+    browser did not open Desk. If it runs in a sandbox, use a code instead" and offers a
+    **typed launch code**: Desk opens `http://127.0.0.1:{port}/` (no secret in it), whose shell
+    without a session shows one field, "Code shown in Desk's window", and Desk's window shows the
+    code. The code is 10 characters from a 32-character alphabet with no look-alike characters
+    (50 bits), single use, void after five wrong entries in all or when the person closes the
+    dialog, with no time limit (SC 2.2.1) and paste allowed (SC 3.3.8). Its POST comes from
+    Desk's own origin, so it passes the Origin rule.
 - **What is never kept.** Every response that carries host content is `Cache-Control:
   no-store`, and every entry field, code field and passphrase field is `autocomplete=off`.
   **What a browser may still keep:** its history of Desk's URLs (paths carry a host id, a layer
@@ -834,6 +915,7 @@ accessible way in. The ui-config design asks this of any host with a native wind
   spelling dictionary's learned words if the person adds one. Section 9's rule is about the
   files Desk writes; the browser's own stores are the person's browser's, and the browser-face
   help page says so in words.
+
 | Check | Result | Evidence |
 |---|---|---|
 | HTML face: axe, WCAG 2.2 A and AA, on Desk's screens | Blocked | Not built. Would run `axe/check.mjs` over Desk's pages, as CI's `axe` job does for the demo (ACCESSIBILITY.md:216). |
@@ -856,7 +938,7 @@ accessible way in. The ui-config design asks this of any host with a native wind
 | No information by color alone (SC 1.4.1) | Blocked | Not built. By design every state (unread, held, lapsed, refused, source) is in words (sections 5, 6.3); no check has run. |
 | Text scale to 200% (SC 1.4.4) | Blocked on the HTML face (not built); **Fail** on the native face by inspection | The native face uses fixed pixel sizes (`gpui/src/native.rs:785`, `gpui/src/native.rs:1408`); section 16, increment 2. |
 | Accessible authentication (SC 3.3.8): paste allowed in the pairing code and passphrase fields, no cognitive test | Blocked | Not built. The fields are `autocomplete=off` but never block paste (sections 4.2, 10.1); the native face has no masked input yet (`gpui/README.md:192`). Would be tested by pasting into each field in Playwright. |
-| Timing adjustable (SC 2.2.1): a warning before a lease ends, with "Renew" | Blocked | Not built. Design: a held lease says "ends in 5 minutes" once in the status region at five minutes before `layers:leaseUntil`, with "Renew" beside it (section 6.3); a session never times out while Desk runs. |
+| Timing adjustable (SC 2.2.1): a warning before a lease ends, with "Renew"; a lease shorter than five minutes; the launch | Blocked | Not built. Design: a held lease says its end once in the status region at five minutes before `layers:leaseUntil`, with "Renew" beside it; a lease of five minutes or less is said at once when the take succeeds (section 6.3); a session never times out while Desk runs; the launch file's 60 seconds is no limit on the person, because its form submits itself, and the typed launch code has no time limit (section 10.1). Would be tested with an injected clock and a 3-minute lease. |
 
 **What would unblock the native checks:** a GPUI release carrying AccessKit and turned on
 (ACCESSIBILITY.md:266-269; `gpui/README.md`, "Accessibility tree"); window tests run in CI on
@@ -873,13 +955,15 @@ their own. A person and an agent holding the same grant see the same model.
   `urn:cap:desk:read:host:{h}:layer:talk` and `urn:cap:desk:say:host:{h}:layer:talk` sees that
   one layer, reads it and writes to it. Every other layer, host, draft and preference is absent
   from its model, not refused at the face.
-- **Its door.** An agent reaches Desk through Desk's agent door: the tool list is served over
-  standard input and output to an agent process **Desk itself starts** for the person (the MCP
-  stdio transport), never over a listening socket. Its proof is the pipe: only the process Desk
-  spawned holds it, so the credential is bound to its holder and nothing is a bearer token. The
-  agent's grant is stored in its own atom, `urn:iki:desk:agent:id:{a}` (section 2.2), as a list
-  of Desk scopes the person chose on the trusted path, and is checked by Desk's kernel on each
-  call. An agent that should run without Desk is an actor of its own with its own certificate
+- **Its door** is decision 21, and **no agent door is in the first build**: no increment of
+  section 16 builds one, and test 4 belongs to the build that adds it. The recommended door
+  serves the tool list over standard input and output to an agent process **Desk itself
+  starts** for the person (the MCP stdio transport), never over a listening socket. Its proof is
+  the pipe: only the process Desk spawned holds it, so the credential is bound to its holder and
+  nothing is a bearer token. The agent's grant is stored in its own atom,
+  `urn:iki:desk:agent:id:{a}` (section 2.2), as a list of Desk scopes the person chose on the
+  trusted path, and is checked by Desk's kernel on each call. Until then, and always for an
+  agent that should run without Desk, an agent is an actor of its own with its own certificate
   (section 4.5; decision 12).
 - **Drafts.** An agent does **not** read the person's drafts unless the person grants
   `urn:cap:desk:draft:read:host:{h}` to it; it reads its own drafts, the ones it made.
@@ -919,6 +1003,44 @@ notarized, and a Keychain access group in its entitlements; a Windows MSI or MSI
 code-signing certificate; a Linux AppImage or Flatpak, with the Flatpak's portal for opening
 the browser; a reproducible release build in CI for each target; and a published checksum and
 signature per artifact. The updater is not designed here (decision 13).
+
+### 12.1 Two machines, one Desk per config home, and a host that cannot be reached
+
+- **One person on two machines.** Each machine's Desk makes its own identity per host, and the
+  private key never leaves the keystore it was made in, so nothing is copied or synced between
+  machines. Each machine is therefore its own certificate and, to the host, its own principal
+  (README:313-317, 537-541), enrolled or joined on its own: an invite's code is used once
+  (section 4.2), so the second machine needs its own invite or join. This is
+  ikigai-layers-client's one-certificate-per-actor rule applied to machines (client
+  README:252-257). Unread state, cursors and drafts are per machine and never synced. "My takes"
+  is this machine's: the host stamps a taker by its certificate, so a lease taken on the other
+  machine shows as taken by another principal, and only that machine can renew or settle it. The
+  host screen says "This computer's identity for {host label}. Another computer you use has its
+  own."
+- **One running Desk per config home.** At start Desk takes an exclusive advisory lock on
+  `{home}/run/lock`. When another Desk holds it, the new process opens nothing in the config
+  home: it hands its request (show the window, or `--browser`) to the running one over the
+  control socket (section 10.1) and exits. Two processes writing the same atoms would race on
+  cursors, unread state and the reader import. The operating system releases the lock of a
+  process that crashed.
+- **A host that cannot be reached.** It is Unavailable in that host's frame (section 2.5), never
+  a refusal, and the other hosts keep running. Desk retries with a backoff from 5 seconds to 5
+  minutes, says "Cannot reach {host label} since {time}; trying again at {time}" in the frame
+  once, and offers "Try now". Nothing a host sent is cached on disk (section 14), so after a
+  restart with the host unreachable the window shows the host's label and that sentence and no
+  layers or entries. While Desk keeps running, what it already holds in memory stays shown,
+  marked "Not up to date". On reconnect the feed wait resumes from the stored cursor, so no event
+  is lost unless the epoch changed (section 7).
+  - **An unsent entry waits.** A send that fails as Unavailable, or whose answer never arrives,
+    leaves the draft in place (in memory in the first build, decision 11), marked "Not sent yet:
+    {host label} cannot be reached", with "Send now". Desk resends it on reconnect only with the
+    **same `idempotency-key`**, and only while the first attempt is within the layer's
+    `ik:resendWindow` (README 0.14.1:799-812), so the host stores it at most once and answers a
+    repeat with the first answer. Past the window, or on a host that publishes no
+    `ik:resendWindow`, Desk does not resend on its own: it says "This entry may have reached
+    {host label}. Check the layer before sending it again", and a new send uses a new key.
+  - **A take** whose answer never arrived is not retried blind: section 6.3's lost-reply rule
+    reads `state=taken` first.
 
 ## 13. What this application teaches the principles
 
@@ -1005,7 +1127,8 @@ Nothing is cached on disk except the atoms marked "stored" in section 2.2.
 3. **No grant, no element.** Under a grant without `say` on a layer, the composed model has no
    form for it. Under one without `read`, the layer is absent from every list, and an IRI to it
    is Denied.
-4. **An agent's model.** Under an attenuated agent capability, the model holds exactly the
+4. **An agent's model** (in the build that adds the agent door, decision 21; not the first).
+   Under an attenuated agent capability, the model holds exactly the
    granted layers, and the identity, host, join and preference endpoints are absent from its tool
    list. A call to them is Denied before any request reaches a door (count the door's requests).
 5. **The form from shapes.** For each layer in `tests/host/layers` and the README's examples,
@@ -1020,11 +1143,16 @@ Nothing is cached on disk except the atoms marked "stored" in section 2.2.
    and says so once.
 9. **Revocation.** Put the fingerprint on `deny.txt`: the next request is refused, the host's
    layers disappear, and drafts remain sealed.
-10. **Loopback face.** The listener refuses a non-loopback bind, a wrong `Host` (and a right host
-    with another port), a second use of a launch token, a token after 60 seconds, a view request
-    without `Desk-Session`, and a write without a matching `Origin`. No response sets a cookie,
-    every response with host content is `no-store`, and no argument list Desk starts holds a
-    token (the test reads the spawned command line).
+10. **Loopback face.** The listener refuses a non-loopback bind; a wrong `Host`, `localhost`, and
+    a right host with another port (`421`, from Desk's `AdmitFn`); a second use of a launch
+    token and a token after 60 seconds (the "already used or expired" page, no session); a view
+    request, an `OPTIONS`, a `?description` and a push stream without `Desk-Session` (`403`
+    before the kernel); and a write without a matching `Origin`. It admits a `POST /_desk/open`
+    carrying `Origin: null` and a valid token, and no other write with `Origin: null`. A push
+    stream opened by `fetch` with the header hears a cut on a view it named. A typed launch code
+    is void after five wrong entries. No response sets a cookie, no document carries host
+    content, every response with host content is `no-store`, and no argument list Desk starts
+    holds a token (the test reads the spawned command line).
 11. **The two faces agree.** For every screen of every shipped arrangement, the model the HTML
     face renders equals the one the native face draws. The native face loads through
     `Worker::load`, which is the gpui target's only (`gpui/src/worker.rs:64`); the HTML face's model
@@ -1036,6 +1164,17 @@ Nothing is cached on disk except the atoms marked "stored" in section 2.2.
     equals gonk's `proof(code, fingerprint)` (its RFC 4231 vector too); a pending read is
     "waiting"; a current entitlement approves; a superseded, expired, revoking or gonk-only one
     does not.
+14. **Stored versions and the import.** For each atom in the persisted-state table, a fixture
+    of every version ever released is kept in the repository and read by the current build into
+    the same model. A file of a newer version opens its host read-only and is left byte for byte
+    unchanged; an unparsable one is moved aside and said. The reader-identity import is run with
+    a crash injected after each of its six steps in turn, and every restart ends with the key in
+    the keystore once, the import recorded once, the reader's `client.key` removed, and one
+    backup; run twice, it changes nothing the second time. A downgrade then an upgrade (write
+    with build N, read with N-1, then with N again) loses and rewrites nothing.
+15. **Two instances, one config home.** A second Desk started on the same config home does not
+    open it: it hands its request to the running one through the control socket and exits
+    (section 12.1).
 
 ## 16. What must exist first, and the first build as increments
 
@@ -1051,7 +1190,10 @@ What Desk needs that does not exist today, with its state on `main` at `823e965`
 | A masked input on the native face (pairing code, passphrase) | **Not built**: no password hint | `gpui/README.md:192` ("Other field input hints use text editing") |
 | A reload key on the native face | **Not built** | section 7's "press F5" needs it; no key binding for reload in `gpui/src/native.rs` |
 | Native focus restored by node path after a reload | **Not built** | `gpui/src/native.rs:338-353` |
-| A push stream on the HTML door | **Not in ikigai-web 0.7.0** | section 10.1 |
+| The push stream on Desk's loopback door | **Exists in the library, not turned on**: ikigai-web 0.7.0 (crate) serves it when `EdgeConfig::push` is set and the capability holds `urn:cap:kernel:listen`; the demo sets neither | ikigai-web 0.7.0 (crate) README:381-417, `src/push.rs`; `demo/src/lib.rs:1097`, `demo/src/lib.rs:1124-1126` |
+| The shell opening the stream with `fetch` and a `Desk-Session` header (decision 16 (a)) | **Not built**: the shell opens `EventSource`, which cannot send a header | `assets/shell.js:598-608`; README.md:214-216 |
+| Documents that are the shell only, with every view request and every form submit sent by script with the header | **Not built**: today a page's document carries its content, and a form submits natively | section 10.1; README.md:46 (`pages`: the shell over a page's header, title and fragment, in one document) |
+| Desk's `AdmitFn`: the `Host` rule (name and port), the session gate before `OPTIONS`, `?description` and the stream, the Origin check, and the one token-only write `/_desk/open` | **Not built**; the library has the hook and no built-in rule | ikigai-web 0.7.0 (crate) README:52-58, 455-462; `src/lib.rs:270-310` |
 | `form::from_shape` | **Not built**; its shape reader is (`src/view.rs:19-26`) | section 6.1 |
 
 **The first build, as increments.** Each ends with a check that must pass before the next.
@@ -1063,7 +1205,7 @@ What Desk needs that does not exist today, with its state on `main` at `823e965`
 | 3 | The setting stack and a persisted preference, after PR 120 settles | ikigai-ui | `tests/setting_stack.rs` plus a restart test that the value persists |
 | 4 | Slots as regions confined to one source, with a frame | ikigai-ui | test 2 (`Unresolved` across hosts) |
 | 5 | The ui-config resource with switching, and flows with a computed step | ikigai-ui | test 12 |
-| 6 | A push stream on the loopback door, and the no-cookie session (10.1) | ikigai-web / Desk | test 10 |
+| 6 | The loopback door on ikigai-web 0.7.0: Desk's `CapFn` and `AdmitFn`, `EdgeConfig::push` with the listen scope for a session, the no-cookie session; and the shell's script-only mode (shell-only documents, views, submits and the stream sent with `Desk-Session` by `fetch`) | ikigai-ui (`assets/shell.js`) / Desk | test 10 |
 | 7 | Identity per host in the keystore; add a host (descriptor, or door + `server.crt` + pin) | Desk | test 1, and a pin-mismatch test |
 | 8 | Open join to public feeds; reading `feed` and `talk` with `last=` and `continueAfter`; unread | Desk | tests 3 and 8, and a cut-page test against a 0.14 host with a small budget |
 | 9 | Enrollment by invite with the built proof, and the approval rule | Desk | test 13 |
@@ -1095,7 +1237,7 @@ What Desk needs that does not exist today, with its state on `main` at `823e965`
 6. **The first build's scope.** Recommendation: the increments of section 16, in that order,
    each finished with its check before the next starts. Increments 1-6 are in ikigai-ui and
    are prerequisites; Desk's own build is increments 7-12. Tuplespaces, sealed drafts, supplied
-   arrangements and an agent's own certificate are not in it.
+   arrangements, the agent door (decision 21) and an agent's own certificate are not in it.
 7. **One certificate per host, or one for all.** Recommendation: **one per host.** Principals
    are opaque per host (README:313-317), and one shared fingerprint would let two hosts link the
    person.
@@ -1113,14 +1255,15 @@ What Desk needs that does not exist today, with its state on `main` at `823e965`
     DPAPI) stores (ikigai-secret README:598-599). Desk should not write its own.
 11. **Do drafts persist?** Recommendation: **in memory only for the first build.** A closed
     window loses an unsent draft, and the window asks first. Sealed drafts (section 9) come later.
-12. **An agent's own certificate.** Recommendation: **not in the first build**; the agent uses
-    Desk's kernel under an attenuated capability and the person's certificate, and Desk records
-    "sent by an agent". Later, an agent gets its own certificate enrolled as a
-    `prov:SoftwareAgent` acting for the person (README:258-259), so the host stamps it.
-    ikigai-layers-client's rule is one certificate per actor, so a person and their agent are
-    told apart, stamped apart and revoked apart (client README:252-257). Desk's first build
-    departs from that rule for an agent working inside Desk's window, and says so in the window;
-    an agent that works on hosts by itself must have its own certificate.
+12. **An agent's own certificate.** Recommendation: **not in the first build**, which has no
+    agent door (decision 21). When the door comes, the agent uses Desk's kernel under an
+    attenuated capability and the person's certificate, and Desk records "sent by an agent".
+    Later, an agent gets its own certificate enrolled as a `prov:SoftwareAgent` acting for the
+    person (README:258-259), so the host stamps it. ikigai-layers-client's rule is one
+    certificate per actor, so a person and their agent are told apart, stamped apart and revoked
+    apart (client README:252-257). The build with the agent door departs from that rule for an
+    agent working inside Desk's window, and says so in the window; an agent that works on hosts
+    by itself must have its own certificate.
 13. **The updater.** Not designed here. Recommendation: **decide after the first signed build**;
     until then, a person downloads a new version. List the options then (platform stores,
     Sparkle and WinSparkle, a signed self-update).
@@ -1137,7 +1280,13 @@ What Desk needs that does not exist today, with its state on `main` at `823e965`
     `sessionStorage`, sent as a header, with no cookie and documents that carry no host content
     (section 10.1); (b) an `HttpOnly; SameSite=Strict` cookie, which every other loopback port
     also receives (RFC 6265, section 8.5); (c) WebAuthn on the loopback origin at every press.
-    Recommendation: **(a)**. It needs JavaScript in the shell, which the live views already need.
+    Recommendation: **(a)**. It makes the HTML face **script-only**: every document is the
+    shell with no content, and every view, every form submit and the push stream are sent by
+    script with the header (the stream by `fetch`, since `EventSource` cannot send one). A
+    browser with script turned off gets the shell and a sentence saying the browser face needs
+    script, where today's pages also work without it (README.md:41, the theme chooser's Apply
+    button "for a page with no script"). The live views already need script. The shell's change
+    is listed in section 16 and is increment 6.
 17. **How often Desk rereads a host's grant.** Options: only on a reconnect and a Denied; or
     also every N minutes. Recommendation: **also every 15 minutes while the window is open**,
     because no feed event announces a changed grant (section 7).
@@ -1157,3 +1306,13 @@ What Desk needs that does not exist today, with its state on `main` at `823e965`
     README.md:667-671); on for the `inbox` only; on. Recommendation: **off**, with the setting
     offered on the first live view's help and in the `simplified` arrangement's defaults asked
     once, because an unexpected announcement interrupts a screen reader's reading.
+21. **The agent door, and whether it is in the first build.** Options: (a) MCP over standard
+    input and output to an agent process Desk starts for the person, the pipe being the proof
+    (section 11); (b) a local socket in the 0700 run directory that any agent process of the
+    person's account may connect to, which needs a credential the agent presents (a bearer value
+    for `## Tokens`, or a certificate of its own) because the account alone does not tell agents
+    apart; (c) no agent door: an agent works on hosts directly as its own actor with its own
+    certificate (ikigai-layers-client, client README:252-257), and Desk shows its entries like
+    anyone's. Recommendation: **(c) for the first build**, since no increment of section 16
+    builds a door and test 4 has nothing to run against, then **(a)** in a later build, with
+    test 4 as its check. (b) is not recommended: it adds a bearer value for no case (a) misses.
