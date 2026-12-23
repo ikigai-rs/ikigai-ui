@@ -24,8 +24,8 @@
 //! value in the request. A host can pin a setting. [`Stack::space`] is named by its id alone,
 //! never by a value; a host that layers a person's preferences in uses
 //! [`crate::preference::Preferences::space`], whose settings read the person's current values
-//! when asked and hang from their preference atoms, so a write recomputes every page that read
-//! one. No face reads an accessibility setting yet: only each one's default holds.
+//! when asked and hang from their one preferences resource, so a write recomputes every page
+//! that read one. No face reads an accessibility setting yet: only each one's default holds.
 
 use std::sync::Arc;
 
@@ -232,7 +232,7 @@ pub enum Source {
     /// kept so it lands between the host and the person. Not the operator's configuration:
     /// that is [`Source::Host`].
     UiConfig,
-    /// The person's own preference (`urn:iki:ui:preference:person:{p}:name:{setting}`), or the
+    /// The person's own preference (a pair in `urn:iki:ui:preference:person:{p}`), or the
     /// value of the profile they chose, which a preference for one setting beats.
     Preference,
     /// An explicit value in the request.

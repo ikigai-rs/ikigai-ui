@@ -52,32 +52,32 @@ fn conforms() {
         ikigai_ui_demo::root(store),
     ]));
     let kernel = ikigai_ui_demo::kernel(root.clone());
-    // The demo person's preference (ledger #5203), holding one value so every verb has
+    // The demo person's preferences (ledger #5203), holding one pair so every verb has
     // something to answer for them; probed as that person.
     let as_person = ikigai_core::Capability::scoped(Vec::<String>::new())
         .with_principal(ikigai_ui_demo::PERSON)
         .unwrap();
     let seed = ikigai_core::Request::new(
         Verb::Sink,
-        ikigai_core::Iri::parse(
-            ikigai_ui::preference::name(ikigai_ui_demo::PERSON, "motion").unwrap(),
-        )
-        .unwrap(),
+        ikigai_core::Iri::parse(ikigai_ui::preference::name(ikigai_ui_demo::PERSON).unwrap())
+            .unwrap(),
     )
-    .with_arg("value", ikigai_core::ArgRef::Inline(b"reduce".to_vec()));
+    .with_arg(
+        "content",
+        ikigai_core::ArgRef::Inline(b"motion reduce\n".to_vec()),
+    );
     futures::executor::block_on(kernel.issue(seed, &as_person)).expect("the person's preference");
     let mut suite = Suite::new()
         .fixture(
             Fixture::new("ui-preference", Verb::Source)
                 .binding("p", ikigai_ui_demo::PERSON)
-                .binding("setting", "motion")
                 .capability(as_person.clone()),
         )
         .fixture(Fixture::new("ui-preference", Verb::Exists).capability(as_person.clone()))
         .fixture(
             Fixture::new("ui-preference", Verb::Sink)
-                .arg("value", "reduce")
-                .arg("content", "value=reduce")
+                .arg("content", "motion=reduce")
+                .arg("content-type", "application/x-www-form-urlencoded")
                 .capability(as_person.clone()),
         )
         // As in ikigai-ui's tests/conformance.rs: live by decision, existence-sensitive.

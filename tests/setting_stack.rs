@@ -40,7 +40,7 @@ fn host(prefs: &Preferences) -> Kernel {
     let space = EndpointSpace::new()
         .bind(Exact::new("urn:iki:ui:screen:name:plain"), plain())
         .bind(
-            UriTemplate::parse(format!("{}{{p}}:name:{{setting}}", preference::PREFIX)).unwrap(),
+            UriTemplate::parse(format!("{}{{p}}", preference::PREFIX)).unwrap(),
             prefs.endpoint(),
         );
     common::host_with(None, vec![Arc::new(space)])
@@ -60,16 +60,27 @@ fn req(verb: Verb, iri: &str) -> Request {
     Request::new(verb, Iri::parse(iri).unwrap())
 }
 
-fn sink(
-    kernel: &Kernel,
-    cap: &Capability,
-    who: &str,
-    name: &str,
-    value: &str,
-) -> Result<(), Error> {
-    let r = req(Verb::Sink, &preference::name(who, name).unwrap())
-        .with_arg("value", ArgRef::Inline(value.as_bytes().to_vec()));
+/// A Sink of `body` (`name value` lines) to `who`'s preferences, as `cap`.
+fn sink(kernel: &Kernel, cap: &Capability, who: &str, body: &str) -> Result<(), Error> {
+    let r = req(Verb::Sink, &preference::name(who).unwrap())
+        .with_arg("content", ArgRef::Inline(body.as_bytes().to_vec()));
     issue(kernel, r, cap).map(|_| ())
+}
+
+/// A Sink of a form body to `who`'s preferences, as `cap`.
+fn sink_form(kernel: &Kernel, cap: &Capability, who: &str, body: &str) -> Result<(), Error> {
+    let r = req(Verb::Sink, &preference::name(who).unwrap())
+        .with_arg("content", ArgRef::Inline(body.as_bytes().to_vec()))
+        .with_arg(
+            "content-type",
+            ArgRef::Inline(b"application/x-www-form-urlencoded".to_vec()),
+        );
+    issue(kernel, r, cap).map(|_| ())
+}
+
+/// `who`'s value for `name` through their preferences over an empty stack.
+fn value(prefs: &Preferences, who: &str, name: &str) -> String {
+    prefs.stack(who, Stack::new()).resolve(name).unwrap().value
 }
 
 fn setting_in(kernel: &Kernel, scope: Scope, name: &str, verb: Verb) -> Representation {
@@ -156,67 +167,32 @@ fn a_second_person_never_reads_or_writes_the_first_persons_preference() {
     let prefs = Preferences::new();
     let kernel = host(&prefs);
     let (alice, bob) = (person(ALICE), person(BOB));
-    sink(&kernel, &alice, ALICE, "motion", "reduce").unwrap();
-    let mine = issue(
-        &kernel,
-        req(Verb::Source, &preference::name(ALICE, "motion").unwrap()),
-        &alice,
-    )
-    .unwrap();
-    assert_eq!(mine.bytes, b"reduce");
+    sink(&kernel, &alice, ALICE, "motion reduce").unwrap();
+    let iri = preference::name(ALICE).unwrap();
+    let mine = issue(&kernel, req(Verb::Source, &iri), &alice).unwrap();
+    assert_eq!(mine.bytes, b"motion reduce\n");
     // Bob: NotFound for read, write and delete (the endpoint is existence-sensitive), and the
     // error never carries the value.
-    let read = issue(
-        &kernel,
-        req(Verb::Source, &preference::name(ALICE, "motion").unwrap()),
-        &bob,
-    );
+    let read = issue(&kernel, req(Verb::Source, &iri), &bob);
     assert!(matches!(&read, Err(Error::NotFound(_))), "{read:?}");
     assert!(!format!("{read:?}").contains("reduce"));
     assert!(matches!(
-        sink(&kernel, &bob, ALICE, "motion", "full"),
+        sink(&kernel, &bob, ALICE, "motion auto"),
         Err(Error::NotFound(_))
     ));
-    let del = issue(
-        &kernel,
-        req(Verb::Delete, &preference::name(ALICE, "motion").unwrap()),
-        &bob,
-    );
+    let del = issue(&kernel, req(Verb::Delete, &iri), &bob);
     assert!(matches!(del, Err(Error::NotFound(_))));
-    assert_eq!(
-        prefs
-            .stack(ALICE, Stack::new())
-            .resolve("motion")
-            .unwrap()
-            .value,
-        "reduce"
-    );
-    assert_eq!(
-        prefs
-            .stack(BOB, Stack::new())
-            .resolve("motion")
-            .unwrap()
-            .value,
-        "auto"
-    );
-    // An invalid value names the setting, never the value.
-    let bad = sink(&kernel, &alice, ALICE, "motion", "sideways").unwrap_err();
+    assert_eq!(value(&prefs, ALICE, "motion"), "reduce");
+    assert_eq!(value(&prefs, BOB, "motion"), "auto");
+    // An invalid value names the setting, never the value, and stores nothing.
+    let bad = sink(&kernel, &alice, ALICE, "motion sideways").unwrap_err();
     assert!(!format!("{bad:?}").contains("sideways"), "{bad:?}");
-    // Alice may delete her own.
-    issue(
-        &kernel,
-        req(Verb::Delete, &preference::name(ALICE, "motion").unwrap()),
-        &alice,
-    )
-    .unwrap();
-    assert_eq!(
-        prefs
-            .stack(ALICE, Stack::new())
-            .resolve("motion")
-            .unwrap()
-            .value,
-        "auto"
-    );
+    assert!(format!("{bad:?}").contains("motion"), "{bad:?}");
+    assert_eq!(value(&prefs, ALICE, "motion"), "reduce");
+    // Alice may delete her own: every pair at once.
+    issue(&kernel, req(Verb::Delete, &iri), &alice).unwrap();
+    assert_eq!(value(&prefs, ALICE, "motion"), "auto");
+    assert!(issue(&kernel, req(Verb::Source, &iri), &alice).is_err());
 }
 
 #[test]
@@ -241,18 +217,17 @@ fn a_profile_applies_several_settings_and_a_single_preference_overrides_one() {
     let prefs = Preferences::new();
     let kernel = host(&prefs);
     let alice = person(ALICE);
-    sink(&kernel, &alice, ALICE, "profile", "low-vision").unwrap();
+    sink(&kernel, &alice, ALICE, "profile low-vision").unwrap();
     let s = prefs.stack(ALICE, Stack::new());
     for (name, value) in preference::profile("low-vision").unwrap() {
         assert_eq!(s.resolve(name).unwrap().value, value, "{name}");
     }
     assert!(preference::profile("low-vision").unwrap().len() > 1);
-    sink(&kernel, &alice, ALICE, "text-scale", "200").unwrap();
-    let s = prefs.stack(ALICE, Stack::new());
-    assert_eq!(s.resolve("text-scale").unwrap().value, "200");
+    sink(&kernel, &alice, ALICE, "profile low-vision\ntext-scale 200").unwrap();
+    assert_eq!(value(&prefs, ALICE, "text-scale"), "200");
     assert_eq!(
-        s.resolve("contrast").unwrap().value,
-        "more",
+        value(&prefs, ALICE, "spacing"),
+        "wide",
         "the rest of the profile holds"
     );
     // The profile is served as data.
@@ -260,7 +235,7 @@ fn a_profile_applies_several_settings_and_a_single_preference_overrides_one() {
     assert!(String::from_utf8(rep.bytes)
         .unwrap()
         .contains("text-scale 150"));
-    assert!(sink(&kernel, &alice, ALICE, "profile", "nonesuch").is_err());
+    assert!(sink(&kernel, &alice, ALICE, "profile nonesuch").is_err());
 }
 
 #[test]
@@ -285,31 +260,26 @@ fn a_write_to_a_preference_refreshes_an_open_page() {
     assert!(kernel.is_cached_in(&setting(), &alice, &scope));
     assert!(kernel.is_cached_in(&face(), &alice, &scope));
 
-    sink(&kernel, &alice, ALICE, "spacing", "wide").unwrap();
+    sink(&kernel, &alice, ALICE, "spacing wide").unwrap();
     // The Sink's own cut: the setting is not served from cache, and the SAME scope answers
-    // the new value.
+    // the new value. Every setting hangs from the one resource, so the page that read
+    // `target` is recomputed too.
     assert!(!kernel.is_cached_in(&setting(), &alice, &scope));
-    assert_eq!(read(&scope), b"wide");
-    // The page read `target`, not `spacing`, so it stays; a profile hangs every setting,
-    // so choosing one cuts the page that read `target`.
-    assert!(kernel.is_cached_in(&face(), &alice, &scope));
-    sink(&kernel, &alice, ALICE, "profile", "low-vision").unwrap();
     assert!(
         !kernel.is_cached_in(&face(), &alice, &scope),
         "the page is recomputed"
     );
-    assert!(!kernel.is_cached_in(&setting(), &alice, &scope));
+    assert_eq!(read(&scope), b"wide");
+    page(&scope);
+    sink(&kernel, &alice, ALICE, "profile low-vision\nspacing normal").unwrap();
+    assert!(!kernel.is_cached_in(&face(), &alice, &scope));
     assert_eq!(
         read(&scope),
-        b"wide",
+        b"normal",
         "the single preference beats the profile"
     );
-    issue(
-        &kernel,
-        req(Verb::Delete, &preference::name(ALICE, "spacing").unwrap()),
-        &alice,
-    )
-    .unwrap();
+    // A write replaces the set: without `spacing`, the profile's own.
+    sink(&kernel, &alice, ALICE, "profile low-vision").unwrap();
     assert_eq!(read(&scope), b"wide", "the profile's own spacing");
 }
 
@@ -318,7 +288,7 @@ fn the_space_is_named_by_the_id_alone() {
     let prefs = Preferences::new();
     let id = format!("urn:demo:space:screen:person:{ALICE}");
     let kernel = host(&prefs);
-    sink(&kernel, &person(ALICE), ALICE, "motion", "reduce").unwrap();
+    sink(&kernel, &person(ALICE), ALICE, "motion reduce").unwrap();
     let live = prefs.space(ALICE, &Stack::new(), &id).unwrap();
     assert_eq!(
         ikigai_core::Space::id(&live).map(|i| i.to_string()),
@@ -361,67 +331,77 @@ fn with_nothing_set_every_screen_renders_as_before() {
 
 #[test]
 fn the_preferences_screen_is_generated_from_the_settings_contracts() {
-    let node = preference::screen(ALICE, &Stack::new()).unwrap();
+    let node = preference::screen(ALICE, &preference::Pairs::new()).unwrap();
+    // One form, posting to the person's one preferences resource.
+    assert_eq!(node.kind, "form");
     let json = serde_json::to_string(&node).unwrap();
-    for (name, default, values) in setting::ACCESS {
-        assert!(
-            json.contains(&preference::name(ALICE, name).unwrap()),
-            "{name}"
-        );
-        assert!(json.contains(default));
-        for v in *values {
-            assert!(json.contains(v));
-        }
-    }
-    // A form per setting and the profile's, and the profile's clear form; nothing else to
-    // clear before a preference is set.
-    assert_eq!(node.children.len(), setting::ACCESS.len() + 2);
-    assert!(node.children.iter().all(|f| f.kind == "form"));
-    // Each control is labeled by its setting, never by its input's name (`value`).
+    assert!(json.contains(&preference::name(ALICE).unwrap()));
     let label = |n: &ikigai_ui::model::Node| match n.properties.get("label") {
         Some(ikigai_ui::model::Value::Text(t)) => t.clone(),
         _ => String::new(),
     };
-    let choices: Vec<String> = node
+    let prop = |n: &ikigai_ui::model::Node, p: &str| match n.properties.get(p) {
+        Some(ikigai_ui::model::Value::Text(t)) => Some(t.clone()),
+        _ => None,
+    };
+    let choices: Vec<&ikigai_ui::model::Node> = node
         .children
         .iter()
-        .flat_map(|f| f.children.iter().filter(|c| c.kind == "choice"))
-        .map(label)
+        .filter(|c| c.kind == "choice")
         .collect();
+    // Each control is labeled by its setting, never by its input's name, and named by it.
     assert_eq!(
-        choices,
+        choices.iter().map(|c| label(c)).collect::<Vec<_>>(),
         [
             "Motion",
             "Contrast",
             "Text scale (percent)",
             "Spacing",
             "Target size",
+            "Theme",
             "Profile"
         ]
     );
-
-    // A preference the person set has a clear form; a setting the host pinned is a sentence
-    // saying so, with no form that would do nothing.
-    let stack = Stack::new()
-        .set(Source::Preference, "motion", "reduce")
-        .unwrap()
-        .pin("contrast")
-        .unwrap();
-    let node = preference::screen(ALICE, &stack).unwrap();
-    let labels: Vec<String> = node.children.iter().map(label).collect();
-    assert!(labels.iter().any(|l| l == "Clear motion"), "{labels:?}");
-    assert!(!labels.iter().any(|l| l == "Contrast"), "{labels:?}");
-    let fixed = node
+    let names: Vec<String> = choices.iter().filter_map(|c| prop(c, "name")).collect();
+    assert_eq!(names, preference::settable_names().collect::<Vec<_>>());
+    for c in &choices {
+        let name = prop(c, "name").unwrap();
+        // "No preference" first, an empty value, then every value the setting admits.
+        let first = &c.children[0];
+        assert_eq!(label(first), preference::NO_PREFERENCE);
+        assert_eq!(
+            prop(first, "value").as_deref(),
+            Some(""),
+            "submits the empty string"
+        );
+        let values: Vec<String> = c.children[1..]
+            .iter()
+            .filter_map(|o| prop(o, "value"))
+            .collect();
+        assert_eq!(values, preference::choices(&name), "{name}");
+        assert_eq!(prop(c, "value"), None, "{name}: nothing stated");
+    }
+    // One Save; no clear forms.
+    let buttons: Vec<String> = node
         .children
         .iter()
-        .find(|c| c.kind == "text")
-        .expect("the pinned setting's sentence");
-    assert!(
-        serde_json::to_string(fixed)
-            .unwrap()
-            .contains("Contrast: auto. This host fixes it"),
-        "{fixed:?}"
-    );
+        .filter(|c| c.kind == "button")
+        .map(label)
+        .collect();
+    assert_eq!(buttons, ["Save preferences"]);
+
+    // What the person stated is selected, the profile included.
+    let stated = preference::parse_body(b"motion reduce\nprofile calm\n", None).unwrap();
+    let node = preference::screen(ALICE, &stated).unwrap();
+    let chosen: Vec<(String, Option<String>)> = node
+        .children
+        .iter()
+        .filter(|c| c.kind == "choice")
+        .map(|c| (prop(c, "name").unwrap(), prop(c, "value")))
+        .collect();
+    assert!(chosen.contains(&("motion".into(), Some("reduce".into()))));
+    assert!(chosen.contains(&("profile".into(), Some("calm".into()))));
+    assert!(chosen.contains(&("spacing".into(), None)));
 }
 
 #[test]
@@ -454,39 +434,87 @@ fn a_person_sets_only_what_is_theirs_to_set() {
     let prefs = Preferences::new();
     let kernel = host(&prefs);
     let alice = person(ALICE);
-    for name in ["target", "viewer", "locale", "density"] {
-        let iri = format!("{}{ALICE}:name:{name}", preference::PREFIX);
-        let r = req(Verb::Sink, &iri).with_arg("value", ArgRef::Inline(b"svg".to_vec()));
+    let invalid = |got: Result<(), Error>, what: &str| {
+        let err = got.expect_err(what);
         assert!(
-            matches!(issue(&kernel, r, &alice), Err(Error::NotFound(_))),
-            "{name}"
+            matches!(err, Error::InvalidArgument { .. }),
+            "{what}: {err:?}"
         );
-        assert!(preference::name(ALICE, name).is_err(), "{name}");
+        err
+    };
+    // Not a person's to set: the setting is named, the value never is.
+    for name in ["target", "viewer", "locale", "density", "colour"] {
+        let err = invalid(sink(&kernel, &alice, ALICE, &format!("{name} svg")), name);
+        assert!(!format!("{err:?}").contains("svg"), "{err:?}");
+        assert!(format!("{err:?}").contains(name), "{err:?}");
     }
     for theme in ikigai_ui::THEMES {
-        sink(&kernel, &alice, ALICE, "theme", theme).unwrap();
+        sink(&kernel, &alice, ALICE, &format!("theme {theme}")).unwrap();
+        assert_eq!(value(&prefs, ALICE, "theme"), *theme);
     }
-    assert!(sink(&kernel, &alice, ALICE, "theme", "sepia").is_err());
-    // An out-of-list value for each setting, and a value over the limit.
+    invalid(sink(&kernel, &alice, ALICE, "theme sepia"), "sepia");
+    // An out-of-list value for each setting, and a value over the setting limit.
     for (name, _, _) in setting::ACCESS {
-        let bad = sink(&kernel, &alice, ALICE, name, "sideways").unwrap_err();
-        assert!(matches!(bad, Error::InvalidArgument { .. }), "{name}");
-        assert!(!format!("{bad:?}").contains("sideways"));
+        let err = invalid(
+            sink(&kernel, &alice, ALICE, &format!("{name} sideways")),
+            name,
+        );
+        assert!(!format!("{err:?}").contains("sideways"));
         let long = "a".repeat(257);
-        assert!(sink(&kernel, &alice, ALICE, name, &long).is_err(), "{name}");
+        invalid(
+            sink(&kernel, &alice, ALICE, &format!("{name} {long}")),
+            name,
+        );
     }
-    // A piped value: `content` instead of `value`.
-    let r = req(Verb::Sink, &preference::name(ALICE, "motion").unwrap())
-        .with_arg("content", ArgRef::Inline(b"reduce\n".to_vec()));
-    issue(&kernel, r, &alice).unwrap();
-    assert_eq!(
-        prefs
-            .stack(ALICE, Stack::new())
-            .resolve("motion")
-            .unwrap()
-            .value,
-        "reduce"
+    // All or nothing: one bad pair stores none of the body.
+    sink(&kernel, &alice, ALICE, "motion reduce").unwrap();
+    invalid(
+        sink(&kernel, &alice, ALICE, "spacing wide\nmotion sideways"),
+        "one bad pair",
     );
+    assert_eq!(value(&prefs, ALICE, "spacing"), "normal");
+    assert_eq!(value(&prefs, ALICE, "motion"), "reduce");
+    // Each name once.
+    invalid(
+        sink(&kernel, &alice, ALICE, "motion reduce\nmotion auto"),
+        "twice",
+    );
+    // Over 1024 bytes, refused before it is parsed.
+    let big = format!("motion reduce\n{}", " ".repeat(preference::MAX_BODY));
+    invalid(sink(&kernel, &alice, ALICE, &big), "over the body limit");
+    // A body with no pair is refused, never a clear: the stored set stays.
+    for empty in ["", "\n\n"] {
+        invalid(sink(&kernel, &alice, ALICE, empty), "no pair");
+    }
+    invalid(sink_form(&kernel, &alice, ALICE, ""), "an empty form");
+    assert_eq!(value(&prefs, ALICE, "motion"), "reduce");
+    // A media type preferences do not take.
+    let r = req(Verb::Sink, &preference::name(ALICE).unwrap())
+        .with_arg("content", ArgRef::Inline(b"{\"motion\":\"auto\"}".to_vec()))
+        .with_arg("content-type", ArgRef::Inline(b"application/json".to_vec()));
+    assert!(matches!(
+        issue(&kernel, r, &alice),
+        Err(Error::InvalidArgument { .. })
+    ));
+    // A form body replaces the whole set; an empty value states no preference for that name.
+    sink_form(&kernel, &alice, ALICE, "motion=&spacing=wide&profile=").unwrap();
+    assert_eq!(value(&prefs, ALICE, "motion"), "auto");
+    assert_eq!(value(&prefs, ALICE, "spacing"), "wide");
+    let got = issue(
+        &kernel,
+        req(Verb::Source, &preference::name(ALICE).unwrap()),
+        &alice,
+    )
+    .unwrap();
+    assert_eq!(got.bytes, b"spacing wide\n");
+    // Every value empty: a set with no pair, so nothing is stored and Exists says so.
+    sink_form(&kernel, &alice, ALICE, "spacing=").unwrap();
+    assert!(issue(
+        &kernel,
+        req(Verb::Exists, &preference::name(ALICE).unwrap()),
+        &alice
+    )
+    .is_err());
 }
 
 #[test]
@@ -495,26 +523,26 @@ fn a_principal_holding_name_reaches_its_own_preference() {
     let prefs = Preferences::new();
     let kernel = host(&prefs);
     let cap = person(who);
-    sink(&kernel, &cap, who, "motion", "reduce").unwrap();
+    sink(&kernel, &cap, who, "motion reduce").unwrap();
     let got = issue(
         &kernel,
-        req(Verb::Source, &preference::name(who, "motion").unwrap()),
+        req(Verb::Source, &preference::name(who).unwrap()),
         &cap,
     )
     .unwrap();
-    assert_eq!(got.bytes, b"reduce");
+    assert_eq!(got.bytes, b"motion reduce\n");
     assert_eq!(
-        preference::parse_name(&preference::name(who, "motion").unwrap()),
-        Some((who, "motion"))
+        preference::parse_name(&preference::name(who).unwrap()),
+        Some(who)
     );
-    assert!(preference::name("not an iri", "motion").is_err());
+    assert!(preference::name("not an iri").is_err());
 }
 
 #[test]
 fn debug_prints_a_count_only() {
     let prefs = Preferences::new();
     let kernel = host(&prefs);
-    sink(&kernel, &person(ALICE), ALICE, "motion", "reduce").unwrap();
+    sink(&kernel, &person(ALICE), ALICE, "motion reduce").unwrap();
     let shown = format!("{prefs:?}");
     assert!(
         !shown.contains("alice") && !shown.contains("reduce"),
@@ -531,8 +559,8 @@ fn hidden(got: &Result<Representation, Error>) -> bool {
 fn no_principal_or_two_is_not_found_on_every_verb_and_root_reads() {
     let prefs = Preferences::new();
     let kernel = host(&prefs);
-    sink(&kernel, &person(ALICE), ALICE, "motion", "reduce").unwrap();
-    let iri = preference::name(ALICE, "motion").unwrap();
+    sink(&kernel, &person(ALICE), ALICE, "motion reduce").unwrap();
+    let iri = preference::name(ALICE).unwrap();
     let none = Capability::scoped(["urn:cap:demo:ui"]);
     let two = Capability::scoped([
         "urn:cap:demo:ui".to_string(),
@@ -547,7 +575,7 @@ fn no_principal_or_two_is_not_found_on_every_verb_and_root_reads() {
             // say the name does not exist.
             assert!(hidden(&got), "{verb:?} {got:?}");
         }
-        assert!(hidden(&sink(&kernel, cap, ALICE, "motion", "full").map(
+        assert!(hidden(&sink(&kernel, cap, ALICE, "motion auto").map(
             |_| Representation::new(ReprType::new("text/plain"), Vec::new())
         )));
     }
@@ -555,7 +583,7 @@ fn no_principal_or_two_is_not_found_on_every_verb_and_root_reads() {
     issue(&kernel, req(Verb::Exists, &iri), &person(ALICE)).unwrap();
     // Root reads every preference (the module doc says so).
     let root = issue(&kernel, req(Verb::Source, &iri), &Capability::root()).unwrap();
-    assert_eq!(root.bytes, b"reduce");
+    assert_eq!(root.bytes, b"motion reduce\n");
     issue(&kernel, req(Verb::Delete, &iri), &person(ALICE)).unwrap();
     assert!(issue(&kernel, req(Verb::Exists, &iri), &person(ALICE)).is_err());
 }
@@ -564,11 +592,11 @@ fn no_principal_or_two_is_not_found_on_every_verb_and_root_reads() {
 fn meta_is_the_same_for_any_person_and_reveals_none() {
     let prefs = Preferences::new();
     let kernel = host(&prefs);
-    sink(&kernel, &person(ALICE), ALICE, "motion", "reduce").unwrap();
+    sink(&kernel, &person(ALICE), ALICE, "motion reduce").unwrap();
     let meta = |who: &str, cap: &Capability| {
         issue(
             &kernel,
-            req(Verb::Meta, &preference::name(who, "motion").unwrap()),
+            req(Verb::Meta, &preference::name(who).unwrap()),
             cap,
         )
         .map(|r| String::from_utf8(r.bytes).unwrap())
@@ -587,7 +615,7 @@ fn meta_is_the_same_for_any_person_and_reveals_none() {
 fn a_pin_holds_against_a_profile_and_the_ui_config() {
     let prefs = Preferences::new();
     let kernel = host(&prefs);
-    sink(&kernel, &person(ALICE), ALICE, "profile", "low-vision").unwrap();
+    sink(&kernel, &person(ALICE), ALICE, "profile low-vision").unwrap();
     let base = Stack::new()
         .pin("text-scale")
         .unwrap()

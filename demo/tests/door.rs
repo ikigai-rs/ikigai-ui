@@ -848,11 +848,12 @@ async fn autosave_refuses_a_stale_edit_and_a_shared_workspace_is_copied_never_wr
     );
 }
 
-/// The preferences page (ledger #5203): every control labeled by its setting, a change posted
-/// through the door as the demo's one person answers one sentence (which the shell says in the
-/// page's one status region, leaving the form and focus in place: shell.js, `data-ui-keep`),
-/// the next page shows the new value, a clear form brings the default back, and a value not in
-/// the setting's list is refused without being echoed.
+/// The preferences page (ledger #5203): one form posting the demo person's one preferences
+/// resource, every control labeled by its setting and opening with "No preference"; a save
+/// through the door answers one sentence (which the shell says in the page's one status region,
+/// swapping the form for its re-rendered self: shell.js, `data-ui-keep`); the next page shows
+/// the new values; a save that leaves a choice at "No preference" clears it; a value not in the
+/// setting's list is refused without being echoed.
 #[tokio::test(flavor = "current_thread")]
 async fn the_preferences_page_saves_announces_and_shows_a_change() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -873,6 +874,7 @@ async fn the_preferences_page_saves_announces_and_shows_a_change() {
         "Text scale (percent)",
         "Spacing",
         "Target size",
+        "Theme",
         "Profile",
     ] {
         assert!(
@@ -884,54 +886,73 @@ async fn the_preferences_page_saves_announces_and_shows_a_change() {
         !page.contains(">value<"),
         "no control is labeled by its input's name"
     );
-    assert!(page.contains("action=\"/preference/motion\""), "{page}");
-    assert!(
-        !page.contains("Clear motion"),
-        "nothing to clear before a preference is set"
+    assert_eq!(
+        page.matches(" data-ui-form ").count(),
+        1,
+        "one form: {page}"
     );
+    assert!(page.contains("action=\"/preference\""), "{page}");
+    assert!(page.contains(">Save preferences<"), "{page}");
+    assert!(
+        page.contains("<option value=\"\" selected>No preference</option>"),
+        "nothing stated yet: {page}"
+    );
+    assert!(!page.contains("Clear "), "no separate clear forms: {page}");
 
-    let saved = call(addr, "POST", "/preference/motion", "value=reduce").await;
+    let saved = call(
+        addr,
+        "POST",
+        "/preference",
+        "motion=reduce&spacing=&profile=calm",
+    )
+    .await;
     assert!(saved.starts_with("HTTP/1.1 200"), "{saved}");
     assert!(
-        saved.contains("<p data-ui-said data-ui-keep>Motion is now reduce.</p>"),
+        saved.contains("<p data-ui-said data-ui-keep>Your preferences are saved.</p>"),
         "{saved}"
     );
     assert!(!saved.contains("role=\"status\""), "no second live region");
 
     let next = call(addr, "GET", "/page/preferences", "").await;
     assert!(
-        next.contains("value=\"reduce\" checked") || next.contains("value=\"reduce\" selected"),
+        next.contains("value=\"reduce\" selected"),
         "the next page shows the new value: {next}"
     );
-    assert!(next.contains("Clear motion"), "{next}");
+    assert!(
+        next.contains("value=\"calm\" selected"),
+        "the Profile choice shows the chosen profile: {next}"
+    );
 
-    let refused = call(addr, "POST", "/preference/motion", "value=sideways").await;
+    let refused = call(addr, "POST", "/preference", "motion=sideways").await;
     assert!(!refused.starts_with("HTTP/1.1 200"), "{refused}");
     assert!(
         !refused.contains("sideways"),
         "the value is never echoed: {refused}"
     );
+    // A body with no pair is refused, never a clear.
+    let empty = call(addr, "POST", "/preference", "").await;
+    assert!(!empty.starts_with("HTTP/1.1 200"), "{empty}");
+    let kept = call(addr, "GET", "/page/preferences", "").await;
+    assert!(kept.contains("value=\"reduce\" selected"), "{kept}");
 
-    let cleared = call(addr, "POST", "/preference/motion", "").await;
+    // Saving with Motion at "No preference" clears it; the rest of the set is what was sent.
+    let cleared = call(addr, "POST", "/preference", "motion=&profile=calm").await;
     assert!(cleared.starts_with("HTTP/1.1 200"), "{cleared}");
-    assert!(
-        cleared.contains("Motion is back to its default."),
-        "{cleared}"
-    );
     let after = call(addr, "GET", "/page/preferences", "").await;
-    assert!(!after.contains("Clear motion"), "{after}");
+    assert!(!after.contains("value=\"reduce\" selected"), "{after}");
+    assert!(after.contains("value=\"calm\" selected"), "{after}");
 
-    // The preference is the demo person's alone: no other route reaches it.
+    // The preferences are the demo person's alone: no other route reaches them.
     let elsewhere = call(
         addr,
         "POST",
         &format!(
             "/resolution/iri/{}",
-            ikigai_ui::preference::name(ikigai_ui_demo::PERSON, "motion")
+            ikigai_ui::preference::name(ikigai_ui_demo::PERSON)
                 .unwrap()
                 .replace(':', "%3A")
         ),
-        "value=reduce",
+        "motion=reduce",
     )
     .await;
     assert!(!elsewhere.starts_with("HTTP/1.1 200"), "{elsewhere}");

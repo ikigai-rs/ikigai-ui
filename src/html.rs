@@ -1339,9 +1339,12 @@ pub(crate) fn property_endpoint(renders: Renders) -> AsyncFnEndpoint {
                         .and_then(|parent| text_of(parent, "name"))
                         .map(str::to_string),
                     ("option", "selected" | "checked") => {
+                        // A choice with no value selects the option whose value is empty (a
+                        // preference's "No preference", ledger #5203), if it has one.
                         let selected = parent.as_ref().is_some_and(|parent| {
                             parent.kind == "choice"
-                                && parent.properties.get("value") == node.properties.get("value")
+                                && text_of(parent, "value").unwrap_or("")
+                                    == text_of(node, "value").unwrap_or("")
                         });
                         // A boolean HTML attribute: only these fixed strings enter markup.
                         Some(

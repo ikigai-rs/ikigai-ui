@@ -6,7 +6,8 @@
 # The `option` node kind. Closed: a property not named here is refused. Its fallback text, what a
 # target that cannot draw the kind shows instead, is `label`, which every `option` must carry.
 # Its `value` is what the choice submits, separate from the label a person reads. An option
-# is what a `choice` holds.
+# is what a `choice` holds. Its `value` alone may be empty: the option that states nothing (a
+# preference's "No preference"), selected while its choice has no value.
 <urn:iki:ui:kind:name:option> a sh:NodeShape, rdfs:Class ;
   rdfs:subClassOf <urn:iki:ui:node> ;
   rdfs:label "option" ;
@@ -17,7 +18,7 @@
 
 <urn:iki:ui:kind:name:option:property:name:type> sh:path rdf:type ; sh:hasValue <urn:iki:ui:kind:name:option> ; sh:maxCount 1 .
 <urn:iki:ui:kind:name:option:property:name:label> sh:path <urn:iki:ui:property:name:label> ; sh:maxCount 1 ; sh:minCount 1 ; sh:datatype xsd:string ; sh:minLength 1 .
-<urn:iki:ui:kind:name:option:property:name:value> sh:path <urn:iki:ui:property:name:value> ; sh:maxCount 1 ; sh:minCount 1 ; sh:datatype xsd:string ; sh:minLength 1 .
+<urn:iki:ui:kind:name:option:property:name:value> sh:path <urn:iki:ui:property:name:value> ; sh:maxCount 1 ; sh:minCount 1 ; sh:datatype xsd:string .
 
 # Optional replacement subtree, validated by its own kind shape.
 <urn:iki:ui:kind:name:option:property:name:replacement> sh:path <urn:iki:ui:property:name:replacement> ;

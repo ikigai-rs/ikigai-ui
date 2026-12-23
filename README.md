@@ -309,9 +309,9 @@ projects.
   `spacing`, `target-size`), answered by the space the screen runs in. A setting resolves in
   one order, nearest last: the library's default, the host's configuration, the active
   ui-config's defaults (empty until that resource exists), the person's preference, an explicit
-  value in the request; a host can pin one (`setting::Stack`). A person's preference is an atom,
-  `urn:iki:ui:preference:person:{p}:name:{setting}`, readable and writable by that person only
-  (`preference::Preferences`), and a profile, `urn:iki:ui:profile:name:{profile}`, sets several
+  value in the request; a host can pin one (`setting::Stack`). A person's preferences are ONE resource,
+  `urn:iki:ui:preference:person:{p}`, whose body holds `name value` pairs (a Sink replaces the
+  whole set), readable and writable by that person only (`preference::Preferences`), and a profile, `urn:iki:ui:profile:name:{profile}`, sets several
   at once. The demo host mounts the preferences screen at `/page/preferences`; no face reads the
   accessibility settings yet, so only their defaults hold. The library's space answers
   each with its default; a host builds a named screen space (`setting::screen_space`) and

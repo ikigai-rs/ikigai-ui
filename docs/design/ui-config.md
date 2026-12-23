@@ -20,7 +20,7 @@ where wanted.
 |---|---|---|
 | Screens | Outline, s-expression and Lisp screens compile to the model (`src/lib.rs:29-32`). Forms come from a resource's contract (`src/form.rs:4-7`). Generated views read its contract, data and shapes (`src/view.rs:11-18`). Lenses render query results with named templates (`src/lens.rs:1-2`). | Nothing names the set of screens a host presents. |
 | Directory | `urn:iki:ui:dir:{path}` replaces a shipped artifact per name (`src/lib.rs:49-53`). | It cannot add a name (`src/lib.rs:61-62`). |
-| Settings | A host-built screen space answers `urn:iki:ui:setting:name:{name}` ahead of root defaults for `target`, `theme`, `locale`, `density`, `viewer` and the accessibility settings `motion`, `contrast`, `text-scale`, `spacing`, `target-size` (`src/setting.rs:1-12`, `src/setting.rs:40-61`). | The order of section 2 is implemented (`setting::Stack`, `src/setting.rs:278`), with the ui-config's place in it still empty, and a host can pin a setting. A person's preference is named `urn:iki:ui:preference:person:{p}:name:{setting}` (`src/preference.rs:119`, `src/preference.rs:214`). The demo host binds the preference and its preferences screen (`/page/preferences`), but no host injects a stack into its faces yet, and no face reads an accessibility setting: only their defaults hold. |
+| Settings | A host-built screen space answers `urn:iki:ui:setting:name:{name}` ahead of root defaults for `target`, `theme`, `locale`, `density`, `viewer` and the accessibility settings `motion`, `contrast`, `text-scale`, `spacing`, `target-size` (`src/setting.rs:1-12`, `src/setting.rs:40-61`). | The order of section 2 is implemented (`setting::Stack`, `src/setting.rs:278`), with the ui-config's place in it still empty, and a host can pin a setting. A person's preferences are one resource, `urn:iki:ui:preference:person:{p}`, its pairs in the body (`src/preference.rs:37`, `src/preference.rs:290`). The demo host binds it and its preferences screen (`/page/preferences`), but no host injects a stack into its faces yet, and no face reads an accessibility setting: only their defaults hold. |
 | Workspace | Panes saved per person (`src/workspace.rs:1-8`) and a composed `addable` list (`src/workspace.rs:2824-2831`). | It is one person's layout, not what a host ships. |
 | Slots | Designed (a visual space with named slots and contributions under the narrower of two capabilities). | Not built. |
 | Trust | None in this crate for supplied configs. | Signed artifacts were "later". |
@@ -36,7 +36,7 @@ where wanted.
 | a config's own screen | `urn:iki:ui:config:name:{c}:screen:name:{s}` | composition | never a host name |
 | source | `urn:iki:ui:config:source:name:{s}` | data | where, which trust set, refresh |
 | active config | `urn:iki:ui:setting:name:config` | setting | resolved through the stack in section 2 |
-| a person's preference | `urn:iki:ui:preference:person:{p}:name:{setting}` | **ATOM** | written by Sink, in the personal space |
+| a person's preferences | `urn:iki:ui:preference:person:{p}` | **resource** | one per person, the `(setting, value)` pairs in its body, written whole by Sink (decided 2026-12-23: ikigai-ui PR 119, decision 12) |
 | profile | `urn:iki:ui:profile:name:{profile}` | list of names | a named set of setting values |
 | inventory | `urn:iki:ui:inventory` | composition | what a config here may use, under the caller's capability |
 | flow | `urn:iki:ui:flow:name:{f}` | data | ordered steps, each with a gate |
@@ -44,7 +44,7 @@ where wanted.
 | flow draft | `urn:iki:ui:flow:name:{f}:draft:person:{p}` | **ATOM** | only for a wizard with unsaved answers |
 | preview | `urn:iki:ui:config:name:{c}:preview:grant:{set}` | composition | the config under a named grant set |
 
-Two atoms. Everything a person sees is composed.
+One atom, and one resource per person for their preferences. Everything a person sees is composed.
 
 Code that cannot be a composition: the model-to-outline compiler, the signature
 check, and the builder libraries for TypeScript and Python (which live in their

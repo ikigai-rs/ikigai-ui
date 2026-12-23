@@ -72,15 +72,11 @@ fn conforms() {
                     .output("application/json"),
             ),
         );
-    // A person's preference (ledger #5203), bound as a host binds it, holding one value of the
+    // A person's preferences (ledger #5203), bound as a host binds them, holding one pair of the
     // probe person's so every verb has something to answer for them.
     let prefs = ikigai_ui::preference::Preferences::new();
     let preference = ikigai_core::EndpointSpace::new().bind(
-        ikigai_core::UriTemplate::parse(format!(
-            "{}{{p}}:name:{{setting}}",
-            ikigai_ui::preference::PREFIX
-        ))
-        .unwrap(),
+        ikigai_core::UriTemplate::parse(format!("{}{{p}}", ikigai_ui::preference::PREFIX)).unwrap(),
         prefs.endpoint(),
     );
     let root = common::root(
@@ -99,10 +95,12 @@ fn conforms() {
         .unwrap();
     let seed = ikigai_core::Request::new(
         Verb::Sink,
-        ikigai_core::Iri::parse(ikigai_ui::preference::name(probe_person, "motion").unwrap())
-            .unwrap(),
+        ikigai_core::Iri::parse(ikigai_ui::preference::name(probe_person).unwrap()).unwrap(),
     )
-    .with_arg("value", ikigai_core::ArgRef::Inline(b"reduce".to_vec()));
+    .with_arg(
+        "content",
+        ikigai_core::ArgRef::Inline(b"motion reduce\n".to_vec()),
+    );
     futures::executor::block_on(kernel.issue(seed, &as_probe)).expect("the probe's preference");
     let pages = Arc::new(common::demo_pages());
     let mut suite = Suite::new()
@@ -134,13 +132,12 @@ fn conforms() {
         .fixture(
             Fixture::new("ui-preference", Verb::Source)
                 .binding("p", probe_person)
-                .binding("setting", "motion")
                 .capability(as_probe.clone()),
         )
         .fixture(Fixture::new("ui-preference", Verb::Exists).capability(as_probe.clone()))
         .fixture(
             Fixture::new("ui-preference", Verb::Sink)
-                .arg("value", "reduce")
+                .arg("content", "motion reduce\n")
                 .capability(as_probe.clone()),
         )
         // Existence-sensitive (ledger #5203): under no grants the kernel's floor refuses every

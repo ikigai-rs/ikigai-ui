@@ -59,15 +59,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The kernel debugger (ledger #4775): its six panes over this host's own readouts.
     let (debugger, debug_workspace) =
         ikigai_ui::debug::mount("urn:person:demo", ikigai_ui::scene::EXAMPLE_GRAPH)?;
-    // The preferences screen (ledger #5203) in each of its states: a setting the person chose
-    // (with its clear form), one the host pinned (a sentence, no form), and the rest at their
-    // defaults.
-    let stack = ikigai_ui::setting::Stack::new()
-        .set(ikigai_ui::setting::Source::Preference, "motion", "reduce")?
-        .set(ikigai_ui::setting::Source::Host, "contrast", "more")?
-        .pin("contrast")?;
+    // The preferences screen (ledger #5203): one form, a setting and a profile the person chose
+    // and the rest at "No preference".
+    let stated = ikigai_ui::preference::parse_body(b"motion reduce\nprofile calm\n", None)?;
     let preferences =
-        serde_json::to_vec(&ikigai_ui::preference::screen("urn:person:demo", &stack)?)?;
+        serde_json::to_vec(&ikigai_ui::preference::screen("urn:person:demo", &stated)?)?;
     let preferences = ikigai_core::EndpointSpace::new().bind(
         ikigai_core::Exact::new("urn:iki:ui:screen:name:preferences"),
         ikigai_core::FnEndpoint::new(

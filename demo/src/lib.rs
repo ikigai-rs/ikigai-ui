@@ -15,8 +15,8 @@
 //! | `urn:iki:uidemo:page:lens:{lens}:resource:{iri}` | composition | a lensed view of `{iri}` in the shell ([`ikigai_ui::Pages::lenses`]); the door's `/lens/name/{lens}/resource/{iri}` |
 //! | `urn:iki:ui:workspace:person:urn:person:demo:name:contacts` | data | the demo's one workspace atom ([`WORKSPACE`]), a fixture over the example lenses |
 //! | `urn:iki:ui:workspace:person:{who}:name:{name}` with `:edit`, `:revert`, `:copy`, `:version:{n}`, `:addable` | service, data | the workspaces' edit, revert and copy Sinks over an in-memory store of every version of every workspace ([`Layouts`], ledgers #3952, #3954), and each version: the demo's own, Alice's shared one ([`SHARED_WORKSPACE`], readable, never writable here) and the viewer's copies |
-//! | `urn:iki:ui:preference:person:{p}:name:{setting}` | ATOM | a person's preference ([`ikigai_ui::preference`]), held in memory; the door's `/preference/{setting}` posts the demo person's, under that person's principal ([`PREFERENCE_PATH`]) |
-//! | `urn:iki:ui:screen:name:preferences` | composition | the demo person's preferences screen ([`ikigai_ui::preference::screen_at`]), read fresh from their preferences and hanging from each one, so a change recomputes it; the page `preferences` shows it |
+//! | `urn:iki:ui:preference:person:{p}` | resource | a person's preferences, one resource whose body holds the pairs ([`ikigai_ui::preference`]), held in memory; the door's `/preference` posts the demo person's, under that person's principal ([`PREFERENCE_PATH`]) |
+//! | `urn:iki:ui:screen:name:preferences` | composition | the demo person's preferences screen ([`ikigai_ui::preference::screen_at`]), read fresh from their preferences and hanging from that one resource, so a change recomputes it; the page `preferences` shows it |
 //! | `urn:iki:uidemo:page:workspace:{iri}` | composition | a workspace in the shell ([`ikigai_ui::Pages::workspaces`]); the door's `/workspace/{iri}` ([`WORKSPACE_PATH`]) |
 //!
 //! The contact form is not written by hand: it is the `form` node ikigai-ui generates from the
@@ -101,8 +101,8 @@ model. Submitting it calls the Sink that contract describes.";
 const LENSES_PAGE: &str = "lenses";
 /// The preferences page (ledger #5203): served at `/page/preferences`, not in the header.
 pub const PREFERENCES_PAGE: (&str, &str) = ("preferences", "Preferences");
-/// Where the door posts the demo person's preference for `{setting}`.
-pub const PREFERENCE_PATH: &str = "/preference/";
+/// Where the door posts the demo person's preferences.
+pub const PREFERENCE_PATH: &str = "/preference";
 /// The demo person's preferences screen.
 pub const PREFERENCES_SCREEN: &str = "urn:iki:ui:screen:name:preferences";
 const NAV_SCRIPT_PATH: &str = "/demo-nav.js";
@@ -1050,29 +1050,23 @@ pub async fn prefixes(kernel: &Kernel) -> Result<ikigai_core::Scope, ikigai_core
     Ok(scope)
 }
 
-/// The demo person's preferences ([`PERSON`], one fixed person, no sign-in): the atom every
-/// person's preference is (readable and writable by that person only), and the preferences
-/// screen, built per read from the person's current values over the library's defaults.
+/// The demo person's preferences ([`PERSON`], one fixed person, no sign-in): the one resource
+/// every person's preferences are (readable and writable by that person only), and the
+/// preferences screen, built per read from the person's stated pairs.
 pub fn preferences(prefs: ikigai_ui::preference::Preferences) -> EndpointSpace {
     use ikigai_ui::preference;
     let store = prefs.clone();
     EndpointSpace::new()
         .bind(
-            UriTemplate::parse(format!("{}{{p}}:name:{{setting}}", preference::PREFIX))
-                .expect("a template"),
+            UriTemplate::parse(format!("{}{{p}}", preference::PREFIX)).expect("a template"),
             prefs.endpoint(),
         )
         .bind(
             Exact::new(PREFERENCES_SCREEN),
             FnEndpoint::new("uidemo-preferences-screen", move |inv: &Invocation<'_>| {
-                // Hang from each of the person's preferences: a Sink or Delete to one cuts it.
-                for name in preference::settable_names() {
-                    inv.depends_on(preference::name(PERSON, name)?);
-                }
-                let stack = store.stack(PERSON, ikigai_ui::setting::Stack::new());
-                let node = preference::screen_at(PERSON, &stack, &|setting| {
-                    Some(format!("{PREFERENCE_PATH}{setting}"))
-                })?;
+                // Hang from the person's one preferences resource: a Sink or Delete cuts it.
+                inv.depends_on(preference::name(PERSON)?);
+                let node = preference::screen_at(PERSON, &store.of(PERSON), Some(PREFERENCE_PATH))?;
                 Ok(Representation::new(
                     ReprType::new(ikigai_ui::model::MEDIA_TYPE),
                     serde_json::to_vec(&node).map_err(|e| Error::Endpoint(e.to_string()))?,
@@ -1169,8 +1163,8 @@ pub fn door() -> EdgeConfig {
             // principal, which the preference's Sink requires; a post without script goes back
             // to the page.
             Route {
-                pattern: format!("{PREFERENCE_PATH}{{setting}}"),
-                iri_template: format!("{}{PERSON}:name:{{setting}}", ikigai_ui::preference::PREFIX),
+                pattern: PREFERENCE_PATH.to_string(),
+                iri_template: format!("{}{PERSON}", ikigai_ui::preference::PREFIX),
                 redirect: Some(format!("{BASE}page:{}", PREFERENCES_PAGE.0)),
                 cap: Some(vec![format!("urn:cap:principal:{PERSON}")]),
                 cors: None,

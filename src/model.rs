@@ -466,7 +466,11 @@ pub fn validate(root: &Node) -> Result<(), Error> {
             };
             let ok = match (t, v) {
                 (Type::Level, Value::Number(n)) => (1..=6).contains(n),
-                (Type::Text, Value::Text(s)) => !s.is_empty(),
+                // An option's value alone may be empty: the option that states nothing (a
+                // preference's "No preference", ledger #5203), as `<option value="">`.
+                (Type::Text, Value::Text(s)) => {
+                    !s.is_empty() || (k.name == "option" && p == "value")
+                }
                 (Type::Url, Value::Text(s)) => {
                     ikigai_fn::html::safe_href(s).is_some_and(|h| h == s.as_str())
                 }
