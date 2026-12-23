@@ -185,9 +185,24 @@ Blocked.
 | Preference | Need | Kind | Values | HTML | GPUI | Test |
 |---|---|---|---|---|---|---|
 | `target-size` | "My hand shakes; I hit the wrong thing." Also one hand, or a phone held in a moving vehicle (4.10). | V | **`24`**, `44` (CSS px, minimum per target, with spacing) | Can. Today, 24 (`assets/tokens.template.css:48-50`, `assets/base.css:190-193`), widened for a coarse pointer (`assets/base.css:215`). | Can: radios are `min_h(px(24.))` (`gpui/src/native.rs:873`). Not built for other kinds. | A browser probe that every focusable element's box is at least the value, or spaced so (SC 2.5.8's rule), at each value. GPUI: a scene snapshot of hit boxes. |
-| `timing` | "I need more time; I'm slow to type" or "I switch away and come back." | V | **`host`**, `warn` (say how long is left before write lapses, and offer to renew) | Can: section 6 of the shell knows the deadline (`assets/shell.js:694-707`) but today only disables. Extending the time is the host's grant, never this crate's (SC 2.2.1). | Cannot: the native face reads no session (`grep -rn "session\|lapse" gpui/src`, section 1). | A shell test with a fake clock: a `#status` sentence and a focused "Stay signed in" control before the deadline. |
+| `timing` | "I need more time; I'm slow to type" or "I switch away and come back." | V | **`floor`**, `early` (`floor`: the warning the floor requires, below; `early`: warn five minutes ahead as well, and again at the floor's warning) | Can: the shell holds the deadline (`assets/shell.js:694-707`, `800-827`). Today it only disables. | Cannot: the native face reads no session (`grep -rn "session\|lapse" gpui/src`, section 1), so it has no lapse to warn of. | A shell test with a fake clock: at each value, a `#status` sentence and a focused "Stay signed in" control before the deadline, and none earlier than the value says. |
 | Drag | "I can't drag." | — | No preference: every drag has a form (`assets/shell.js:59-65`, SC 2.5.7). It is the floor for every arrangement. | Today. | GPUI has no workspace. | Existing shell checks. |
-| Switch and dwell | "I use one switch" or "I select by holding still." | — | No preference. They need the keyboard floor, no hover-only action (the `hover` capability, `assets/target/html.json:5`, never carries meaning alone), `target-size=44` and `timing=warn`. | — | — | Switch access: Blocked (`ACCESSIBILITY.md:253`). Dwell: Blocked. |
+| Switch and dwell | "I use one switch" or "I select by holding still." | — | No preference. They need the keyboard floor, no hover-only action (the `hover` capability, `assets/target/html.json:5`, never carries meaning alone), `target-size=44` and `timing=early`. | — | — | Switch access: Blocked (`ACCESSIBILITY.md:253`). Dwell: Blocked. |
+
+**The timeout warning is the floor, not a preference.** WCAG 2.2 SC 2.2.1 Timing Adjustable
+(Level A, <https://www.w3.org/TR/WCAG22/#timing-adjustable>) covers every time limit the
+content sets, security limits included: the person can turn it off, adjust it, or is warned
+before it expires and given at least 20 seconds to extend it with a simple action, unless the
+Real-time, Essential or 20 Hour exception applies. Write lapse (section 1: it disables controls
+with no warning and no extension) is a limit the host sets for security. The Essential
+exception does not fit it: extending a session does not "invalidate the activity", it only
+keeps a grant alive longer, which is the host's call. So this design does not argue the
+exception. It moves warn-and-extend to the floor for every person: at least 20 seconds before
+the deadline, the shell says so in `#status` and focuses a "Stay signed in" control that asks
+the host to renew. When the host cannot renew (its grant has a fixed end), the 20 Hour
+exception is the only one left, and a host whose write grant lasts less than 20 hours must
+offer renewal. Today's behavior is a defect against the floor, to refer, not a default to keep
+(decision 15). `timing` keeps only what goes beyond it: a warning earlier and again.
 
 ### 4.5 Voice control
 
@@ -212,7 +227,7 @@ Blocked, since voice control reads the accessibility tree it lacks.
 | Preference | Need | Kind | Values | HTML | GPUI | Test |
 |---|---|---|---|---|---|---|
 | arrangement `focus` | "Only the thing I'm doing, nothing else." (COGA objective 5) | S | `config` = **host default**, `focus` | Can once ui-configs are built: one pane, maximized (a workspace already has `maximize={key}`, `src/workspace.rs:775-779`). | Can. | Support-matrix column. |
-| `live-updates` | "Numbers changing and badges appearing pull me away." | V | **`live`**, `on-request` | Can: at `on-request` the shell does not subscribe (`assets/shell.js:34-41`), and each live view shows "Refresh" and "Updated since you looked" once, in words, without a count. Badges are already quiet (`assets/shell.js:25-27`). | Not needed today: the native face subscribes to nothing (`grep -rn "EventSource\|subscribe" gpui/src` matches nothing). Its screens load once. | Shell test: no EventSource opened at `on-request`, and one Refresh control per live view. |
+| `live-updates` | "Numbers changing and badges appearing pull me away." (SC 2.2.2 Pause, Stop, Hide, <https://www.w3.org/TR/WCAG22/#pause-stop-hide>: auto-updating content shown beside other content needs a way to pause, stop or hide it. The floor is that control per view; this preference makes the choice hold everywhere.) | V | **`live`**, `on-request` | Can: at `on-request` the shell does not subscribe (`assets/shell.js:34-41`), and each live view shows "Refresh" and "Updated since you looked" once, in words, without a count. Badges are already quiet (`assets/shell.js:25-27`). | Not needed today: the native face subscribes to nothing (`grep -rn "EventSource\|subscribe" gpui/src` matches nothing). Its screens load once. | Shell test: no EventSource opened at `on-request`, and one Refresh control per live view. |
 
 ### 4.8 Vestibular and seizure
 
@@ -368,7 +383,7 @@ or text:
 | `steps` | Says "step 2 of 4" before each step of a flow. |
 | `confirm` | `every-change`: asks before every write and says what will change. It never waives a confirm the screen asks for. |
 | `live-updates` | `on-request`: does not interrupt with changes. It says what changed when asked. |
-| `timing` | `warn`: tells the person before write lapses. |
+| `timing` | `early`: tells the person five minutes before write lapses, as well as at the floor's warning. |
 | arrangement `simplified` or `focus` | Summarizes only the task in hand, and offers the rest on request. |
 | `text-scale`, `spacing`, `theme`, `motion`, `focus-emphasis`, `target-size` | Nothing in speech. It keeps them when it opens a screen for the person. |
 
@@ -414,7 +429,7 @@ in the captured trace and door lines no preference VALUE and no setting NAME of 
 (only the target `urn:iki:ui:preference:person:{p}`); and a test that no requested name or
 URL the page makes carries a value.
 
-**Then, in order:** `target-size`; `spacing`; `focus-emphasis`; `data`; `timing`; `confirm`;
+**Then, in order:** `target-size`; `spacing`; `focus-emphasis`; `data`; `timing=early` (after the floor's warning, decision 15); `confirm`;
 the `linear`, `focus` and `simplified` arrangements (after ui-configs, `ui-config.md`
 section 9); `steps` (after flows); `verbosity`; `plain-language`; `symbols`. The native face
 follows each value where it can, `text-scale` first.
@@ -461,3 +476,9 @@ follows each value where it can, `text-scale` first.
     (`urn:iki:ui:screen-space:person:{p}`). A per-combination name, even as a digest, can be
     enumerated from the closed lists. The cost is no sharing of cached answers between people
     with the same values, which signed-in people rarely share today (section 7, rule 6).
+15. **The timeout warning: floor or preference.** WCAG 2.2 SC 2.2.1 is Level A and covers
+    security limits; write lapse has no warning and no extension (`assets/shell.js:694-707`).
+    **Recommend:** the floor. Warn at least 20 seconds ahead and offer renewal for every person,
+    and refer today's behavior as a defect against the floor (a ledger item, not this spike).
+    Keep `timing` (**`floor`**, `early`) for warning earlier. The alternative, arguing the
+    Essential exception, does not hold: extending a session does not invalidate the activity.
