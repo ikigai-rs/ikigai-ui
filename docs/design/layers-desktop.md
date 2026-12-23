@@ -909,7 +909,7 @@ window builds on macOS, Linux, FreeBSD and Windows (`apps/reader/Cargo.toml:35-4
 | Window | GPUI, Metal | GPUI, `windows-manifest` (`apps/reader/Cargo.toml:45-46`) | GPUI, `wayland` and `x11` features (`apps/reader/Cargo.toml:13-17`) |
 | Key store | Keychain via ikigai-secret | age-file today; no Credential Manager store (decision 10) | age-file today; no Secret Service store |
 | Presence | Touch ID (ikigai-secret README:30-33) | none in ikigai-secret | none |
-| Config home | `~/Library/Application Support/ikigai-desk` | `%APPDATA%\ikigai-desk` | `$XDG_CONFIG_HOME/ikigai-desk` |
+| Config home (decision 18's recommendation) | `~/Library/Application Support/ikigai-desk` | `%APPDATA%\ikigai-desk` | `$XDG_CONFIG_HOME/ikigai-desk` |
 | Owner-only files | mode 0600 | ACLs; today's `owner_only` does nothing (`lib.rs:122-125`) | mode 0600 |
 | Window tests | GPUI test platform (`tests/window.rs:5`) | none | none in CI |
 | Opening the browser | `open` | `start` | `xdg-open` |
@@ -940,10 +940,10 @@ Every place the decided principles were unclear, missing or awkward here:
    cache, and say what happens when it is stale.
 4. **A flow gate that cannot be observed without polling.** Enrollment's "operator let me in"
    gate (section 4.2) has no event Desk can wait on, because before the gate the certificate
-   reads nothing. Flows assume a gate's condition is a readable resource. The principles should
+   reads nothing, so the participant client polls (client README:49-52). Flows assume a gate's condition is a readable resource. The principles should
    allow a gate that is checked on an explicit action, and say so in the flow's data.
 5. **Settings with no person.** `urn:iki:ui:preference:person:{p}:…` assumes a host with people.
-   A desktop application has one person and no principal for them. `{p} = local` works, but the
+   A desktop application has one person and no principal for them. Desk must mint one (decision 19), but the
    principle should say what `{p}` is for a single-person application, and that it must never be
    a remote host's principal.
 6. **Forms from shapes.** "Composition produces data" and generated forms both work. But the
@@ -1101,7 +1101,8 @@ What Desk needs that does not exist today, with its state on `main` at `823e965`
    person.
 8. **Ed25519 or ECDSA P-256.** The reader makes Ed25519 (`lib.rs:135`). ikigai-quic names P-256
    and P-384 only (ikigai-quic 0.8.1 `src/lib.rs:94-100`), and whether its client accepts an
-   Ed25519 certificate is unchecked. Recommendation: **P-256**, the door's default, and the only curve
+   Ed25519 certificate is unchecked. ikigai-layers-client makes P-256 by default and P-384 on
+   request, and nothing else (client README:233-246). Recommendation: **P-256**, the door's default, and the only curve
    Apple's Secure Enclave holds (a platform fact, not one from a file here). Check with a QUIC test before the first build.
 9. **Does enrollment poll?** Options: (a) poll the grants layer as ikigai-layers-client does,
    5 s backing off to 300 s, while the window is open (client README:49-52); (b) check only at
@@ -1116,9 +1117,43 @@ What Desk needs that does not exist today, with its state on `main` at `823e965`
     Desk's kernel under an attenuated capability and the person's certificate, and Desk records
     "sent by an agent". Later, an agent gets its own certificate enrolled as a
     `prov:SoftwareAgent` acting for the person (README:258-259), so the host stamps it.
+    ikigai-layers-client's rule is one certificate per actor, so a person and their agent are
+    told apart, stamped apart and revoked apart (client README:252-257). Desk's first build
+    departs from that rule for an agent working inside Desk's window, and says so in the window;
+    an agent that works on hosts by itself must have its own certificate.
 13. **The updater.** Not designed here. Recommendation: **decide after the first signed build**;
     until then, a person downloads a new version. List the options then (platform stores,
     Sparkle and WinSparkle, a signed self-update).
 14. **Fix the reader's capability now?** `ikigai_reader::capability()` is root while its comment
     says attenuated (`lib.rs:699-702`). Recommendation: **fix it in the first Desk pull
     request**, as part of section 2.4, not separately.
+15. **A changed server certificate.** Options: (a) refuse and make the person re-add the host,
+    which makes a new identity and forces a new enrollment; (b) keep the host id and identity and
+    ask the person on the trusted path to accept the new certificate after comparing its
+    fingerprint with the operator's (section 4.5); (c) accept silently when the descriptor,
+    fetched over system-trusted HTTPS, names the new hash. Recommendation: **(b)**, with the
+    descriptor's new hash shown beside the new fingerprint as a hint, never as the decision.
+16. **The loopback session scheme.** Options: (a) a session secret in the tab's
+    `sessionStorage`, sent as a header, with no cookie and documents that carry no host content
+    (section 10.1); (b) an `HttpOnly; SameSite=Strict` cookie, which every other loopback port
+    also receives (RFC 6265, section 8.5); (c) WebAuthn on the loopback origin at every press.
+    Recommendation: **(a)**. It needs JavaScript in the shell, which the live views already need.
+17. **How often Desk rereads a host's grant.** Options: only on a reconnect and a Denied; or
+    also every N minutes. Recommendation: **also every 15 minutes while the window is open**,
+    because no feed event announces a changed grant (section 7).
+18. **The config home's location.** Options: (a) the platform's application-support directory
+    (`~/Library/Application Support/ikigai-desk`, `%APPDATA%\ikigai-desk`,
+    `$XDG_CONFIG_HOME/ikigai-desk`), with `$IKIGAI_DESK_HOME` overriding it; (b) the reader's
+    convention, `~/.config/ikigai-desk` on every platform (`apps/reader/src/lib.rs:107-113`);
+    (c) ikigai-layers-client's, `~/.ikigai/...` (client README:43-45). Recommendation: **(a)**,
+    each platform's own place, with the override for tests, and the reader's directory read only
+    by the one-time import.
+19. **What `{p}` is.** Options: (a) a constant `local`; (b) a stable IRI minted once per
+    operating-system account, `urn:iki:desk:person:id:{ulid}`, that the person's Desk capability
+    acts as, which fits open PR 120's preference resource; (c) the OS account name, which links
+    the person to their machine. Recommendation: **(b)**, never sent to a host. This waits on
+    PR 120; nothing in it is assumed decided here.
+20. **`announce-new` off by default.** Options: off (live views say nothing, D13,
+    README.md:667-671); on for the `inbox` only; on. Recommendation: **off**, with the setting
+    offered on the first live view's help and in the `simplified` arrangement's defaults asked
+    once, because an unexpected announcement interrupts a screen reader's reading.
