@@ -291,29 +291,72 @@ this is a defect to fix in the setting stack (ledger #5203), not here.
 
 ## 6. A portable profile
 
-A person owns a profile and carries it between hosts. It needs:
+A person owns a profile and carries it between hosts. This section is what an implementer
+builds.
 
-1. **A form a person holds**: one file, Turtle or JSON-LD under `assets/context.jsonld`'s
-   context. It lists `(setting IRI, value)` pairs, a format version and nothing else: no name,
-   no person IRI, no host, and no condition.
-2. **Global names**: each setting is `urn:iki:ui:setting:name:{name}`, never a host's own
-   name. Where an ISO/IEC 24751-2 or GPII term means the same thing, the vocabulary records
-   the mapping (`owl:equivalentProperty`) so that a profile written by another tool can be
-   read. That mapping is not verified here (section 2).
-3. **Unknown names and values ignored, in words**: a host that does not know `symbols` says
-   "This host does not offer: symbols" on the preferences screen and keeps the rest. It never
-   refuses the profile.
-4. **Import and export as the person**: a form that reads a file the person chooses and
-   writes each value to `urn:iki:ui:preference:person:{p}:name:{setting}` through the Sink,
-   and a download of the same file. Optionally, a URL the person names in their own store,
-   read under their own capability.
-5. **No signature required**: it is the person's own data and grants nothing. A setting value
-   cannot carry authority (`src/setting.rs:65-67` bounds it to short text).
-6. **Works signed out**: with no person, the browser keeps the values in `localStorage` as it
-   keeps the theme (`assets/shell.js:106-125`), and exporting still works. **After sign-in the
-   person's stored preference wins.** A value kept in the browser for a setting the person has
-   stored is dropped. For a setting they have not stored, the preferences screen offers it once
-   ("This browser uses: Dark theme. Keep it?") and writes nothing until they say yes.
+**The file.** One JSON-LD 1.1 document, media type `application/ld+json`, file extension
+`.jsonld`. An example, a person's export:
+
+```json
+{
+  "@context": {
+    "@version": 1.1,
+    "setting": "urn:iki:ui:setting:name:",
+    "format": "urn:iki:ui:property:name:format"
+  },
+  "@id": "urn:iki:ui:profile:name:mine",
+  "format": "1",
+  "setting:text-scale": "200",
+  "setting:theme": "high-contrast",
+  "setting:motion": "reduce",
+  "setting:live-updates": "on-request"
+}
+```
+
+Expanded, it is one subject with one triple per setting: the property is the setting's own
+name, `urn:iki:ui:setting:name:{name}`, and the object a plain string from that setting's
+closed list. It holds a format version and nothing else: no person IRI, no display name, no
+host, no condition, no date.
+
+**Term IRIs.** `assets/context.jsonld` defines model kinds and properties only (its `@vocab`
+is `urn:iki:ui:property:name:`); it has no term for a setting. Using each setting's name as a
+property, as above, is a choice of vocabulary, not something that exists: decision 17. Mapping
+to ISO/IEC 24751 or GPII common terms (section 2) waits on that decision and is not done here.
+
+**Where an export is read from.** The person's preference resource,
+`urn:iki:ui:preference:person:{p}` (section 7, rule 1): the type first and singular, the one
+partition by its named key. Export is a Source of it with `as=jsonld`, under
+`urn:cap:ui:preference:read:person:{p}`, offered as a download. Import is a Sink to it under
+the write capability. Neither carries a value in its name.
+
+**Import bounds.** A host refuses, in words and naming no value, a file that:
+
+- is larger than 8 KiB;
+- is not one JSON object at the top, or has any nested object or array other than
+  `@context` (nesting depth 1);
+- has a `@context` other than the one above, byte for byte after parsing (a remote context
+  would be a fetch by the host, so none is ever followed);
+- has no `@id`, or any node without one (no blank nodes);
+- has more than 64 properties, or a value that is not a string passing `value_ok`
+  (`src/setting.rs:65-67`: nonempty, at most 256 bytes, no control characters).
+
+Within those bounds, a known setting with a value from its closed list is written. Unknown
+names and values are ignored and listed in words on the preferences screen ("This host does
+not offer: symbols"), naming the setting to the person and to no log: decision 18.
+
+**Signature.** None required: it is the person's own data and grants nothing, and a setting
+value cannot carry authority (`src/setting.rs:65-67` bounds it to short text). Decision 18.
+
+**No fetch.** The host reads a profile only from a file the person uploads. It never fetches
+one from a URL, which the earlier draft allowed: a fetch by the host is a request the person's
+host makes on their behalf, and a door log on the far side would see it.
+
+**Works signed out**: with no person, the browser keeps the values in `localStorage` as it
+keeps the theme (`assets/shell.js:106-125`), and exporting still works, built in the browser.
+**After sign-in the person's stored preference wins.** A value kept in the browser for a
+setting the person has stored is dropped. For a setting they have not stored, the preferences
+screen offers it once ("This browser uses: Dark theme. Keep it?") and writes nothing until
+they say yes.
 
 ## 7. Privacy rules
 
@@ -502,3 +545,7 @@ follows each value where it can, `text-scale` first.
     settings in section 4, neither overrides a person's stated value; they fill it only where
     the person stated none (section 3). A host that truly cannot honor a value says so on the
     screen and in the support matrix as Blocked, rather than silently replacing it.
+17. **A vocabulary for portable profiles.** `assets/context.jsonld` has no term for a setting.
+    **Recommend:** use each setting's own name, `urn:iki:ui:setting:name:{name}`, as the
+    property, with a two-term context (section 6), and leave mappings to ISO/IEC 24751 and GPII
+    terms for a later item once someone has read the current editions.
