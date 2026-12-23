@@ -8,17 +8,13 @@ use std::sync::Arc;
 use futures::executor::block_on;
 use ikigai_core::{ArgRef, Capability, Iri, Request, Scope, Verb};
 use ikigai_ui::config::{Policy, Switch};
-use ikigai_ui::setting::{Source, Stack};
 use ikigai_ui_demo::{Host, CONFIGS, CONFIG_SEXPRS, PERSON};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const NAMES: [&str; 4] = ["default", "compact", "simplified", "focus"];
 
 fn shipped() -> Policy {
-    Policy {
-        default: "default".into(),
-        switch: Switch::Shipped,
-    }
+    Policy::new("default", Switch::Shipped).unwrap()
 }
 
 #[test]
@@ -50,11 +46,11 @@ fn page(kernel: &ikigai_core::Kernel, name: &str, scope: Scope) -> String {
     String::from_utf8(rep.bytes).unwrap()
 }
 
+/// Config `c` as a request's explicit value, in an unnamed space (no value in a space's name).
 fn in_config(c: &str) -> Scope {
-    Stack::new()
-        .set(Source::Request, "config", c)
+    ikigai_ui_demo::configs(shipped())
         .unwrap()
-        .scope(&format!("urn:iki:uidemo:space:test:{c}"))
+        .request_scope(c)
         .unwrap()
 }
 
@@ -89,11 +85,7 @@ fn each_config_s_entry_and_contact_screens_render() {
 
 #[test]
 fn an_unknown_operator_default_stops_the_host_in_words() {
-    let err = Host::new(Policy {
-        default: "sepia".into(),
-        switch: Switch::Off,
-    })
-    .unwrap_err();
+    let err = Host::new(Policy::new("sepia", Switch::Off).unwrap()).unwrap_err();
     assert_eq!(
         err.0,
         "the default ui-config `sepia` does not load: this host ships no config by that name \
@@ -111,13 +103,7 @@ fn the_flags_and_the_host_configuration_pick_the_policy() {
         "--config-switch=shipped",
     ]))
     .unwrap();
-    assert_eq!(
-        p,
-        Policy {
-            default: "focus".into(),
-            switch: Switch::Shipped
-        }
-    );
+    assert_eq!(p, Policy::new("focus", Switch::Shipped).unwrap());
     assert_eq!(rest, ["127.0.0.1:0"]);
     let file = std::env::temp_dir().join(format!("uidemo-config-{}.toml", std::process::id()));
     std::fs::write(
@@ -134,10 +120,7 @@ fn the_flags_and_the_host_configuration_pick_the_policy() {
     .unwrap();
     assert_eq!(
         p,
-        Policy {
-            default: "simplified".into(),
-            switch: Switch::Shipped
-        },
+        Policy::new("simplified", Switch::Shipped).unwrap(),
         "a flag over the file"
     );
     std::fs::remove_file(&file).unwrap();

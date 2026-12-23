@@ -261,8 +261,8 @@ impl Preferences {
     /// These preferences with the host's ui-configs (ledger #5204): `config` joins the names a
     /// person sets, its choices [`crate::config::Configs::choosable`] (none when switching is
     /// off: the host pins it, so the preferences screen does not offer it and a body naming it
-    /// is refused), and [`Preferences::stack`] layers the active config's setting defaults in at
-    /// [`Source::UiConfig`]. Shares the store.
+    /// is refused), and [`Preferences::space`] layers the active config's setting defaults in at
+    /// [`Source::UiConfig`], read from its source through the kernel. Shares the store.
     pub fn offering(mut self, configs: crate::config::Configs) -> Self {
         self.configs = Some(configs);
         self
@@ -276,28 +276,21 @@ impl Preferences {
         }
     }
 
-    /// Whether `person`'s stored choice of ui-config is not available here (no longer shipped,
-    /// or switching is off), so their pages show the host's default and say so.
-    pub fn fell_back(&self, person: &str) -> bool {
-        let Some(configs) = &self.configs else {
-            return false;
-        };
-        if !self.of(person).contains_key(crate::setting::CONFIG) {
-            return false;
-        }
-        configs.layer(self.stack_pairs(person, Stack::new())).1
-    }
-
     /// `stack` with `person`'s preferences layered in at [`Source::Preference`]: their
     /// profile's values, then each single preference over them. One read of the store. When the
-    /// host offers ui-configs ([`Preferences::offering`]), its policy and the active config's
-    /// setting defaults too ([`crate::config::Configs::layer`]): the config's defaults sit below
-    /// the person's preference, so a default for an accessibility setting applies only where the
-    /// person stated nothing.
+    /// host offers ui-configs ([`Preferences::offering`]), its policy too
+    /// ([`crate::config::Configs::host`]: `config` is the host's default, pinned when switching
+    /// is off).
+    ///
+    /// The active config's setting defaults are NOT here: they are its source's, read through
+    /// the kernel when a setting is asked ([`Preferences::space`],
+    /// [`crate::config::Configs::layer`]), so an edit to the source reaches every answer that
+    /// took a value from it. They sit below the person's preference, so a config's default for
+    /// an accessibility setting applies only where the person stated nothing.
     pub fn stack(&self, person: &str, stack: Stack) -> Stack {
         let stack = self.stack_pairs(person, stack);
         match &self.configs {
-            Some(configs) => configs.layer(stack).0,
+            Some(configs) => configs.host(stack),
             None => stack,
         }
     }
@@ -344,13 +337,31 @@ impl Preferences {
         setting::stack_space(
             id,
             base,
-            Arc::new(move |inv: &Invocation<'_>, setting: &str| {
-                if !inv.capability.acts_as(&person) {
-                    return base_for.resolve(setting);
-                }
-                inv.depends_on(self::key(&person));
-                store.stack(&person, base_for.clone()).resolve(setting)
-            }),
+            Arc::new(
+                move |inv: &Invocation<'_>, setting: &'static str| -> setting::AnswerFuture<'_> {
+                    let store = store.clone();
+                    let person = person.clone();
+                    let base = base_for.clone();
+                    Box::pin(async move {
+                        if !inv.capability.acts_as(&person) {
+                            return base.resolve(setting);
+                        }
+                        inv.depends_on(self::key(&person));
+                        let stack = store.stack(&person, base);
+                        match &store.configs {
+                            // `config` itself is the choice as the stack resolves it (the
+                            // host's pin, the person's pair): where it is not available here,
+                            // the host's screens fall back and say so ([`crate::config`]).
+                            Some(_) if setting == setting::CONFIG => stack.resolve(setting),
+                            // The active config's defaults, read from its source through the
+                            // kernel under this caller's capability: the source is then this
+                            // answer's dependency too, so an edit to it cuts the answer.
+                            Some(configs) => configs.layer(inv, stack).await.0.resolve(setting),
+                            None => stack.resolve(setting),
+                        }
+                    })
+                },
+            ),
         )
     }
 

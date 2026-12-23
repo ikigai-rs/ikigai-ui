@@ -79,10 +79,7 @@ fn shipped() -> Vec<Artifact> {
 }
 
 fn policy(default: &str, switch: Switch) -> Policy {
-    Policy {
-        default: default.into(),
-        switch,
-    }
+    Policy::new(default, switch).unwrap()
 }
 
 fn configs(p: Policy) -> Configs {
@@ -331,21 +328,43 @@ fn a_replacement_of_a_screen_the_host_did_not_mark_replaceable_is_refused() {
 
 // --- the stack ----------------------------------------------------------------------------
 
+/// Setting `name` as `who` reads it through their own `Preferences::scope` over `base`.
+fn setting_of(kernel: &Kernel, prefs: &Preferences, who: &str, base: &Stack, name: &str) -> String {
+    let id = format!("urn:iki:space:person:{}", who.rsplit(':').next().unwrap());
+    let scope = prefs.scope(who, base, &id).unwrap();
+    String::from_utf8(
+        read_in(
+            kernel,
+            &format!("{}{name}", setting::PREFIX),
+            &person(who),
+            scope,
+        )
+        .unwrap(),
+    )
+    .unwrap()
+}
+
 #[test]
 fn a_config_default_beats_the_host_and_loses_to_the_person() {
     let configs = configs(policy("calm", Switch::Shipped));
     let prefs = Preferences::new().offering(configs.clone());
-    let host = Stack::new().set(Source::Host, "density", "cozy").unwrap();
-    // Nothing stated: the config's default beats the host's configuration.
-    let r = prefs.stack(ALICE, host.clone()).resolve("density").unwrap();
-    assert_eq!((r.value.as_str(), r.source), ("compact", Source::UiConfig));
-    // A stated preference beats the config's default. (`density` is not a person's to set
-    // through the Sink; the stack's order is the same for every setting.)
-    let mine = prefs
-        .stack(ALICE, host.clone())
-        .set(Source::Preference, "density", "spacious")
+    let kernel = host(&configs, &prefs, None);
+    let base = Stack::new()
+        .set(Source::Host, "density", "cozy")
+        .unwrap()
+        .set(Source::Host, "spacing", "wide")
         .unwrap();
-    assert_eq!(mine.resolve("density").unwrap().source, Source::Preference);
+    // Nothing stated: the config's default beats the host's configuration, and the host's
+    // configuration answers what the config does not default.
+    assert_eq!(
+        setting_of(&kernel, &prefs, ALICE, &base, "density"),
+        "compact"
+    );
+    assert_eq!(setting_of(&kernel, &prefs, ALICE, &base, "spacing"), "wide");
+    // A stated preference beats the config's default (and the host's).
+    sink(&kernel, ALICE, "motion full").unwrap();
+    assert_eq!(setting_of(&kernel, &prefs, ALICE, &base, "motion"), "full");
+    assert_eq!(setting_of(&kernel, &prefs, BOB, &base, "motion"), "reduce");
 }
 
 /// The one exception (decided 2026-12-23): a config's default for an accessibility setting
@@ -355,30 +374,18 @@ fn a_config_default_for_an_accessibility_setting_applies_only_where_the_person_s
     let configs = configs(policy("calm", Switch::Shipped));
     let prefs = Preferences::new().offering(configs.clone());
     let kernel = host(&configs, &prefs, None);
-    let r = prefs.stack(ALICE, Stack::new()).resolve("motion").unwrap();
-    assert_eq!((r.value.as_str(), r.source), ("reduce", Source::UiConfig));
-    sink(&kernel, ALICE, "motion full").unwrap();
-    let r = prefs.stack(ALICE, Stack::new()).resolve("motion").unwrap();
-    assert_eq!((r.value.as_str(), r.source), ("full", Source::Preference));
-    // `auto` stated is stated too.
-    sink(&kernel, ALICE, "motion auto").unwrap();
+    let base = Stack::new();
     assert_eq!(
-        prefs
-            .stack(ALICE, Stack::new())
-            .resolve("motion")
-            .unwrap()
-            .value,
-        "auto"
-    );
-    // Bob stated nothing: the config's default.
-    assert_eq!(
-        prefs
-            .stack(BOB, Stack::new())
-            .resolve("motion")
-            .unwrap()
-            .value,
+        setting_of(&kernel, &prefs, ALICE, &base, "motion"),
         "reduce"
     );
+    sink(&kernel, ALICE, "motion full").unwrap();
+    assert_eq!(setting_of(&kernel, &prefs, ALICE, &base, "motion"), "full");
+    // `auto` stated is stated too.
+    sink(&kernel, ALICE, "motion auto").unwrap();
+    assert_eq!(setting_of(&kernel, &prefs, ALICE, &base, "motion"), "auto");
+    // Bob stated nothing: the config's default.
+    assert_eq!(setting_of(&kernel, &prefs, BOB, &base, "motion"), "reduce");
 }
 
 // --- policy -------------------------------------------------------------------------------
@@ -386,7 +393,7 @@ fn a_config_default_for_an_accessibility_setting_applies_only_where_the_person_s
 #[test]
 fn policy_reads_from_the_host_configuration() {
     let p = Policy::from_toml(
-        "[server]\nport = \"8080\"\n[ui.config]\ndefault = \"calm\" # the calm one\nswitch = \"shipped\"\n",
+        "[server]\nport = 8080\n[ui.config]\ndefault = \"calm\" # the calm one\nswitch = \"shipped\"\n",
     )
     .unwrap();
     assert_eq!(p, policy("calm", Switch::Shipped));
@@ -394,11 +401,63 @@ fn policy_reads_from_the_host_configuration() {
         Policy::from_toml("ui.config.switch = \"off\"\n").unwrap(),
         Policy::default()
     );
+    // Every TOML spelling of the same keys: an inline table, a spaced table header, quoted
+    // keys, a literal string, and a `#` inside a quoted value (not a comment).
+    for text in [
+        "ui.config = { switch = \"shipped\", default = \"calm\" }\n",
+        "[ ui.config ]\nswitch = \"shipped\"\ndefault = \"calm\"\n",
+        "[\"ui\".\"config\"]\n\"switch\" = \"shipped\"\ndefault = \"calm\"\n",
+        "\"ui\".config.switch = 'shipped'\nui.\"config\".default = 'calm'\n",
+        "[ui]\nconfig.switch = \"shipped\"\nconfig.default = \"calm\"\n",
+        "[ui.config]\nswitch = 'shipped'\ndefault = \"calm\"\n[host]\nnote = \"a # is text here\"\n",
+    ] {
+        assert_eq!(
+            Policy::from_toml(text).unwrap(),
+            policy("calm", Switch::Shipped),
+            "{text}"
+        );
+    }
+    // A `#` inside a quoted ui.config value is part of the value, so the value is refused as
+    // the value it is, not cut short to a valid one.
+    assert_eq!(
+        Policy::from_toml("[ui.config]\nswitch = \"shipped # really\"\n")
+            .unwrap_err()
+            .0,
+        "ui.config.switch is `off` or `shipped`, not `shipped # really`"
+    );
+    // Other tables and keys are the host's.
+    assert_eq!(
+        Policy::from_toml("[ui]\ntheme = \"dark\"\n[ui.other]\nswitch = 3\n").unwrap(),
+        Policy::default()
+    );
+    // Refused in words: a bad value, an unknown ui.config key, a value that is not a string,
+    // a ui.config that is not a table, and a file that is not TOML.
     assert!(Policy::from_toml("[ui.config]\nswitch = \"any\"\n")
         .unwrap_err()
         .0
         .contains("`off` or `shipped`"));
-    assert!(Policy::from_toml("[ui.config]\nsource = \"dir\"\n").is_err());
+    assert_eq!(
+        Policy::from_toml("[ui.config]\nsource = \"dir\"\n")
+            .unwrap_err()
+            .0,
+        "`ui.config.source` is not a ui-config key (ui.config.default, ui.config.switch)"
+    );
+    assert_eq!(
+        Policy::from_toml("[ui.config]\nswitch = true\n")
+            .unwrap_err()
+            .0,
+        "ui.config.switch: a value is a string"
+    );
+    assert_eq!(
+        Policy::from_toml("ui.config = \"shipped\"\n")
+            .unwrap_err()
+            .0,
+        "ui.config is a table of `default` and `switch`"
+    );
+    assert!(Policy::from_toml("[ui.config\nswitch = \"off\"\n")
+        .unwrap_err()
+        .0
+        .starts_with("the host's configuration is not TOML: "));
 }
 
 #[test]
@@ -538,13 +597,8 @@ fn the_listing_offers_every_shipped_config_when_switching() {
 fn a_replaceable_host_screen_is_replaced_by_the_active_config() {
     let configs = configs(policy("plain", Switch::Shipped));
     let kernel = host(&configs, &Preferences::new(), None);
-    let in_config = |c: &str| {
-        Stack::new()
-            .set(Source::Request, "config", c)
-            .unwrap()
-            .scope(&format!("urn:iki:space:test:{c}"))
-            .unwrap()
-    };
+    // The config as a request's explicit value, in an unnamed space.
+    let in_config = |c: &str| configs.request_scope(c).unwrap();
     let about = |c: &str| {
         label(&node_in(
             &kernel,
@@ -696,7 +750,12 @@ fn an_edit_to_a_config_file_refreshes_an_open_page_and_a_broken_choice_falls_bac
 
 #[test]
 fn a_stored_choice_no_longer_shipped_falls_back_with_the_note() {
-    // The host now ships fewer configs; a stored pair naming one it dropped is still there.
+    // One store: Alice chose `calm` while the host shipped it.
+    let store = Preferences::new();
+    let all = configs(policy("plain", Switch::Shipped));
+    let before = store.clone().offering(all.clone());
+    sink(&host(&all, &before, None), ALICE, "config calm").unwrap();
+    // The host now ships fewer configs; her stored pair still names the one it dropped.
     let fewer = Configs::new(
         &[artifact("plain", PLAIN), artifact("bold", BOLD)],
         &["about"],
@@ -705,12 +764,29 @@ fn a_stored_choice_no_longer_shipped_falls_back_with_the_note() {
         policy("plain", Switch::Shipped),
     )
     .unwrap();
-    let stack = Stack::new()
-        .set(Source::Preference, "config", "calm")
+    let prefs = store.offering(fewer.clone());
+    assert_eq!(prefs.of(ALICE)["config"], "calm");
+    let kernel = host(&fewer, &prefs, None);
+    let base = fewer.host(Stack::new());
+    // The `config` setting is her choice; the settings it would default are the default's
+    // (`calm` would give `motion reduce`), and the page says it fell back.
+    assert_eq!(setting_of(&kernel, &prefs, ALICE, &base, "config"), "calm");
+    assert_eq!(setting_of(&kernel, &prefs, ALICE, &base, "motion"), "auto");
+    let scope = prefs
+        .scope(ALICE, &base, "urn:iki:space:person:alice")
         .unwrap();
-    let (layered, fell_back) = fewer.layer(stack);
-    assert!(fell_back);
-    assert_eq!(layered.resolve("config").unwrap().value, "plain");
+    let page = node_in(
+        &kernel,
+        "urn:iki:ui:screen:name:home",
+        &person(ALICE),
+        scope,
+    );
+    assert_eq!(page.children[0].kind, "status");
+    assert_eq!(
+        page.children[0].properties["content"],
+        model::Value::Text(config::FELL_BACK.into())
+    );
+    assert_eq!(label(&page.children[1]), "Host home");
 }
 
 #[test]
@@ -718,4 +794,412 @@ fn config_is_a_setting_with_the_library_default() {
     assert!(setting::is_setting("config"));
     assert!(!setting::is_accessibility("config"));
     assert_eq!(setting::default_of("config"), Some("default"));
+}
+
+// --- a config's own references --------------------------------------------------------------
+
+/// A config `x` whose elements `e0 … e{n-1}` each name the next, in both written forms: a
+/// chain of `n` of its own parts. In the outline, `e{i}`'s reference is on line `4 + 3i`; in
+/// the s-expression, `e{i}` is form `2 + i`.
+fn chain(n: usize) -> (String, String) {
+    let mut outline = String::from("config name=x label=\"X\"\n");
+    let mut sexpr = String::from("(config :name \"x\" :label \"X\"");
+    for i in 0..n {
+        let next = if i + 1 < n {
+            format!("urn:iki:ui:config:name:x:element:name:e{}", i + 1)
+        } else {
+            String::new()
+        };
+        outline.push_str(&format!("  element name=e{i}\n    group label=\"E{i}\"\n"));
+        if next.is_empty() {
+            outline.push_str("      text content=\"end\"\n");
+            sexpr.push_str(&format!(
+                " (element :name \"e{i}\" (group :label \"E{i}\" (text :content \"end\")))"
+            ));
+        } else {
+            outline.push_str(&format!("      {next}\n"));
+            sexpr.push_str(&format!(
+                " (element :name \"e{i}\" (group :label \"E{i}\" ({next})))"
+            ));
+        }
+    }
+    sexpr.push(')');
+    (outline, sexpr)
+}
+
+#[test]
+fn a_config_element_naming_itself_is_refused_at_its_line_in_both_forms() {
+    let outline = "config name=x label=\"X\"\n  element name=a\n    group label=\"A\"\n      urn:iki:ui:config:name:x:element:name:a\n";
+    let sexpr = "(config :name \"x\" :label \"X\" (element :name \"a\" (group :label \"A\" (urn:iki:ui:config:name:x:element:name:a))))";
+    let why = "`urn:iki:ui:config:name:x:element:name:a` makes a cycle of this config's own parts: element a → element a";
+    assert_eq!(
+        refusal("x", outline),
+        format!("urn:iki:ui:config:name:x line 4: {why}")
+    );
+    assert_eq!(
+        refusal_sexpr("x", sexpr),
+        format!("urn:iki:ui:config:name:x form 2: {why}")
+    );
+}
+
+#[test]
+fn a_cycle_of_a_config_s_own_parts_is_refused_at_its_line_in_both_forms() {
+    // screen home → element a → element b → element a
+    let outline = "\
+config name=x label=\"X\"
+  screen name=home
+    group label=\"Home\"
+      urn:iki:ui:config:name:x:element:name:a
+  element name=a
+    group label=\"A\"
+      urn:iki:ui:config:name:x:element:name:b
+  element name=b
+    group label=\"B\"
+      text content=\"b\"
+      urn:iki:ui:config:name:x:element:name:a
+";
+    let sexpr = "(config :name \"x\" :label \"X\"
+  (screen :name \"home\" (group :label \"Home\" (urn:iki:ui:config:name:x:element:name:a)))
+  (element :name \"a\" (group :label \"A\" (urn:iki:ui:config:name:x:element:name:b)))
+  (element :name \"b\" (group :label \"B\" (text :content \"b\") (urn:iki:ui:config:name:x:element:name:a))))";
+    let why = "`urn:iki:ui:config:name:x:element:name:a` makes a cycle of this config's own parts: element a → element b → element a";
+    assert_eq!(
+        refusal("x", outline),
+        format!("urn:iki:ui:config:name:x line 11: {why}")
+    );
+    assert_eq!(
+        refusal_sexpr("x", sexpr),
+        format!("urn:iki:ui:config:name:x form 4: {why}")
+    );
+}
+
+#[test]
+fn a_chain_of_a_config_s_own_parts_past_the_bound_is_refused_in_both_forms() {
+    // The longest legal chain reads; one more part is refused at the first link.
+    let (outline, sexpr) = chain(config::MAX_CHAIN);
+    config::parse("x", outline.as_bytes(), config::OUTLINE).unwrap();
+    config::parse("x", sexpr.as_bytes(), config::SEXPR).unwrap();
+    let (outline, sexpr) = chain(config::MAX_CHAIN + 1);
+    let why = format!(
+        "`urn:iki:ui:config:name:x:element:name:e1` makes a chain of more than {} of this \
+         config's own screens and elements, each naming the next",
+        config::MAX_CHAIN
+    );
+    assert_eq!(
+        refusal("x", &outline),
+        format!("urn:iki:ui:config:name:x line 4: {why}")
+    );
+    assert_eq!(
+        refusal_sexpr("x", &sexpr),
+        format!("urn:iki:ui:config:name:x form 2: {why}")
+    );
+}
+
+/// A host screen that shows one of the config's own parts under it is that part: a replaced
+/// screen naming the host screen it replaces, or the entry screen naming the host's entry, is
+/// a cycle, refused when the host loads the config.
+#[test]
+fn a_replaced_screen_naming_the_host_screen_it_replaces_is_refused() {
+    let looped = |text: &'static str| {
+        Configs::new(
+            &[artifact("plain", PLAIN), artifact("loop", text)],
+            &["about"],
+            "home",
+            "plain-home",
+            policy("plain", Switch::Shipped),
+        )
+        .unwrap_err()
+        .0
+    };
+    assert_eq!(
+        looped("config name=loop label=\"Loop\"\n  replace screen=about\n  screen name=about\n    group label=\"About\"\n      urn:iki:ui:screen:name:about\n"),
+        "urn:iki:ui:config:name:loop line 5: `urn:iki:ui:screen:name:about` makes a cycle of \
+         this config's own parts: screen about → screen about"
+    );
+    assert_eq!(
+        looped("config name=loop label=\"Loop\"\n  screen name=home\n    group label=\"Home\"\n      urn:iki:ui:screen:name:home\n"),
+        "urn:iki:ui:config:name:loop line 4: `urn:iki:ui:screen:name:home` makes a cycle of \
+         this config's own parts: screen home → screen home"
+    );
+    // The same screen naming a host screen that does not show it (not replaced) is a host
+    // screen like any other.
+    Configs::new(
+        &[artifact("plain", PLAIN), artifact("loop", "config name=loop label=\"Loop\"\n  screen name=about\n    group label=\"About\"\n      urn:iki:ui:screen:name:about\n")],
+        &["about"],
+        "home",
+        "plain-home",
+        policy("plain", Switch::Shipped),
+    )
+    .unwrap();
+}
+
+// --- the listing, a directory file, authority --------------------------------------------
+
+/// Write `bytes` to the directory's `config/{name}.outline` through the kernel.
+fn write_file(kernel: &Kernel, name: &str, bytes: &str) {
+    let r = Request::new(
+        Verb::Sink,
+        Iri::parse(format!("{DIR}config/{name}.outline")).unwrap(),
+    )
+    .with_arg("content", ArgRef::Inline(bytes.as_bytes().to_vec()));
+    block_on(kernel.issue(r, &Capability::root())).unwrap();
+}
+
+fn listed(kernel: &Kernel) -> Vec<String> {
+    let listing: serde_json::Value = serde_json::from_slice(
+        &read_in(kernel, config::LISTING, &Capability::root(), Scope::empty()).unwrap(),
+    )
+    .unwrap();
+    listing
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn the_listing_answers_the_configs_that_load() {
+    let dir = common::scratch("config-listing");
+    let configs = configs(policy("plain", Switch::Shipped));
+    let kernel = host(&configs, &Preferences::new(), Some(&dir));
+    assert_eq!(listed(&kernel), ["plain", "calm", "bold"]);
+    // One choosable config's file breaks: the listing answers the others.
+    write_file(
+        &kernel,
+        "calm",
+        "config name=calm label=\"Calm\"\n  script name=x\n",
+    );
+    assert_eq!(listed(&kernel), ["plain", "bold"]);
+    // Fixed, it is listed again: its read was the listing's dependency.
+    write_file(&kernel, "calm", CALM);
+    assert_eq!(listed(&kernel), ["plain", "calm", "bold"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_directory_file_replacing_a_screen_the_host_did_not_mark_is_refused_at_its_line() {
+    let dir = common::scratch("config-dir-replace");
+    let configs = configs(policy("plain", Switch::Shipped));
+    let kernel = host(&configs, &Preferences::new(), Some(&dir));
+    write_file(
+        &kernel,
+        "bold",
+        "config name=bold label=\"Bold\"\n  replace screen=gallery\n  screen name=gallery\n    text content=\"Mine\"\n",
+    );
+    let refused = |iri: &str| match read_in(&kernel, iri, &Capability::root(), Scope::empty()) {
+        Err(Error::InvalidArgument { detail, .. }) => detail,
+        other => panic!("{iri} not refused: {other:?}"),
+    };
+    let want = "urn:iki:ui:config:name:bold line 2: the host does not mark the screen `gallery` replaceable";
+    assert_eq!(refused("urn:iki:ui:config:name:bold"), want);
+    assert_eq!(
+        refused("urn:iki:ui:config:name:bold:screen:name:gallery"),
+        want
+    );
+    // So does a directory file whose replaced screen names the host screen it replaces.
+    write_file(
+        &kernel,
+        "calm",
+        &CALM.replace(
+            "text content=\"About, calmly\"",
+            "urn:iki:ui:screen:name:about",
+        ),
+    );
+    assert_eq!(
+        refused("urn:iki:ui:config:name:calm"),
+        "urn:iki:ui:config:name:calm line 14: `urn:iki:ui:screen:name:about` makes a cycle of \
+         this config's own parts: screen about → screen about"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// What a config shows composes under the VIEWER's capability, and what the viewer may not
+/// read is never shown: a config screen that names a resource the viewer's capability may not
+/// read is REFUSED for that viewer (the kernel's own refusal), never shown without the part.
+/// A viewer whose capability may read it sees it.
+#[test]
+fn a_config_screen_naming_what_the_viewer_may_not_read_is_refused_for_that_viewer() {
+    const SECRET: &str = "urn:iki:test:secret";
+    const SCOPE: &str = "urn:cap:test:secret";
+    let secret = EndpointSpace::new().bind(
+        ikigai_core::Exact::new(SECRET),
+        fixed(json_screen("The secret")).with_description(
+            ikigai_core::Description::new("fixed-screen").action(
+                ikigai_core::ActionSpec::new(Verb::Source)
+                    .summary("a secret screen")
+                    .requires(SCOPE),
+            ),
+        ),
+    );
+    let text: &'static str = "config name=peek label=\"Peek\"\n  screen name=home\n    group label=\"Peek home\"\n      urn:iki:test:secret\n";
+    let configs = Configs::new(
+        &[artifact("plain", PLAIN), artifact("peek", text)],
+        &["about"],
+        "home",
+        "plain-home",
+        policy("plain", Switch::Shipped),
+    )
+    .unwrap();
+    let kernel = common::host_with(
+        None,
+        vec![
+            Arc::new(configs.space(DIR).unwrap()),
+            Arc::new(secret),
+            Arc::new(ikigai_ui::screen::screens()),
+        ],
+    );
+    let home = |cap: &Capability| {
+        read_in(
+            &kernel,
+            "urn:iki:ui:config:name:peek:screen:name:home",
+            cap,
+            Scope::empty(),
+        )
+    };
+    // The viewer may not read it: the screen is refused, and nothing of it is answered.
+    let viewer = Capability::scoped(["urn:cap:demo:ui"]);
+    match home(&viewer) {
+        Ok(bytes) => panic!(
+            "answered to a viewer who may not read its part: {}",
+            String::from_utf8_lossy(&bytes)
+        ),
+        Err(e) => assert!(!e.to_string().contains("The secret"), "{e}"),
+    }
+    // Through the host's entry screen, the same.
+    let entry = read_in(
+        &kernel,
+        "urn:iki:ui:screen:name:home",
+        &viewer,
+        configs.request_scope("peek").unwrap(),
+    );
+    assert!(entry.is_err(), "{entry:?}");
+    // A viewer whose capability may read it sees it.
+    let node = model::parse(&home(&Capability::scoped([SCOPE])).unwrap()).unwrap();
+    assert_eq!(label(&node), "Peek home");
+    assert_eq!(label(&node.children[0]), "The secret");
+}
+
+// --- a config's setting defaults follow its source -----------------------------------------
+
+/// The person's settings answer from the active config's SOURCE, read through the kernel:
+/// an edit to the directory's file reaches a setting already read and cached in the same
+/// scope, with no preference write between.
+#[test]
+fn an_edit_to_the_default_config_s_file_reaches_a_cached_setting() {
+    let dir = common::scratch("config-setting-edit");
+    let configs = configs(policy("calm", Switch::Shipped));
+    let prefs = Preferences::new().offering(configs.clone());
+    let kernel = host(&configs, &prefs, Some(&dir));
+    let scope = prefs
+        .scope(
+            ALICE,
+            &configs.host(Stack::new()),
+            "urn:iki:space:person:alice",
+        )
+        .unwrap();
+    // Root acts as Alice and may read the directory.
+    let density = || {
+        String::from_utf8(
+            read_in(
+                &kernel,
+                "urn:iki:ui:setting:name:density",
+                &Capability::root(),
+                scope.clone(),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(density(), "compact");
+    assert_eq!(density(), "compact", "read again, from the cache");
+    write_file(
+        &kernel,
+        "calm",
+        &CALM.replace("value=\"compact\"", "value=\"cozy\""),
+    );
+    assert_eq!(density(), "cozy");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The same for a config that is not the default, whose only read so far is the setting: its
+/// directory file's defaults apply from the first read.
+#[test]
+fn a_chosen_config_s_file_defaults_apply_from_the_first_setting_read() {
+    let dir = common::scratch("config-setting-first");
+    let configs = configs(policy("plain", Switch::Shipped));
+    let prefs = Preferences::new().offering(configs.clone());
+    let kernel = host(&configs, &prefs, Some(&dir));
+    // The file exists before anything reads `bold`.
+    std::fs::create_dir_all(dir.join("config")).unwrap();
+    std::fs::write(
+        dir.join("config/bold.outline"),
+        BOLD.replace("value=\"spacious\"", "value=\"airy\""),
+    )
+    .unwrap();
+    sink(&kernel, ALICE, "config bold").unwrap();
+    let scope = prefs
+        .scope(
+            ALICE,
+            &configs.host(Stack::new()),
+            "urn:iki:space:person:alice",
+        )
+        .unwrap();
+    let density = || {
+        String::from_utf8(
+            read_in(
+                &kernel,
+                "urn:iki:ui:setting:name:density",
+                &Capability::root(),
+                scope.clone(),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(density(), "airy");
+    write_file(
+        &kernel,
+        "bold",
+        &BOLD.replace("value=\"spacious\"", "value=\"roomy\""),
+    );
+    assert_eq!(density(), "roomy");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A chosen config whose file breaks falls back to the default for its settings and its
+/// screens alike, and fixing the file brings both back, with no preference write between.
+#[test]
+fn a_broken_chosen_file_falls_back_for_settings_and_screens_alike() {
+    let dir = common::scratch("config-setting-broken");
+    let configs = configs(policy("bold", Switch::Shipped));
+    let prefs = Preferences::new().offering(configs.clone());
+    let kernel = host(&configs, &prefs, Some(&dir));
+    sink(&kernel, ALICE, "config calm").unwrap();
+    let scope = prefs
+        .scope(
+            ALICE,
+            &configs.host(Stack::new()),
+            "urn:iki:space:person:alice",
+        )
+        .unwrap();
+    let read = |iri: &str| read_in(&kernel, iri, &Capability::root(), scope.clone()).unwrap();
+    let density = || String::from_utf8(read("urn:iki:ui:setting:name:density")).unwrap();
+    let home = || model::parse(&read("urn:iki:ui:screen:name:home")).unwrap();
+    assert_eq!(density(), "compact");
+    assert_eq!(label(&home()), "Calm home");
+    write_file(
+        &kernel,
+        "calm",
+        "config name=calm label=\"Calm\"\n  script name=x\n",
+    );
+    // The default's (`bold`) for both.
+    assert_eq!(density(), "spacious");
+    let page = home();
+    assert_eq!(page.children[0].kind, "status");
+    assert_eq!(label(&page.children[1]), "Bold home");
+    write_file(&kernel, "calm", CALM);
+    assert_eq!(density(), "compact");
+    assert_eq!(label(&home()), "Calm home");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

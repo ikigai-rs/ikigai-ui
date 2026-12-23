@@ -160,8 +160,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Each of the demo host's four ui-configs' entry screens (ledger #5204), so axe checks the
     // arrangements a person may switch to, `simplified` (its step counter, its own element) and
     // `focus` among them. The configs are the demo's own files, their contact form pointed at
-    // this host's contact service; they are read from a kernel of their own, under a scope
-    // naming each config, as a person's choice is.
+    // this host's contact service; they are read from a kernel of their own, each config asked for as a
+    // request's explicit value in an unnamed space ([`ikigai_ui::config::Configs::request_scope`]).
     {
         let names = ["default", "compact", "simplified", "focus"];
         let sources = [
@@ -192,10 +192,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &["contact"],
             "home",
             "gallery",
-            ikigai_ui::config::Policy {
-                default: "default".into(),
-                switch: ikigai_ui::config::Switch::Shipped,
-            },
+            ikigai_ui::config::Policy::new("default", ikigai_ui::config::Switch::Shipped)?,
         )?;
         let config_kernel = common::host_with(
             None,
@@ -205,9 +202,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ],
         );
         for name in names {
-            let scope = ikigai_ui::setting::Stack::new()
-                .set(ikigai_ui::setting::Source::Request, "config", name)?
-                .scope(&format!("urn:iki:space:axe:config:{name}"))?;
+            // The choice as a request's explicit value, in an unnamed space.
+            let scope = configs.request_scope(name)?;
             let at = ikigai_core::Iri::parse("urn:iki:ui:html:screen:home")?;
             let body = futures::executor::block_on(config_kernel.issue_in(
                 ikigai_core::Request::new(ikigai_core::Verb::Source, at),
@@ -215,7 +211,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 scope,
             ))?;
             let body = String::from_utf8(body.bytes)?;
-            let label = configs.config(name).map(|c| c.label).unwrap_or_default();
+            let label = configs.compiled(name).map(|c| c.label).unwrap_or_default();
             let page = format!(
                 "{head}<main id=\"main\" tabindex=\"-1\">\n<h1>Home: {label}</h1>\n{body}\n</main>{tail}"
             );

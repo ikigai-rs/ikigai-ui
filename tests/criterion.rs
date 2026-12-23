@@ -1449,10 +1449,7 @@ fn every_see_check_holds_on_the_simplified_and_focus_configs() {
         &["contact"],
         "home",
         "gallery",
-        ikigai_ui::config::Policy {
-            default: "default".into(),
-            switch: ikigai_ui::config::Switch::Shipped,
-        },
+        ikigai_ui::config::Policy::new("default", ikigai_ui::config::Switch::Shipped).unwrap(),
     )
     .unwrap();
     let kernel = common::host_with(
@@ -1467,13 +1464,8 @@ fn every_see_check_holds_on_the_simplified_and_focus_configs() {
     let (mut verified, mut failures, mut kinds) =
         (0, Vec::new(), std::collections::BTreeSet::new());
     for config in ["simplified", "focus"] {
-        let scope = || {
-            ikigai_ui::setting::Stack::new()
-                .set(ikigai_ui::setting::Source::Request, "config", config)
-                .unwrap()
-                .scope(&format!("urn:iki:space:test:criterion:{config}"))
-                .unwrap()
-        };
+        // The config as a request's explicit value, in an unnamed space.
+        let scope = || configs.request_scope(config).unwrap();
         let read = |iri: String| {
             let r = Request::new(Verb::Source, Iri::parse(iri).unwrap());
             String::from_utf8(block_on(kernel.issue_in(r, &cap, scope())).unwrap().bytes).unwrap()

@@ -57,7 +57,7 @@ pub const SUBMISSION_ID: &str = "urn:iki:uidemo:submission:id:";
 /// What a write to [`CONTACT`] requires; the door grants it.
 pub const CONTACT_WRITE: &str = "urn:cap:uidemo:contact:write";
 /// What reading the submissions requires; the door does NOT grant it (who wrote what is not
-/// public, and sign-in comes later, #2169).
+/// public, and sign-in comes later, ledger #2169).
 pub const SUBMISSION_READ: &str = "urn:cap:uidemo:submission:read";
 /// The latest submission's sender, as a UI node: read only under [`SUBMISSION_READ`].
 pub const INBOX: &str = "urn:iki:uidemo:inbox";
@@ -76,7 +76,7 @@ pub const PAGES: [(&str, &str); 5] = [
     ("support", "Support"),
 ];
 /// The demo's one workspace (ledger #3967): one fixed person, as there is no sign-in yet
-/// (#2169). Its atom ([`WORKSPACE_ATOM`]) tiles the example lenses over the contact graph.
+/// (ledger #2169). Its atom ([`WORKSPACE_ATOM`]) tiles the example lenses over the contact graph.
 pub const WORKSPACE: &str = "urn:iki:ui:workspace:person:urn:person:demo:name:contacts";
 /// The workspace atom: the contact list beside a tab list of the dashboard and the table, each
 /// pane following `graph`.
@@ -439,9 +439,9 @@ pub type Layouts = Arc<Mutex<Versions>>;
 pub type Versions = std::collections::BTreeMap<String, Vec<Vec<u8>>>;
 
 /// What a write to the demo's workspace requires (design section 1): the person's own
-/// partition. The door grants it, as the demo has one fixed person and no sign-in (#2169).
+/// partition. The door grants it, as the demo has one fixed person and no sign-in (ledger #2169).
 pub const WORKSPACE_WRITE: &str = "urn:cap:ui:workspace:write:person:urn:person:demo";
-/// The demo's one viewer (no sign-in yet, #2169): every copy is saved in this partition.
+/// The demo's one viewer (no sign-in yet, ledger #2169): every copy is saved in this partition.
 pub const PERSON: &str = "urn:person:demo";
 /// Another person's workspace shared with the demo's viewer (ledger #3954, decision 5): a
 /// read grant and no write, so the viewer's first change makes their own copy. The door never
@@ -1173,11 +1173,12 @@ pub fn preferences(prefs: ikigai_ui::preference::Preferences) -> EndpointSpace {
     let store = prefs.clone();
     let settings = prefs.clone();
     EndpointSpace::new()
-        // The demo person's active ui-config (ledger #5204), through the setting stack: the
-        // host's policy, their stored choice, hanging from their one preferences resource so a
-        // save recomputes every page that read it. One fixed person and no sign-in (#2169), as
-        // the preferences screen below; a host with people injects
-        // `Preferences::scope` per person instead.
+        // The demo person's chosen ui-config (ledger #5204), through the setting stack: the
+        // host's policy and their stored choice, hanging from their one preferences resource so
+        // a save recomputes every page that read it. Where the choice is not available here
+        // (its file no longer loads), the host's screens show the default and say so. One fixed
+        // person and no sign-in (ledger #2169), as the preferences screen below; a host with
+        // people injects `Preferences::scope` per person instead.
         .bind(
             Exact::new(format!(
                 "{}{}",

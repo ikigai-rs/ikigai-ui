@@ -33,8 +33,8 @@
 use std::sync::Arc;
 
 use ikigai_core::{
-    ArgSpec, Description, EndpointSpace, Error, Exact, FnEndpoint, Invocation, Iri, ReprType,
-    Representation, Request, Scope, Verb,
+    ArgSpec, AsyncFnEndpoint, Description, EndpointSpace, Error, Exact, FnEndpoint, Invocation,
+    InvokeFuture, Iri, ReprType, Representation, Request, Scope, Verb,
 };
 
 /// A setting's name is this plus `{name}`.
@@ -250,9 +250,9 @@ pub enum Source {
     Library,
     /// The host's configuration.
     Host,
-    /// The active ui-config's setting defaults ([`crate::config::Configs::layer`], ledger
-    /// #5204): after the host's configuration, before the person's preference. Not the
-    /// operator's configuration: that is [`Source::Host`].
+    /// The active ui-config's setting defaults (ledger #5204,
+    /// [`crate::config::Configs::layer`]): after the host's configuration, before the person's
+    /// preference. Not the operator's configuration: that is [`Source::Host`].
     UiConfig,
     /// The person's own preference (a pair in `urn:iki:ui:preference:person:{p}`), or the
     /// value of the profile they chose, which a preference for one setting beats.
@@ -451,7 +451,12 @@ impl Stack {
         stack_space(
             id,
             self,
-            Arc::new(move |_: &Invocation<'_>, name: &str| me.resolve(name)),
+            Arc::new(
+                move |_: &Invocation<'_>, name: &'static str| -> AnswerFuture<'_> {
+                    let answer = me.resolve(name);
+                    Box::pin(async move { answer })
+                },
+            ),
         )
     }
 
@@ -535,8 +540,15 @@ pub fn request_space(
     Ok(space)
 }
 
-/// How a stack space answers setting `name` for one invocation.
-pub(crate) type Answer = Arc<dyn Fn(&Invocation<'_>, &str) -> Option<Resolved> + Send + Sync>;
+/// What an [`Answer`] gives: setting `name`'s resolution, once it has read what it reads.
+pub(crate) type AnswerFuture<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Option<Resolved>> + Send + 'a>>;
+
+/// How a stack space answers setting `name` for one invocation. Async, so an answer may read
+/// through the kernel (a ui-config's source, [`crate::config::Configs::layer`]) and the kernel
+/// records what it read as the answer's dependency.
+pub(crate) type Answer =
+    Arc<dyn for<'a, 'b> Fn(&'a Invocation<'b>, &'static str) -> AnswerFuture<'a> + Send + Sync>;
 
 /// A space named `id` binding every setting to `answer`, which runs when the setting is asked
 /// (so it may read live state and hang its answer from it). `stack` says which are pinned.
@@ -557,7 +569,7 @@ pub(crate) fn stack_space(
     Ok(space.named(name))
 }
 
-fn stacked(name: &'static str, pin: Option<Source>, answer: Answer) -> FnEndpoint {
+fn stacked(name: &'static str, pin: Option<Source>, answer: Answer) -> AsyncFnEndpoint {
     // Meta states what the host fixed (a pin and its source), never a person's value, nor
     // whether the person stated one: it is the same for every person.
     let summary = match pin {
@@ -579,12 +591,19 @@ fn stacked(name: &'static str, pin: Option<Source>, answer: Answer) -> FnEndpoin
     } else {
         "A UI setting"
     };
-    FnEndpoint::new("ui-setting-stack", move |inv: &Invocation<'_>| {
-        let value = answer(inv, name)
-            .ok_or_else(|| Error::NotFound(format!("{PREFIX}{name}")))?
-            .value;
-        Ok(Representation::new(ReprType::new(MEDIA_TYPE), value.into_bytes()).cacheable())
-    })
+    AsyncFnEndpoint::new(
+        "ui-setting-stack",
+        move |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+            let answer = answer.clone();
+            Box::pin(async move {
+                let value = answer(inv, name)
+                    .await
+                    .ok_or_else(|| Error::NotFound(format!("{PREFIX}{name}")))?
+                    .value;
+                Ok(Representation::new(ReprType::new(MEDIA_TYPE), value.into_bytes()).cacheable())
+            })
+        },
+    )
     .with_description(
         Description::new("ui-setting-stack")
             .title(title)

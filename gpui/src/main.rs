@@ -80,14 +80,13 @@ fn main() {
             screens.insert(0, "home".into());
         }
     }
+    // The choice is a request's explicit value in an UNNAMED space, never in a space's name;
+    // one the host does not offer (switching off, or not shipped) stops the window at start.
     let scope = match &chosen {
-        Some(config) => ikigai_ui::setting::Stack::new()
-            .set(ikigai_ui::setting::Source::Request, "config", config)
-            .and_then(|s| s.scope(&format!("urn:iki:uidemo:space:native:{config}")))
-            .unwrap_or_else(|e| {
-                eprintln!("--config: {}", e.0);
-                std::process::exit(2)
-            }),
+        Some(config) => host.configs.request_scope(config).unwrap_or_else(|e| {
+            eprintln!("--config: {}", e.0);
+            std::process::exit(2)
+        }),
         None => Scope::empty(),
     };
     std::thread::spawn(move || {

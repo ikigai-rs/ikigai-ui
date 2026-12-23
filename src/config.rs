@@ -41,8 +41,15 @@
 //!
 //! A screen's or an element's body is a screen source ([`crate::screen`], [`crate::sexpr`]),
 //! compiled by the same step as every screen, under the VIEWER's capability: a config declares
-//! no authority and holds none, so what the viewer may not read is absent (a reference's
-//! fallback), never shown.
+//! no authority and holds none, so what the viewer may not read is never shown. A config screen
+//! (or element) that names a resource the viewer's capability may not read is REFUSED for that
+//! viewer, with the kernel's own refusal: it is not answered with the part left out
+//! (`tests/config.rs`, `a_config_screen_naming_what_the_viewer_may_not_read_is_refused_for_that_viewer`).
+//!
+//! A config's own references (its screens and elements naming each other, and a host screen
+//! that shows one of them under it: the entry shows `home`, a replaced screen the config's
+//! screen of that name) form a graph that is checked when the config is read: a cycle is
+//! refused, and so is a chain longer than [`MAX_CHAIN`], each naming the line.
 //!
 //! ## What a config may not do
 //!
@@ -57,7 +64,22 @@
 //! - use another config's names (`urn:iki:ui:config:name:{other}:…`), or an element of its own
 //!   it does not declare;
 //! - set a setting it may not default ([`defaultable`]) or a value the setting does not admit;
-//! - replace a host screen the host did not mark replaceable ([`Configs::new`]).
+//! - name its own parts in a cycle, or in a chain longer than [`MAX_CHAIN`];
+//! - replace a host screen the host did not mark replaceable ([`Configs::new`],
+//!   [`Configs::read`] for a directory's file).
+//!
+//! ## Where a setting's value comes from
+//!
+//! The active config's setting defaults are read from its SOURCE, through the kernel, inside
+//! the setting's own answer and under the caller's capability ([`Configs::layer`], used by
+//! [`crate::preference::Preferences::space`]): the kernel records the source as the answer's
+//! dependency, so an edit to `config/{c}.outline` cuts every cached setting that took a value
+//! from it, and the next read answers the file's new value. Nothing an answer returns comes
+//! from process state the kernel does not track. The `config` setting itself answers the
+//! choice the stack resolves (the host's default or pin, the person's pair); where that choice
+//! is not available here (not shipped, or its file does not load), the other settings take the
+//! default config's defaults, and the host's screens show the default's and say so
+//! ([`FELL_BACK`]).
 //!
 //! A config adds names only under its own (`urn:iki:ui:config:name:{c}:…`). The UI directory's
 //! rule ("a directory cannot add a name") still holds for the host's names: a host ships a
@@ -74,7 +96,7 @@
 //! it did before configs existed.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ikigai_core::{
     ArgSpec, AsyncFnEndpoint, Description, EndpointSpace, Error, Exact, Invocation, InvokeFuture,
@@ -114,9 +136,15 @@ pub const FELL_BACK: &str =
 
 /// The most screens or elements one config declares.
 pub const MAX_PARTS: usize = 64;
+/// The longest chain of a config's own screens and elements, each naming the next (a host
+/// screen that shows one of them under the config counts as it): every link is one nested
+/// kernel invocation, and a chain of this length, under the host's page, fits a 2 MiB thread
+/// in an unoptimized build (`tests/config_stack.rs`).
+pub const MAX_CHAIN: usize = 8;
 
 /// A part of a config: a screen or an element, its name and its body as a screen source.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Part {
     /// Its name, one segment of `[a-z0-9-]`.
     pub name: String,
@@ -128,6 +156,7 @@ pub struct Part {
 
 /// One setting default.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SettingDefault {
     /// The setting.
     pub name: String,
@@ -139,6 +168,7 @@ pub struct SettingDefault {
 
 /// One host screen a config replaces.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Replace {
     /// The host screen's name.
     pub screen: String,
@@ -146,8 +176,10 @@ pub struct Replace {
     pub at: usize,
 }
 
-/// A config, read from either written form ([`parse`]).
+/// A config, read from either written form ([`parse`]). Built only by reading one: a config is
+/// data a host ships, never assembled in code.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Config {
     /// Its name.
     pub name: String,
@@ -749,16 +781,156 @@ pub fn validate(config: &Config) -> Result<(), Error> {
         }
     }
     for p in config.screens.iter().chain(&config.elements) {
-        // An s-expression body counts its forms from its own first; report the part's form.
-        let at_part = |n: usize| if p.body.unit == "line" { n } else { p.at };
         let mut open = vec![&p.body.root];
         while let Some(line) = open.pop() {
-            check_line(config, line).map_err(|s| refuse(name, unit, at_part(line.number), s))?;
+            check_line(config, line).map_err(|s| refuse(name, unit, at_part(p, line.number), s))?;
             open.extend(line.children.iter());
             open.extend(line.replacement.as_deref());
         }
     }
+    references(config, &[])
+}
+
+/// Where a body line is reported: its own line in an outline; an s-expression body counts its
+/// forms from its own first, so the part's form.
+fn at_part(p: &Part, line: usize) -> usize {
+    if p.body.unit == "line" {
+        line
+    } else {
+        p.at
+    }
+}
+
+/// One reference from a part to another part of the same config.
+struct Edge {
+    to: usize,
+    at: usize,
+    name: String,
+}
+
+/// The graph of a config's own references, its screens and elements naming each other: a
+/// cycle is refused, and so is a chain longer than [`MAX_CHAIN`], each with a sentence naming
+/// the line of the reference that closes or crosses it.
+///
+/// `host` maps a host screen's name to the config's own screen it shows under this config (the
+/// entry shows `home`, a replaced screen the config's screen of that name): a reference to that
+/// host screen is a reference to the config's own screen. [`validate`] knows no host and passes
+/// none; [`Configs::new`] and a directory file's read ([`Configs`]) pass the host's.
+fn references(config: &Config, host: &[(String, String)]) -> Result<(), Error> {
+    let parts: Vec<(&str, &Part)> = config
+        .screens
+        .iter()
+        .map(|p| ("screen", p))
+        .chain(config.elements.iter().map(|p| ("element", p)))
+        .collect();
+    let index =
+        |word: &str, part: &str| parts.iter().position(|(w, p)| *w == word && p.name == part);
+    let own = format!("{PREFIX}{}:", config.name);
+    let mut edges: Vec<Vec<Edge>> = Vec::with_capacity(parts.len());
+    for (_, p) in &parts {
+        let mut out = Vec::new();
+        let mut open = vec![&p.body.root];
+        while let Some(line) = open.pop() {
+            if let Head::Reference(r) = &line.head {
+                let to = match r
+                    .strip_prefix(&own)
+                    .and_then(|rest| rest.split_once(":name:"))
+                {
+                    Some((word, part)) => index(word, part),
+                    None => host
+                        .iter()
+                        .find(|(iri, _)| iri == r)
+                        .and_then(|(_, screen)| index("screen", screen)),
+                };
+                if let Some(to) = to {
+                    out.push(Edge {
+                        to,
+                        at: at_part(p, line.number),
+                        name: r.clone(),
+                    });
+                }
+            }
+            open.extend(line.children.iter());
+            open.extend(line.replacement.as_deref());
+        }
+        // Reading order, so the first reference in the source is the one reported.
+        out.sort_by_key(|e| e.at);
+        edges.push(out);
+    }
+    let label = |i: usize| format!("{} {}", parts[i].0, parts[i].1.name);
+    // 0: not seen, 1: on the path, 2: done. `chain[i]` counts the parts of the longest chain
+    // from part i, itself included.
+    let mut state = vec![0u8; parts.len()];
+    let mut chain = vec![1usize; parts.len()];
+    let mut path: Vec<usize> = Vec::new();
+    fn visit(
+        i: usize,
+        edges: &[Vec<Edge>],
+        state: &mut [u8],
+        chain: &mut [usize],
+        path: &mut Vec<usize>,
+        label: &dyn Fn(usize) -> String,
+    ) -> Result<(), (usize, String)> {
+        state[i] = 1;
+        path.push(i);
+        for e in &edges[i] {
+            match state[e.to] {
+                1 => {
+                    let from = path.iter().position(|&p| p == e.to).unwrap_or(0);
+                    let cycle: Vec<String> = path[from..]
+                        .iter()
+                        .chain([&e.to])
+                        .map(|&p| label(p))
+                        .collect();
+                    return Err((
+                        e.at,
+                        format!(
+                            "`{}` makes a cycle of this config's own parts: {}",
+                            e.name,
+                            cycle.join(" → ")
+                        ),
+                    ));
+                }
+                0 => visit(e.to, edges, state, chain, path, label)?,
+                _ => {}
+            }
+            if chain[e.to] + 1 > MAX_CHAIN {
+                return Err((
+                    e.at,
+                    format!(
+                        "`{}` makes a chain of more than {MAX_CHAIN} of this config's own \
+                         screens and elements, each naming the next",
+                        e.name
+                    ),
+                ));
+            }
+            chain[i] = chain[i].max(chain[e.to] + 1);
+        }
+        path.pop();
+        state[i] = 2;
+        Ok(())
+    }
+    for i in 0..parts.len() {
+        if state[i] == 0 {
+            visit(i, &edges, &mut state, &mut chain, &mut path, &label)
+                .map_err(|(at, s)| refuse(&config.name, config.unit, at, s))?;
+        }
+    }
     Ok(())
+}
+
+/// The host's screens that show one of `config`'s own under it ([`references`]).
+fn host_edges(config: &Config, entry: &str, replaceable: &[String]) -> Vec<(String, String)> {
+    let screen = crate::screen::SCREEN_PREFIX;
+    let mut host = vec![(format!("{screen}{entry}"), ENTRY.to_string())];
+    host.extend(
+        config
+            .replaces
+            .iter()
+            .filter(|r| replaceable.contains(&r.screen))
+            .map(|r| (format!("{screen}{}", r.screen), r.screen.clone())),
+    );
+    host
 }
 
 /// One body line's refusal, as a sentence.
@@ -799,8 +971,10 @@ fn check_line(config: &Config, line: &Line) -> Result<(), String> {
 
 // --- host policy -------------------------------------------------------------------------
 
-/// Whether a person may switch config: `ui.config.switch`.
+/// Whether a person may switch config: `ui.config.switch`. The design names more values
+/// (configs from elsewhere), so a match on it keeps a wildcard arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Switch {
     /// The default is the only config; the host behaves as it did before configs.
     #[default]
@@ -831,8 +1005,11 @@ impl Switch {
 }
 
 /// A host's ui-config policy: `ui.config.default` and `ui.config.switch`. The default (no key)
-/// is the `default` config with switching off: the host as it was before configs.
+/// is the `default` config with switching off: the host as it was before configs. Built with
+/// [`Policy::new`], [`Policy::default`], [`Policy::set`] or [`Policy::from_toml`]: the design
+/// names more keys.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Policy {
     /// Which config opens.
     pub default: String,
@@ -850,6 +1027,17 @@ impl Default for Policy {
 }
 
 impl Policy {
+    /// The policy that opens config `default` and lets a person switch as `switch` says.
+    /// Refused in words when `default` is not a config's name.
+    pub fn new(default: &str, switch: Switch) -> Result<Self, ConfigError> {
+        let mut policy = Policy {
+            switch,
+            ..Policy::default()
+        };
+        policy.set("ui.config.default", default)?;
+        Ok(policy)
+    }
+
     /// Set one key of the host's configuration: `ui.config.default` or `ui.config.switch`.
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), ConfigError> {
         match key {
@@ -871,37 +1059,34 @@ impl Policy {
         Ok(())
     }
 
-    /// The policy a host's configuration file states: the keys of a `[ui.config]` table, or
-    /// dotted `ui.config.…` keys, each `key = "value"`. Other tables and keys are the host's
-    /// and are skipped; a ui-config key with a bad value is refused.
+    /// The policy a host's configuration file states, read as TOML: the `ui.config` table's
+    /// `default` and `switch`, however the file spells it (a `[ui.config]` table, dotted keys,
+    /// an inline table, quoted keys, either kind of string). Every other table and key is the
+    /// host's and is ignored. Refused in words: a file that is not TOML, a `ui.config` that is
+    /// not a table, a `ui.config` key that is not one of these, and a value that is not a
+    /// string or not one of the key's.
     pub fn from_toml(text: &str) -> Result<Self, ConfigError> {
+        let doc: toml::Table = text.parse().map_err(|e: toml::de::Error| {
+            ConfigError(format!(
+                "the host's configuration is not TOML: {}",
+                e.message()
+            ))
+        })?;
         let mut policy = Policy::default();
-        let mut table = String::new();
-        for line in text.lines() {
-            let line = line.split('#').next().unwrap_or("").trim();
-            if line.is_empty() {
-                continue;
-            }
-            if let Some(t) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-                table = t.trim().to_string();
-                continue;
-            }
-            let Some((k, v)) = line.split_once('=') else {
-                continue;
-            };
-            let key = if table.is_empty() {
-                k.trim().to_string()
-            } else {
-                format!("{table}.{}", k.trim())
-            };
-            if !key.starts_with("ui.config.") {
-                continue;
-            }
-            let v = v.trim();
+        let Some(ui) = doc.get("ui").and_then(toml::Value::as_table) else {
+            return Ok(policy);
+        };
+        let Some(config) = ui.get("config") else {
+            return Ok(policy);
+        };
+        let config = config
+            .as_table()
+            .ok_or_else(|| ConfigError("ui.config is a table of `default` and `switch`".into()))?;
+        for (k, v) in config {
+            let key = format!("ui.config.{k}");
             let v = v
-                .strip_prefix('"')
-                .and_then(|v| v.strip_suffix('"'))
-                .ok_or_else(|| ConfigError(format!("{key}: a value is a quoted string")))?;
+                .as_str()
+                .ok_or_else(|| ConfigError(format!("{key}: a value is a string")))?;
             policy.set(&key, v)?;
         }
         Ok(policy)
@@ -916,9 +1101,11 @@ struct Inner {
     replaceable: Vec<String>,
     entry: String,
     entry_host: String,
-    /// Each config as last read: compiled in, or the directory's file once read through the
-    /// kernel ([`Configs::check`], or any read of the config).
-    loaded: Mutex<BTreeMap<String, Config>>,
+    /// Each shipped config as compiled in, read once at [`Configs::new`] and never changed.
+    /// No answer takes a value from it: an answer reads the config's source through the
+    /// kernel ([`Configs::layer`], [`Configs::space`]), where a directory's file wins and its
+    /// edit cuts what read it.
+    compiled: BTreeMap<String, Config>,
 }
 
 /// A host's shipped configs and its policy. Cloning shares it.
@@ -941,6 +1128,25 @@ fn artifact_name(a: &Artifact) -> Option<&str> {
     a.iri.strip_prefix(PREFIX)?.strip_suffix(SOURCE_SUFFIX)
 }
 
+/// A replacement of a screen the host did not mark replaceable, refused at its line; then the
+/// config's own references with the host's screens that show its parts ([`references`]).
+fn host_checks(config: &Config, replaceable: &[String], entry: &str) -> Result<(), Error> {
+    for r in &config.replaces {
+        if !replaceable.contains(&r.screen) {
+            return Err(refuse(
+                &config.name,
+                config.unit,
+                r.at,
+                format!(
+                    "the host does not mark the screen `{}` replaceable",
+                    r.screen
+                ),
+            ));
+        }
+    }
+    references(config, &host_edges(config, entry, replaceable))
+}
+
 impl Configs {
     /// The host's configs: each one's written form as an artifact at
     /// `urn:iki:ui:config:name:{c}:source` (file `config/{c}.outline` or `.sexpr`), the host
@@ -948,8 +1154,9 @@ impl Configs {
     /// config's `home`, else the host's screen `entry_host`), and the policy.
     ///
     /// Refused, in words: a config that does not read or validate, a replacement of a screen the
-    /// host did not mark replaceable (naming its line), and a default that is not shipped or does
-    /// not load. A host stops at start on any of them.
+    /// host did not mark replaceable (naming its line), a cycle or an over-long chain through
+    /// the host's screens that show the config's own ([`MAX_CHAIN`]), and a default that is not
+    /// shipped or does not load. A host stops at start on any of them.
     pub fn new(
         shipped: &[Artifact],
         replaceable: &[&str],
@@ -957,7 +1164,8 @@ impl Configs {
         entry_host: &str,
         policy: Policy,
     ) -> Result<Self, ConfigError> {
-        let mut loaded = BTreeMap::new();
+        let replaceable: Vec<String> = replaceable.iter().map(|s| s.to_string()).collect();
+        let mut compiled = BTreeMap::new();
         for a in shipped {
             let name = artifact_name(a)
                 .ok_or_else(|| ConfigError(format!("`{}` is not a config's source name", a.iri)))?;
@@ -967,37 +1175,25 @@ impl Configs {
                     words_of(&e)
                 ))
             })?;
-            for r in &config.replaces {
-                if !replaceable.contains(&r.screen.as_str()) {
-                    return Err(ConfigError(words_of(&refuse(
-                        name,
-                        config.unit,
-                        r.at,
-                        format!(
-                            "the host does not mark the screen `{}` replaceable",
-                            r.screen
-                        ),
-                    ))));
-                }
-            }
-            loaded.insert(name.to_string(), config);
+            host_checks(&config, &replaceable, entry).map_err(|e| ConfigError(words_of(&e)))?;
+            compiled.insert(name.to_string(), config);
         }
-        if !loaded.contains_key(&policy.default) {
+        if !compiled.contains_key(&policy.default) {
             return Err(ConfigError(format!(
                 "the default ui-config `{}` does not load: this host ships no config by that \
                  name (it ships: {})",
                 policy.default,
-                loaded.keys().cloned().collect::<Vec<_>>().join(", ")
+                compiled.keys().cloned().collect::<Vec<_>>().join(", ")
             )));
         }
         Ok(Configs {
             inner: Arc::new(Inner {
                 policy,
                 shipped: shipped.to_vec(),
-                replaceable: replaceable.iter().map(|s| s.to_string()).collect(),
+                replaceable,
                 entry: entry.to_string(),
                 entry_host: entry_host.to_string(),
-                loaded: Mutex::new(loaded),
+                compiled,
             }),
         })
     }
@@ -1020,8 +1216,8 @@ impl Configs {
     /// The configs a person may choose here: the default alone when switching is off.
     pub fn choosable(&self) -> Vec<String> {
         match self.inner.policy.switch {
-            Switch::Off => vec![self.inner.policy.default.clone()],
             Switch::Shipped => self.names(),
+            _ => vec![self.inner.policy.default.clone()],
         }
     }
 
@@ -1030,13 +1226,10 @@ impl Configs {
         self.inner.policy.switch == Switch::Shipped && self.names().len() > 1
     }
 
-    /// Config `name` as last read, if it is shipped.
-    pub fn config(&self, name: &str) -> Option<Config> {
-        self.loaded().get(name).cloned()
-    }
-
-    fn loaded(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Config>> {
-        self.inner.loaded.lock().unwrap_or_else(|e| e.into_inner())
+    /// Config `name` as compiled in, if it is shipped: what the host was built with, not what
+    /// a directory's file says now. An answer reads the config through the kernel instead.
+    pub fn compiled(&self, name: &str) -> Option<Config> {
+        self.inner.compiled.get(name).cloned()
     }
 
     /// `stack` with the host's policy at [`Source::Host`]: `config` is the default, pinned when
@@ -1046,38 +1239,70 @@ impl Configs {
             .clone()
             .set(Source::Host, setting::CONFIG, &self.inner.policy.default)
             .unwrap_or(stack);
-        if self.inner.policy.switch == Switch::Off {
-            stack.clone().pin(setting::CONFIG).unwrap_or(stack)
-        } else {
+        if self.inner.policy.switch == Switch::Shipped {
             stack
+        } else {
+            stack.clone().pin(setting::CONFIG).unwrap_or(stack)
         }
     }
 
-    /// `stack` (the host's policy and the person's preferences in it) with the active config's
-    /// setting defaults at [`Source::UiConfig`], and whether a choice that is not available here
-    /// fell back to the default. A choice that is not choosable, or no longer loads, is dropped
-    /// from the stack (so the default answers) and reported, never quoted.
-    pub fn layer(&self, stack: Stack) -> (Stack, bool) {
+    /// A scope that asks for config `name` as a request's explicit value: an UNNAMED space
+    /// ([`setting::request_space`]) a host injects ahead of its named setting space, so the value
+    /// is in no space's name and is never served to a request without it. For an operator's
+    /// start-up choice (the native demo's `--config=NAME`): refused in words when `name` is not
+    /// a config a person may choose here, as switching off allows only the default.
+    pub fn request_scope(&self, name: &str) -> Result<ikigai_core::Scope, ConfigError> {
+        if !self.choosable().iter().any(|c| c == name) {
+            return Err(ConfigError(match self.inner.policy.switch {
+                Switch::Shipped => format!(
+                    "the ui-config `{name}` is not one this host ships (it ships: {})",
+                    self.names().join(", ")
+                ),
+                _ => format!(
+                    "the ui-config `{name}` cannot be chosen: switching is off \
+                     (ui.config.switch = \"off\"), so this host opens only `{}`",
+                    self.inner.policy.default
+                ),
+            }));
+        }
+        let space = setting::request_space(&self.host(Stack::new()), &[(setting::CONFIG, name)])?;
+        Ok(ikigai_core::Scope::empty().with(Arc::new(space)))
+    }
+
+    /// `stack` (the person's preferences in it) with the host's policy ([`Configs::host`]) and
+    /// the active config's setting defaults at [`Source::UiConfig`], and whether a choice that
+    /// is not available here fell back to the default.
+    ///
+    /// The active config is READ through `inv`, under its caller's capability, from its source
+    /// (`{PREFIX}{c}:source`: a directory's file, else the compiled-in form), so the kernel
+    /// records that source as a dependency of the answer being computed: an edit to the file
+    /// cuts it, and the next read takes the file's new defaults. A choice that is not choosable,
+    /// or whose source does not load, is dropped from the stack (so the default answers) and
+    /// reported, never quoted; then the default is read the same way. When the default does
+    /// not load either, no config's defaults apply.
+    pub async fn layer(&self, inv: &Invocation<'_>, stack: Stack) -> (Stack, bool) {
         let stack = self.host(stack);
-        let mut fell_back = false;
-        let active = stack
+        let default = self.inner.policy.default.clone();
+        let chosen = stack
             .resolve(setting::CONFIG)
             .map(|r| r.value)
-            .unwrap_or_default();
-        let available = self.choosable().contains(&active) && self.loaded().contains_key(&active);
-        let stack = if available {
-            stack
-        } else {
-            fell_back = true;
+            .unwrap_or_else(|| default.clone());
+        let mut active = None;
+        if chosen != default {
+            active = self.fetch(inv, &chosen).await.ok();
+        }
+        let fell_back = chosen != default && active.is_none();
+        let stack = if fell_back {
             stack
                 .unset(Source::Preference, setting::CONFIG)
                 .unset(Source::Request, setting::CONFIG)
+        } else {
+            stack
         };
-        let active = stack
-            .resolve(setting::CONFIG)
-            .map(|r| r.value)
-            .unwrap_or_default();
-        let defaults = self.config(&active).map(|c| c.defaults).unwrap_or_default();
+        if active.is_none() {
+            active = self.fetch(inv, &default).await.ok();
+        }
+        let defaults = active.map(|c| c.defaults).unwrap_or_default();
         let stack = defaults.iter().fold(stack, |s, d| {
             s.clone()
                 .set(Source::UiConfig, &d.name, &d.value)
@@ -1102,32 +1327,20 @@ impl Configs {
             .map_err(|e| {
                 ConfigError(format!("the default ui-config `{name}` does not load: {e}"))
             })?;
-        let config = self.read(&name, &source).map_err(|e| {
+        self.read(&name, &source).map_err(|e| {
             ConfigError(format!(
                 "the default ui-config `{name}` does not load: {}",
                 words_of(&e)
             ))
         })?;
-        self.loaded().insert(name, config);
         Ok(())
     }
 
-    /// Parse and validate config `name` from its source's answer, replacements included.
-    fn read(&self, name: &str, source: &Representation) -> Result<Config, Error> {
+    /// Parse and validate config `name` from its source's answer, with the host's checks
+    /// ([`Configs::new`]): a directory's file is held to them as a compiled-in config is.
+    pub fn read(&self, name: &str, source: &Representation) -> Result<Config, Error> {
         let config = parse(name, &source.bytes, &source.repr_type.media_type)?;
-        for r in &config.replaces {
-            if !self.inner.replaceable.contains(&r.screen) {
-                return Err(refuse(
-                    name,
-                    config.unit,
-                    r.at,
-                    format!(
-                        "the host does not mark the screen `{}` replaceable",
-                        r.screen
-                    ),
-                ));
-            }
-        }
+        host_checks(&config, &self.inner.replaceable, &self.inner.entry)?;
         Ok(config)
     }
 
@@ -1177,9 +1390,7 @@ impl Configs {
         let iri = Iri::parse(format!("{PREFIX}{name}{SOURCE_SUFFIX}"))
             .map_err(|e| Error::NotFound(e.to_string()))?;
         let source = inv.issue(Request::new(Verb::Source, iri)).await?;
-        let config = self.read(name, &source)?;
-        self.loaded().insert(name.to_string(), config.clone());
-        Ok(config)
+        self.read(name, &source)
     }
 
     /// The active config for `inv`: the `config` setting in the space it runs in, or the default
@@ -1245,6 +1456,21 @@ fn noted(node: Node) -> Node {
     }
 }
 
+/// What a compiled screen's description declares beside its own arguments: the screens open
+/// above it, and the three faces it serves.
+fn faces(description: Description) -> Description {
+    description
+        .input(
+            ArgSpec::new("open")
+                .summary("the screens open above this one, space-separated")
+                .class(crate::XSD_STRING)
+                .optional(),
+        )
+        .output(model::MEDIA_TYPE)
+        .output(model::JSON_LD)
+        .output(crate::sexpr::MEDIA_TYPE)
+}
+
 fn endpoint(id: &'static str, configs: Configs, kind: Kind) -> AsyncFnEndpoint {
     let description = match &kind {
         Kind::Listing => Description::new(id)
@@ -1256,16 +1482,14 @@ fn endpoint(id: &'static str, configs: Configs, kind: Kind) -> AsyncFnEndpoint {
             .summary("One ui-config, as JSON: its setting defaults, the host screens it replaces, its own screens and elements.")
             .input(ArgSpec::new("c").summary("the config").class(crate::XSD_STRING).binding())
             .output(JSON),
-        Kind::Screen | Kind::Element => Description::new(id)
+        Kind::Screen | Kind::Element => faces(Description::new(id)
             .title("A ui-config's own screen or element")
-            .summary("Compiled from the config's written form like any screen, under the viewer's capability.")
+            .summary("Compiled from the config's written form like any screen, under the viewer's capability: application/vnd.ikigai.ui+json, JSON-LD with as=application/ld+json, or the s-expression face with as=text/x-ikigai-ui-sexpr.")
             .input(ArgSpec::new("c").summary("the config").class(crate::XSD_STRING).binding())
-            .input(ArgSpec::new("part").summary("the screen or element").class(crate::XSD_STRING).binding())
-            .output(model::MEDIA_TYPE),
-        Kind::Host(_) => Description::new(id)
+            .input(ArgSpec::new("part").summary("the screen or element").class(crate::XSD_STRING).binding())),
+        Kind::Host(_) => faces(Description::new(id)
             .title("A host screen under the active ui-config")
-            .summary("The active ui-config's screen where it replaces this one (or its home, for the entry), else the host's own.")
-            .output(model::MEDIA_TYPE),
+            .summary("The active ui-config's screen where it replaces this one (or its home, for the entry), else the host's own: application/vnd.ikigai.ui+json, JSON-LD with as=application/ld+json, or the s-expression face with as=text/x-ikigai-ui-sexpr.")),
     }
     .verb(Verb::Source)
     .verb(Verb::Meta);
@@ -1275,9 +1499,13 @@ fn endpoint(id: &'static str, configs: Configs, kind: Kind) -> AsyncFnEndpoint {
         Box::pin(async move {
             match kind {
                 Kind::Listing => {
+                    // The configs that load: one whose source does not load is left out (its
+                    // read is still this answer's dependency, so fixing it lists it again).
                     let mut list = Vec::new();
                     for name in configs.choosable() {
-                        let c = configs.fetch(inv, &name).await?;
+                        let Ok(c) = configs.fetch(inv, &name).await else {
+                            continue;
+                        };
                         list.push(serde_json::json!({
                             "@id": format!("{PREFIX}{}", c.name),
                             "name": c.name,

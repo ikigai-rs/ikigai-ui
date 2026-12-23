@@ -62,6 +62,12 @@ See [native capture requirements](gpui/README.md#readme-images) before running t
 | `urn:iki:ui:scene-renderer.js` | the html face's WebGPU renderer, a first-party script like shell.js: fixed shaders, reads only the datum its `scene` names (a same-origin path), orbit/zoom/select by mouse and keyboard, the selection said in `#status`. With no WebGPU, no adapter or no script the canvas stays hidden and the scene's replacement is the scene |
 | `scene` (a core kind) | `label` (its fallback text), `datum` (the scene datum's IRI) and a REQUIRED `replacement`, its accessible form (the same graph as text). The html face draws the canvas with the replacement beside it, linked from the caption; a face that does not claim `scene` (gpui in phase 1, or an html descriptor a host overrides) shows the replacement in its place, else the label. The gallery's is the demo's contact contract as triples, `urn:iki:ui:example:graph:contact`. The s-expression face spells a replacement `:replacement (…)` |
 | `urn:iki:ui:view:lens:{lens}:resource:{iri}` with a `construct` lens | a lens whose renderer is `construct` (ledger #3520) has no template: its read-only SPARQL CONSTRUCT builds the UI model as RDF in the model's own vocabulary (each node `a urn:iki:ui:kind:name:{kind}`, its properties `urn:iki:ui:property:name:{p}`, children `…:child` placed by an integer `…:order`), framed to the model's JSON by the model's context and validated and bounded exactly as any screen is; an IRI `href` links through the home mapping; past its bound (in nodes) it shows nothing and says so. `contact-dashboard` is the example: a table of counts by type and a line on the required fields |
+| `urn:iki:ui:config` | the ui-configs this caller may choose here (ledger #5204), JSON: each one's name, label, summary and whether it is the default; only those that load. With `ui.config.switch = "off"` (the default), the default alone. Bound by a host's `config::Configs::space` |
+| `urn:iki:ui:config:name:{c}` | one ui-config as JSON: its setting defaults, the host screens it replaces, its own screens and elements. A config is DATA (an outline or an s-expression datum), declares no authority, adds names only under its own, carries no style or script; refused at validation, `InvalidArgument`, with a sentence naming the line. NotFound for one this host does not offer |
+| `urn:iki:ui:config:name:{c}:source` | a config's written form: compiled in, or the file `config/{c}.outline` under the host's UI directory, which wins; an edit to it cuts every page and setting that read it |
+| `urn:iki:ui:config:name:{c}:screen:name:{s}` | a config's own screen, compiled like any screen under the VIEWER's capability (one that names what the viewer may not read is refused for that viewer); `home` is what the host's entry screen shows under that config. Model JSON, `as=application/ld+json`, or `as=text/x-ikigai-ui-sexpr` |
+| `urn:iki:ui:config:name:{c}:element:name:{e}` | a config's own custom element, an expansion into kinds, usable only inside that config; its screens and elements naming each other may not cycle or chain past `config::MAX_CHAIN` |
+| `urn:iki:ui:setting:name:config` | the active ui-config, a setting through the same stack: the host's `ui.config.default`, pinned when switching is off, else the person's `config` pair in their one preference resource (the preferences screen's "Layout" choice). A choice that is not available here falls back to the default, and the page says so |
 | `artifacts(&[Artifact], dir)` | your own artifacts, with the same two deliveries: compiled in, or a file under your directory prefix |
 
 The gallery's scene as a reader without WebGPU gets it, its replacement (the canvas is not
@@ -308,7 +314,9 @@ projects.
   `density`, `viewer`, and the accessibility settings `motion`, `text-scale`, `spacing`,
   `target-size`; contrast is asked for through the theme, `high-contrast`), answered by the space the screen runs in. A setting resolves in
   one order, nearest last: the library's default, the host's configuration, the active
-  ui-config's defaults (empty until that resource exists), the person's preference, an explicit
+  ui-config's setting defaults (`config::Configs::layer`: read from the config's source through
+  the kernel inside the setting's own answer, so an edit to `config/{c}.outline` reaches every
+  cached setting that took a value from it), the person's preference, an explicit
   value in the request. The last present wins, except that a person's accessibility value
   (`setting::is_accessibility`: the accessibility settings and `theme`) is theirs: neither a
   host's pin (`setting::Stack`) nor a request value overrides their stated preference, or their

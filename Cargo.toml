@@ -68,6 +68,10 @@ sha2 = "0.10"
 # features off: the code-graph codec (oxrdf) is not needed, and the library stays wasm-clean.
 # 0.6.0 is the release on ikigai-core 0.5; a caret on it is <0.7.0.
 ikigai-sexpr = { version = "0.6.0", default-features = false }
+# A host's ui-config policy (`ui.config.default`, `ui.config.switch`) is read from its TOML
+# configuration with a TOML reader (ledger #5204). 0.8.23 is the version ikigai-a11y 0.8.0
+# already brings into the graph, so this adds no crate; wasm-clean.
+toml = "0.8.23"
 # The test kit's `render`, which drives a kernel from a synchronous test.
 futures-executor = { version = "0.3", optional = true }
 

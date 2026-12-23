@@ -357,15 +357,13 @@ fn with_the_scene_feature_the_descriptor_claims_scene_and_keeps_its_replacement(
 }
 
 /// The native demo opens each of the four ui-configs (ledger #5204): the entry screen `home`
-/// through the GPUI face, under a scope naming the config, as the native binary's `--config`
-/// flag does.
+/// through the GPUI face, the config asked for as the native binary's `--config` flag asks for
+/// it.
 #[test]
 fn the_native_demo_opens_each_of_the_four_configs() {
-    use ikigai_ui::setting::{Source, Stack};
-    let host = ikigai_ui_demo::Host::new(ikigai_ui::config::Policy {
-        default: "default".into(),
-        switch: ikigai_ui::config::Switch::Shipped,
-    })
+    let host = ikigai_ui_demo::Host::new(
+        ikigai_ui::config::Policy::new("default", ikigai_ui::config::Switch::Shipped).unwrap(),
+    )
     .unwrap();
     let root = Arc::new(Fallback::new(vec![
         Arc::new(descriptor_space()),
@@ -374,11 +372,8 @@ fn the_native_demo_opens_each_of_the_four_configs() {
     let kernel = Arc::new(ikigai_ui_demo::kernel(root));
     let mut labels = Vec::new();
     for config in ["default", "compact", "simplified", "focus"] {
-        let scope = Stack::new()
-            .set(Source::Request, "config", config)
-            .unwrap()
-            .scope(&format!("urn:iki:uidemo:space:native:{config}"))
-            .unwrap();
+        // As the binary's `--config=NAME`: a request's explicit value, in an unnamed space.
+        let scope = host.configs.request_scope(config).unwrap();
         let worker = Worker::new(
             kernel.clone(),
             Capability::scoped([ikigai_ui_demo::CONTACT_WRITE]),

@@ -52,10 +52,10 @@ fn conforms() {
         // Switching on (ledger #5204), so every config's own screens and elements answer.
         ikigai_ui_demo::root_with(
             store,
-            &ikigai_ui_demo::Host::new(ikigai_ui::config::Policy {
-                default: "default".into(),
-                switch: ikigai_ui::config::Switch::Shipped,
-            })
+            &ikigai_ui_demo::Host::new(
+                ikigai_ui::config::Policy::new("default", ikigai_ui::config::Switch::Shipped)
+                    .unwrap(),
+            )
             .unwrap(),
         ),
     ]));
