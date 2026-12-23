@@ -605,17 +605,17 @@ principal (README:409-410).
 Desk's credential to a host is the client certificate, bound to its holder (section 8.1). Desk
 issues or accepts these other values that a holder could present:
 
-- **The loopback session token** (the only bearer credential Desk issues). It authorizes one
-  browser to use Desk's loopback HTML face (section 10) with the person's Desk capability.
-  It **cannot be bound to a key the browser holds**: a browser has no client certificate for
-  this, and WebAuthn on `127.0.0.1` for every launch would be a sign-in the person repeats with
-  no gain. Limits: 256 random bits, made at launch and held in memory only, stored as its
-  SHA-256. The window's "Open in browser" button passes it once, in the path `/_desk/open/{token}`,
-  which exchanges it for a cookie, redirects to `/` and then refuses it (single use; 60 seconds
-  to use it, so a copy left in the browser's history is already spent). The cookie is `HttpOnly; SameSite=Strict; Path=/`, host-only for
-  `127.0.0.1`. It lasts while Desk runs and ends when Desk quits. It is accepted only on the
-  loopback listener, only with `Host: 127.0.0.1:{port}`, which stops DNS rebinding, and a write
-  needs an `Origin` that matches. It is never logged.
+- **The loopback launch token and session secret** (the only bearer values Desk issues;
+  section 10.1 gives the whole scheme). The launch token authorizes one browser tab to start
+  one session on Desk's loopback HTML face; the session secret then authorizes that tab to act
+  with the person's Desk capability. They **cannot be bound to a key the browser holds**: a
+  browser has no client certificate for this, and WebAuthn on `127.0.0.1` at every press would
+  be a sign-in the person repeats with no gain (decision 16 weighs it). Limits: each is 256
+  random bits, held by Desk in memory only as its SHA-256, never logged. The launch token is
+  minted **per press**, never put in an argument list or a URL, single use, and void after 60
+  seconds. The session secret lives only in the tab's `sessionStorage` (scoped to the origin,
+  which includes the port), is sent only as a request header to Desk's own origin, is never a
+  cookie, and ends when Desk quits or the person ends it from the window.
 - **An invite's pairing code** (accepted, never sent). The code itself never leaves Desk. What
   Desk presents is `onb:proof = HMAC-SHA256(code, fingerprint)` (section 4.2; gonk
   `onboard.rs:880-899`), which **is bound to the certificate's fingerprint**: it authorizes
@@ -643,7 +643,7 @@ issues or accepts these other values that a holder could present:
   nothing they read.
 - **Logs** name a host by `{h}`, a layer by name, an error kind, and a count. Desk never logs
   entry text, titles, authors' principals, fingerprints of others, pairing codes, question
-  text or the session token. `eprintln!` of an error passes through the same filter (today
+  text, a launch token or a session secret. `eprintln!` of an error passes through the same filter (today
   `main.rs:24-27` prints host errors whole).
 - **Preferences** may reveal a disability (text size, contrast, motion, verbosity). They live in
   the config home, are readable and writable only by the person (`ui-config.md:135-136`), are
@@ -662,17 +662,61 @@ accessible way in. The ui-config design asks this of any host with a native wind
 - **How a person reaches it.** The first window, before any other step, has a button "Open in
   your browser (works with screen readers)". It is the first control in the tab order and the
   first thing on the page. The same button is in the Help menu, and `ikigai-desk --browser`
-  opens it from a terminal. The address is `http://127.0.0.1:{port}/`, with the port chosen by
-  the system. The session token (`## Tokens`) is in the first request only. A person who
-  cannot see the native window reaches it with the platform's own launcher and the
-  `--browser` flag. The installer offers a second launcher, "Desk (browser)", that does the same.
+  does the same from a terminal or the platform's launcher. The installer offers a second
+  launcher, "Desk (browser)", that runs `--browser`. A person who cannot see the native window
+  reaches the browser this way. Each press mints a new launch token (section 10.1).
 - **The same features.** The HTML face composes the same model from the same kernel under the
   same capability. It is a second face, not a second application. The arrangements, flows,
   forms, questions and live views are the same. The trusted-path screens are Desk's own pages in
   the shell. Section 15's tests compare the two faces' models.
-- **Only loopback.** The listener binds `127.0.0.1` (and `::1`), never `0.0.0.0`, and refuses
-  a `Host` header other than its own address.
 
+### 10.1 The loopback door
+
+- **The door.** Desk serves the HTML face through **ikigai-web**, the door the demo host uses
+  (`demo/Cargo.toml:31`, ikigai-web 0.7.0; `demo/src/lib.rs:1131`). On loopback, ikigai-web
+  treats every request as root unless the host gives it a capability function (ikigai-web
+  README:56-58; the demo passes one, `demo/src/lib.rs:35`). Desk's function answers **no
+  capability** for any request without a valid session secret, and the person's Desk
+  capability for one with it. The push stream that live views need (`data-ui-push`, README.md:207)
+  is that door's to serve: README.md:207 names `/_ikigai/push` as the cli door's path, and I
+  found no event stream in ikigai-web 0.7.0's source. It must exist first (section 16).
+- **Bind.** `127.0.0.1` on a port the system chooses, never `0.0.0.0`. `::1` only when
+  `127.0.0.1` cannot be bound. ikigai-web's rule on loopback admits a `Host` of `127.0.0.1`,
+  `[::1]` or `localhost` with its port ignored, and answers any other name `421` (ikigai-web
+  README:56-61), which stops DNS rebinding. **The `::1` rule:** on the IPv6 listener the only
+  address Desk opens is `http://[::1]:{port}/`, with the brackets; a session made on one origin
+  is useless on the other, because its secret is in that origin's `sessionStorage`. Desk adds
+  one rule of its own: the `Host` port must be its own port, so a page on another loopback port
+  cannot name it.
+- **Launch (one token per press).** "Open in browser", the Help menu item and `--browser` each
+  ask the running Desk to mint a fresh launch token. `--browser` reaches a running instance
+  through Desk's control socket: a Unix domain socket in a 0700 directory of the config home on
+  macOS and Linux, a named pipe whose access list admits only the person's account on Windows.
+  With no running instance, `--browser` starts Desk, which then does the same. The token never
+  enters an argument list, which other local users can read (`/proc/{pid}/cmdline` on Linux,
+  `ps` on macOS): Desk writes a one-time HTML file, mode 0600 in that 0700 directory, whose form
+  POSTs the token to `/_desk/open`, and opens **that file's path** with `open`, `xdg-open` or
+  `start`. The file is deleted on first use or after 60 seconds. `/_desk/open` checks the
+  token's hash, refuses it ever after, and answers a no-store bootstrap page that puts a new
+  session secret into `sessionStorage` and replaces its own location with `/`, so neither value
+  is in the history.
+- **The session, not a cookie.** Cookies are not isolated by port (RFC 6265, section 8.5) and
+  `SameSite` treats every port of `127.0.0.1` as one site, so a cookie Desk set would also be
+  sent to any other server on a loopback port, including one another local user runs, which
+  could replay it to Desk. So Desk sets **no cookie**. Every document Desk serves is the shell
+  with no host content; the shell reads the secret from `sessionStorage` (which another port's
+  page cannot read, since an origin includes its port) and fetches every view with the header
+  `Desk-Session`. A request without it gets the shell and nothing else. A write also needs an
+  `Origin` equal to Desk's own. The scheme is decision 16.
+- **What is never kept.** Every response that carries host content is `Cache-Control:
+  no-store`, and every entry field, code field and passphrase field is `autocomplete=off`.
+  **What a browser may still keep:** its history of Desk's URLs (paths carry a host id, a layer
+  name and an entry id, never text or titles); page titles in that history (Desk's titles name
+  only the screen and the person's host label); its session-restore and crash-recovery data and
+  the memory a hibernated machine writes to disk, which may hold what a tab showed; and a
+  spelling dictionary's learned words if the person adds one. Section 9's rule is about the
+  files Desk writes; the browser's own stores are the person's browser's, and the browser-face
+  help page says so in words.
 | Check | Result | Evidence |
 |---|---|---|
 | HTML face: axe, WCAG 2.2 A and AA, on Desk's screens | Blocked | Not built. Would run `axe/check.mjs` over Desk's pages, as CI's `axe` job does for the demo (ACCESSIBILITY.md:216). |
@@ -705,7 +749,7 @@ their own. A person and an agent holding the same grant see the same model.
   one layer, reads it and writes to it. Every other layer, host, draft and preference is absent
   from its model, not refused at the face.
 - **What it can never do:** make or use an identity, add or remove a host, join, enroll,
-  change a preference, answer a question, or read the session token (section 2.4).
+  change a preference, answer a question, or read a launch token or session secret (section 2.4).
 - **Attribution.** A write an agent makes goes out under the person's certificate, so the host
   stamps the person's principal (README:20-23). The host cannot tell the agent from the person.
   Desk records in the draft that an agent sent it and shows "sent by {agent} for you" in its own
@@ -778,7 +822,7 @@ Every place the decided principles were unclear, missing or awkward here:
 8. **The accessible face needs authentication.** "Run the same arrangements on the HTML face"
    makes a local web server, and that needs a credential that is not bound to its holder
    (`## Tokens`). The principles say nothing about how a local face authenticates. A shared
-   rule (loopback only, a one-time launch token, `Host` and `Origin` checks) belongs in
+   rule (loopback only, a launch token per press kept out of argument lists, no cookie, `no-store`, `Host` and `Origin` checks) belongs in
    ui-config §7.
 9. **Focus on a live update, native face.** "Focus never moves" holds on the HTML face
    (README.md:215-217) and not on the native one, which rebuilds focus on every load
@@ -811,7 +855,7 @@ Every place the decided principles were unclear, missing or awkward here:
 | Pending tuples and receipts | yes, in memory | the host's own rule: the earliest held lease's `until`, or a write's cut (README:864-872); not on a layer with `retain` |
 | Arrangements, screens, flows | yes | the binary's build; a supplied one, its file (`ui-config.md:149-150`) |
 | Settings and preferences | yes | a write to the preference atom |
-| Secrets, the session token, questions | **never** | — (ikigai-secret README:13-16) |
+| Secrets, launch tokens, session secrets, questions | **never** | — (ikigai-secret README:13-16) |
 
 Nothing is cached on disk except the atoms marked "stored" in section 2.2.
 
@@ -841,8 +885,11 @@ Nothing is cached on disk except the atoms marked "stored" in section 2.2.
    and says so once.
 9. **Revocation.** Put the fingerprint on `deny.txt`: the next request is refused, the host's
    layers disappear, and drafts remain sealed.
-10. **Loopback face.** The listener refuses a non-loopback bind, a wrong `Host`, a second use of
-    the launch token and a write without a matching `Origin`.
+10. **Loopback face.** The listener refuses a non-loopback bind, a wrong `Host` (and a right host
+    with another port), a second use of a launch token, a token after 60 seconds, a view request
+    without `Desk-Session`, and a write without a matching `Origin`. No response sets a cookie,
+    every response with host content is `no-store`, and no argument list Desk starts holds a
+    token (the test reads the spawned command line).
 11. **The two faces agree.** For every screen of every shipped arrangement, the model the HTML
     face renders equals the one the native face draws (both from `Worker::load`).
 12. **Arrangements.** Each shipped arrangement validates. Each shows the same set of actions as
