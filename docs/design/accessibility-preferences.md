@@ -327,7 +327,11 @@ to ISO/IEC 24751 or GPII common terms (section 2) waits on that decision and is 
 `urn:iki:ui:preference:person:{p}` (section 7, rule 1): the type first and singular, the one
 partition by its named key. Export is a Source of it with `as=jsonld`, under
 `urn:cap:ui:preference:read:person:{p}`, offered as a download. Import is a Sink to it under
-the write capability. Neither carries a value in its name.
+the write capability. Neither carries a value in its name. The export is padded with
+trailing spaces (JSON allows whitespace after the value) to exactly 8 KiB, the import bound
+below, so its size is the same for every person: otherwise the door line's `bytes=` for an
+export could be matched against the few sizes the closed lists allow (section 7, "What these
+rules cannot hide").
 
 **Import bounds.** A host refuses, in words and naming no value, a file that:
 
