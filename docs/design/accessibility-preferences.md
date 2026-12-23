@@ -91,12 +91,48 @@ setting name next to the five in `src/setting.rs:32`, with:
 - `auto` in the list when a device can state the need. `auto` means "the device decides" and
   is resolved by the face (section 5), never sent to the server.
 
-The default equals today's behavior. A host that sets nothing serves every page's HTML byte for
-byte as it does now: at a default value the shell writes no `data-ui-*` attribute. The token
-stylesheet does grow (section 5 adds rules under `[data-ui-*]` selectors and media features),
-so its bytes are not compared; the computed style of every element in the gallery is
-(section 9). The one deliberate change is the floor's timeout warning (section 4.4), which
-fixes a defect rather than adding a preference.
+The default equals today's behavior **for every page part a preference adds**: at a default
+value the shell writes no `data-ui-*` attribute, so those parts of the page are byte for byte
+what they are now. The token stylesheet does grow (section 5 adds rules under `[data-ui-*]`
+selectors and media features), so its bytes are not compared; the computed style of every
+element in the gallery is (section 9). Two things change deliberately, and the comparison
+names them rather than hiding them:
+
+- **The floor's timeout warning** (section 4.4), which fixes a defect rather than adding a
+  preference. It changes no served HTML: the shell draws it near a deadline.
+- **The theme chooser and `theme=`**, because rule 2 of section 7 takes the value out of the
+  URL. What changes on today's pages is below.
+
+**What changes on today's pages.** Today the header splices
+`urn:iki:ui:chooser:{family}:{theme}` (`assets/shell.html:17`), a GET form with a "Theme"
+select and an Apply button. With no script, Apply reloads the page with `theme=`, and with the
+shell script a change applies at once and the button is hidden (`src/lib.rs:416-424`,
+`436-452`). After this design:
+
+- **A signed-out page's header** holds the chooser spliced as `urn:iki:ui:chooser:{family}`:
+  the same labeled select with no Apply button and no form submission, marked to show only
+  under `[data-ui-script]`, which the shell sets before first paint (`assets/shell.js:104`).
+  With script, it works as today: a change applies at once and is kept in `localStorage`.
+  With no script, the chooser is not shown at all, rather than shown as a control that does
+  nothing, and the page follows the device's `auto` values by CSS (section 5). That person
+  cannot choose a theme (decision 13).
+- **A signed-in page's header** holds the chooser as a POST form to
+  `urn:iki:ui:preference:person:{p}` with a Save button, showing the value read from the
+  person's space. With no script, Save writes the preference (section 7, rule 1) and the door
+  answers 303 to the page named in the route's `redirect` (ikigai-web 0.7.0 README, "A form POST's success page"); a host binds the preferences route with one. With script,
+  a change saves at once and the button is hidden, as Apply is today.
+- **`?theme=` in an existing link** no longer sets anything. The page endpoint keeps `theme`
+  as a declared input for one purpose: a request that carries it is answered with a 301 to the
+  same URL without it, and the page then renders the person's own value (or `auto`). The
+  value is not applied and not remembered, and the shell stops reading it
+  (`assets/shell.js:126-134`). Keeping the input declared means an old link is redirected
+  rather than refused as an unknown argument. The one door line for that request still holds
+  `q=theme=…`, put there by whoever wrote the link, which no design here can prevent.
+
+So the comparison in section 9 is: every gallery page's HTML at every default value, byte for
+byte against today's, **with the header's chooser fragment cut out**; the chooser fragment
+against its new expected markup, signed out and signed in; and the computed style of every
+element.
 
 **The stack.** A value resolves through the five layers in `docs/design/ui-config.md`
 section 2. A person's preference is the fourth layer, so a value they set once holds on every
@@ -547,10 +583,14 @@ anyone else what the person set.
   in at least one shipped profile, so every value is checked. Within a column, the axe
   workflow's media modes (`axe/check.mjs:16-18`) grow a mode per value the profile sets: a
   `data-ui-*` attribute on `<html>` as well as emulated media.
-- **Default equals today**: a test renders the gallery with every new setting at its
-  default and compares each page's HTML with today's, byte for byte, and the computed style of
-  every element with today's (the stylesheet's bytes change; section 3). `tests/accessibility_preferences.rs`
-  pins today's names, defaults and media features so this comparison has a fixed base.
+- **Default equals today, except where section 3 says**: a test renders the gallery with
+  every new setting at its default and compares each page's HTML with today's byte for byte,
+  with the header's chooser fragment cut out; compares the chooser fragment, signed out and
+  signed in, with its new expected markup; checks that `?theme=dark` is answered 301 to the
+  same URL without it and that nothing is stored; and compares the computed style of every
+  element with today's (the stylesheet's bytes change; section 3).
+  `tests/accessibility_preferences.rs` pins today's names, defaults and media features so this
+  comparison has a fixed base.
 - **Blocked until someone runs it**: every person's pass; screen reader beyond the eight
   VoiceOver checks (`ACCESSIBILITY.md:250`); magnifier, speech input, switch access and
   braille (`ACCESSIBILITY.md:251-254`); every native-face check that needs an accessibility
