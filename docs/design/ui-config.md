@@ -55,7 +55,14 @@ own repositories).
 - **The setting stack.** A setting resolves through, in order: the host's
   default, the operator's configuration, the active ui-config's defaults, the
   person's preference, an explicit value at the point of use. The last present
-  wins. A host can pin a setting.
+  wins. A host can pin a setting. A pin never overrides a person's accessibility
+  value (decided 2026-12-23: ikigai-ui PR 119, decision 16): for the
+  accessibility settings (`motion`, `text-scale`, `spacing`, `target-size`, and
+  `theme`, which carries contrast) a pin ignores the ui-config's defaults and
+  the point-of-use value, but the person's stated preference, or their
+  profile's value, still wins; the pin fills it only where they stated none.
+  Any other pinned setting ignores every source after the host's
+  (`setting::Stack::resolve`).
 - **The config's corridor.** A supplied config composes inside a region confined
   to the names it declares (`src/region.rs:1-18`). It declares no authority, so
   it holds none.

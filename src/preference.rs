@@ -474,6 +474,10 @@ pub fn screen(person: &str, stated: &Pairs) -> Result<Node, Error> {
 /// selected, and one Save. Saving replaces every pair, so choosing "No preference" clears that
 /// one. `action` is a door path of the host's (`None`: the html face's submit rule).
 ///
+/// Every setting on it is an accessibility setting ([`setting::is_accessibility`]), whose
+/// stated value a host's pin never overrides, so each is always a choice here, never "This host
+/// fixes it".
+///
 /// A Sink answers one sentence
 /// marked `data-ui-said data-ui-keep`: the shell's script swaps the form for its re-rendered
 /// self and says the sentence in the page's one status region (`#status`).

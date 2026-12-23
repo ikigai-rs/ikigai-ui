@@ -611,7 +611,77 @@ fn meta_is_the_same_for_any_person_and_reveals_none() {
 }
 
 #[test]
-fn a_pin_holds_against_a_profile_and_the_ui_config() {
+fn a_pin_holds_against_the_ui_config_and_the_request_but_never_a_persons_accessibility_value() {
+    let accessibility: Vec<&str> = setting::all_names()
+        .filter(|n| setting::is_accessibility(n))
+        .collect();
+    let mut expected: Vec<&str> = setting::ACCESS.iter().map(|(n, _, _)| *n).collect();
+    expected.insert(0, "theme");
+    let mut sorted = expected.clone();
+    sorted.sort();
+    let mut got = accessibility.clone();
+    got.sort();
+    assert_eq!(
+        got, sorted,
+        "the closed list: the ACCESS settings and theme"
+    );
+    for name in ["target", "viewer", "locale", "density"] {
+        assert!(!setting::is_accessibility(name), "{name}");
+    }
+
+    let other = |name: &str| -> (&'static str, &'static str) {
+        let values: Vec<&str> = preference::choices(name);
+        (values[0], values[values.len() - 1])
+    };
+    for name in &accessibility {
+        let (pinned_value, stated) = other(name);
+        // A pin holds against the ui-config and the request.
+        let base = Stack::new()
+            .set(Source::Host, name, pinned_value)
+            .unwrap()
+            .pin(name)
+            .unwrap();
+        let s = base
+            .clone()
+            .set(Source::UiConfig, name, stated)
+            .unwrap()
+            .set(Source::Request, name, stated)
+            .unwrap();
+        let r = s.resolve(name).unwrap();
+        assert_eq!(
+            (r.value.as_str(), r.source, r.pinned),
+            (pinned_value, Source::Host, true),
+            "{name}"
+        );
+        // A person's stated preference beats the pin, request or not.
+        let s = s.set(Source::Preference, name, stated).unwrap();
+        let r = s.resolve(name).unwrap();
+        assert_eq!(
+            (r.value.as_str(), r.source, r.pinned),
+            (stated, Source::Preference, true),
+            "{name}"
+        );
+        // Through a person's stored preferences, too.
+        let prefs = Preferences::new();
+        let kernel = host(&prefs);
+        sink(&kernel, &person(ALICE), ALICE, &format!("{name} {stated}")).unwrap();
+        assert_eq!(
+            prefs
+                .stack(ALICE, base.clone())
+                .resolve(name)
+                .unwrap()
+                .value,
+            stated,
+            "{name}"
+        );
+        assert_eq!(
+            prefs.stack(BOB, base).resolve(name).unwrap().value,
+            pinned_value,
+            "{name}"
+        );
+    }
+
+    // A profile's value beats a pin, as a person's own does.
     let prefs = Preferences::new();
     let kernel = host(&prefs);
     sink(&kernel, &person(ALICE), ALICE, "profile low-vision").unwrap();
@@ -621,18 +691,69 @@ fn a_pin_holds_against_a_profile_and_the_ui_config() {
         .pin("motion")
         .unwrap();
     let s = prefs.stack(ALICE, base.clone());
-    assert_eq!(s.resolve("text-scale").unwrap().value, "100");
-    assert_eq!(
-        s.resolve("spacing").unwrap().value,
-        "wide",
-        "unpinned: the profile"
-    );
-    let ui = base.set(Source::UiConfig, "motion", "reduce").unwrap();
-    let r = ui.resolve("motion").unwrap();
+    let r = s.resolve("text-scale").unwrap();
+    assert_eq!((r.value.as_str(), r.source), ("150", Source::Preference));
+    // `motion` is not in the profile: the pin fills it.
+    let r = s.resolve("motion").unwrap();
     assert_eq!(
         (r.value.as_str(), r.source, r.pinned),
         ("auto", Source::Library, true)
     );
+    // A setting that is not an accessibility setting ignores the person under a pin.
+    let s = Stack::new()
+        .pin("density")
+        .unwrap()
+        .set(Source::Preference, "density", "spacious")
+        .unwrap();
+    assert_eq!(s.resolve("density").unwrap().value, "comfortable");
+}
+
+/// Meta of a pinned accessibility setting says it is pinned and how, the same for every person,
+/// and names no person's value, nor whether they stated one.
+#[test]
+fn meta_of_a_pinned_setting_names_no_persons_value() {
+    let prefs = Preferences::new();
+    let kernel = host(&prefs);
+    sink(
+        &kernel,
+        &person(ALICE),
+        ALICE,
+        "motion reduce\ntheme high-contrast",
+    )
+    .unwrap();
+    let base = Stack::new()
+        .set(Source::Host, "theme", "dark")
+        .unwrap()
+        .pin("theme")
+        .unwrap()
+        .pin("motion")
+        .unwrap();
+    let meta = |who: &str, name: &str| {
+        let scope = prefs
+            .scope(who, &base, &format!("urn:demo:space:screen:person:{who}"))
+            .unwrap();
+        String::from_utf8(setting_in(&kernel, scope, name, Verb::Meta).bytes).unwrap()
+    };
+    for name in ["motion", "theme"] {
+        let a = meta(ALICE, name);
+        let b = meta(BOB, name);
+        assert_eq!(a, b, "{name}");
+        assert!(a.contains("Pinned"), "{a}");
+        assert!(a.contains("a person's own stated value"), "{a}");
+        assert!(!a.contains("reduce") && !a.contains("high-contrast"), "{a}");
+        assert!(!a.contains("preference."), "{a}");
+    }
+    // And the value itself is the person's.
+    let scope = prefs
+        .scope(
+            ALICE,
+            &base,
+            &format!("urn:demo:space:screen:person:{ALICE}"),
+        )
+        .unwrap();
+    let r = req(Verb::Source, &format!("{}theme", setting::PREFIX));
+    let got = block_on(kernel.issue_in(r, &person(ALICE), scope)).unwrap();
+    assert_eq!(got.bytes, b"high-contrast");
 }
 
 /// Each of the five new settings has a row in the generated support matrix, saying for every

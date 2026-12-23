@@ -73,6 +73,13 @@ pub const MAX_VALUE: usize = 256;
 /// What a setting is served as.
 pub const MEDIA_TYPE: &str = "text/plain; charset=utf-8";
 
+/// Whether `name` is an accessibility setting, whose stated value a host's pin never
+/// overrides ([`Stack`]): the [`ACCESS`] settings and `theme`, which carries contrast
+/// (`high-contrast`). Decided 2026-12-23; the list is closed.
+pub fn is_accessibility(name: &str) -> bool {
+    name == "theme" || ACCESS.iter().any(|(n, _, _)| *n == name)
+}
+
 /// Every setting name: [`NAMES`], then [`ACCESS`]'s.
 pub fn all_names() -> impl Iterator<Item = &'static str> {
     NAMES.into_iter().chain(ACCESS.iter().map(|(n, _, _)| *n))
@@ -261,7 +268,10 @@ pub struct Resolved {
     pub value: String,
     /// The source it came from.
     pub source: Source,
-    /// Whether the host pinned it, so every source after the host's was ignored.
+    /// Whether the host pinned it, so the ui-config's defaults and the request were ignored,
+    /// and, unless it is an accessibility setting ([`is_accessibility`]), the person's
+    /// preference too. A pinned accessibility setting the person stated comes from
+    /// [`Source::Preference`].
     pub pinned: bool,
 }
 
@@ -272,7 +282,11 @@ pub struct Resolved {
 /// configuration, the active ui-config's defaults, the person's preference (a profile's values
 /// first, then single preferences over them), an explicit value in the request. The last one
 /// present wins. A setting the host pins keeps the host's value (or the library's, if the host
-/// set none) and ignores every later source; its Meta says it is pinned.
+/// set none) and ignores the ui-config's defaults and the request; its Meta says it is pinned.
+/// A pin never overrides a person's accessibility value ([`is_accessibility`], decided
+/// 2026-12-23): for such a setting the person's stored preference, or their profile's value,
+/// still wins over the pin, and the pin fills it only where the person stated none. Any other
+/// pinned setting ignores the person too.
 ///
 /// The stack holds values, never names of who set them: a person's preference is resolved into
 /// it by the host, and nothing here writes a value to a log line or an error message.
@@ -324,7 +338,9 @@ impl Stack {
             .try_fold(self, |stack, (n, v)| stack.set(source, n, v))
     }
 
-    /// The host pins `name`: every source after the host's is ignored for it.
+    /// The host pins `name`: the ui-config's defaults and the request are ignored for it, and the
+    /// person's preference too unless `name` is an accessibility setting ([`is_accessibility`]),
+    /// which a pin never takes from a person who stated it.
     pub fn pin(mut self, name: &str) -> Result<Self, crate::ConfigError> {
         if !is_setting(name) {
             return Err(invalid(format!("`{name}` is not a setting")));
@@ -340,9 +356,13 @@ impl Stack {
             source: Source::Library,
             pinned: self.pinned.contains(name),
         };
+        let person_holds = is_accessibility(name);
         for &source in SOURCES {
-            if answer.pinned && source > Source::Host {
-                break;
+            if answer.pinned
+                && source > Source::Host
+                && !(person_holds && source == Source::Preference)
+            {
+                continue;
             }
             if let Some(value) = self.layers.get(&source).and_then(|l| l.get(name)) {
                 answer.value = value.clone();
@@ -382,6 +402,20 @@ impl Stack {
         Ok(Scope::empty().with(Arc::new(self.space(id)?)))
     }
 
+    /// Where a pinned setting's pinned value comes from (the host's configuration, or the
+    /// library's default when the host set none), or `None` when `name` is not pinned. Never
+    /// [`Source::Preference`]: what Meta states of a pin is the host's alone.
+    pub fn pin_source(&self, name: &str) -> Option<Source> {
+        if !self.pinned.contains(name) {
+            return None;
+        }
+        let host = self
+            .layers
+            .get(&Source::Host)
+            .is_some_and(|l| l.contains_key(name));
+        Some(if host { Source::Host } else { Source::Library })
+    }
+
     /// Whether the host pinned `name`.
     pub fn is_pinned(&self, name: &str) -> bool {
         self.pinned.contains(name)
@@ -403,25 +437,31 @@ pub(crate) fn stack_space(
     for n in all_names() {
         space = space.bind(
             Exact::new(format!("{PREFIX}{n}")),
-            stacked(n, stack.resolve(n).expect("a setting"), answer.clone()),
+            stacked(n, stack.pin_source(n), answer.clone()),
         );
     }
     // Named after the last binding: `bind` drops a name given before it.
     Ok(space.named(name))
 }
 
-fn stacked(name: &'static str, fixed: Resolved, answer: Answer) -> FnEndpoint {
-    // Meta states what the host fixed (a pin and its source), never a person's value.
-    let summary = if fixed.pinned {
-        format!(
+fn stacked(name: &'static str, pin: Option<Source>, answer: Answer) -> FnEndpoint {
+    // Meta states what the host fixed (a pin and its source), never a person's value, nor
+    // whether the person stated one: it is the same for every person.
+    let summary = match pin {
+        Some(source) if is_accessibility(name) => format!(
+            "The setting `{name}`, as text. Pinned by the host: the ui-config's defaults and the \
+             request are ignored; a person's own stated value, an accessibility setting's, \
+             still holds, and the pin fills it only where they stated none. Pinned source: {}.",
+            source.word()
+        ),
+        Some(source) => format!(
             "The setting `{name}`, as text. Pinned by the host: every source after the host's \
-             configuration is ignored. Source: {}.",
-            fixed.source.word()
-        )
-    } else {
-        format!("The setting `{name}`, as text, the last source present in the stack.")
+             configuration is ignored. Pinned source: {}.",
+            source.word()
+        ),
+        None => format!("The setting `{name}`, as text, the last source present in the stack."),
     };
-    let title = if fixed.pinned {
+    let title = if pin.is_some() {
         "A UI setting (pinned)"
     } else {
         "A UI setting"

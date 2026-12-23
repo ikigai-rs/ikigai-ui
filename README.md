@@ -309,7 +309,9 @@ projects.
   `target-size`; contrast is asked for through the theme, `high-contrast`), answered by the space the screen runs in. A setting resolves in
   one order, nearest last: the library's default, the host's configuration, the active
   ui-config's defaults (empty until that resource exists), the person's preference, an explicit
-  value in the request; a host can pin one (`setting::Stack`). A person's preferences are ONE resource,
+  value in the request; a host can pin one (`setting::Stack`), but a pin never overrides a
+  person's accessibility value (`setting::is_accessibility`: the accessibility settings and
+  `theme`): their stated preference, or their profile's, still wins. A person's preferences are ONE resource,
   `urn:iki:ui:preference:person:{p}`, whose body holds `name value` pairs (a Sink replaces the
   whole set), readable and writable by that person only (`preference::Preferences`), and a profile, `urn:iki:ui:profile:name:{profile}`, sets several
   at once. The demo host mounts the preferences screen at `/page/preferences`; no face reads the
