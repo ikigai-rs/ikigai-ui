@@ -1,9 +1,10 @@
-//! Settings as resources (ledger #3361): a screen's target, theme, locale, density and viewer
-//! are names, `urn:iki:ui:setting:name:{name}`, answered by the SPACE the screen runs in, never
-//! passed to a face as an argument.
+//! Settings as resources (ledger #3361): a screen's target, theme, locale, density and viewer,
+//! and the accessibility settings of [`ACCESS`] (ledger #5203: motion, contrast, text-scale,
+//! spacing, target-size, each a closed list), are names, `urn:iki:ui:setting:name:{name}`,
+//! answered by the SPACE the screen runs in, never passed to a face as an argument.
 //!
-//! [`crate::space`] answers every name of [`NAMES`] with its default ([`DEFAULTS`]), from the
-//! root. A host that runs a screen in another binding builds a SCREEN SPACE ([`screen_space`],
+//! [`crate::space`] answers every setting ([`all_names`]) with its default ([`DEFAULTS`],
+//! [`ACCESS`]), from the root. A host that runs a screen in another binding builds a SCREEN SPACE ([`screen_space`],
 //! a named space binding some of the names) and injects it for the request with
 //! `Kernel::issue_in` ([`scope`]): the screen space sits ahead of the root, so it answers the
 //! names it binds and the root answers the rest. Only the kernel's holder can place a corridor
@@ -16,6 +17,15 @@
 //! every answer stays keyed on the caller's capability fingerprint.
 //!
 //! A value is text: nonempty, at most [`MAX_VALUE`] bytes, no control characters.
+//!
+//! [`Stack`] is the full order (design `docs/design/ui-config.md`, section 2), nearest last:
+//! the library's default, the host's configuration, the active ui-config's defaults (empty
+//! until that resource exists), the person's preference ([`crate::preference`]), an explicit
+//! value in the request. A host can pin a setting. [`Stack::space`] is named by its id alone,
+//! never by a value; a host that layers a person's preferences in uses
+//! [`crate::preference::Preferences::space`], whose settings read the person's current values
+//! when asked and hang from their preference atoms, so a write recomputes every page that read
+//! one. No face reads an accessibility setting yet: only each one's default holds.
 
 use std::sync::Arc;
 
@@ -120,8 +130,9 @@ pub fn value_ok(value: &str) -> bool {
 }
 
 /// A screen space named `id` binding each `(name, value)` of `settings` at
-/// `urn:iki:ui:setting:name:{name}`. A name not in [`NAMES`], a name given twice, an invalid
-/// value or an `id` that is not an IRI is refused.
+/// `urn:iki:ui:setting:name:{name}`. A name that is not a setting ([`is_setting`]), a name
+/// given twice, an invalid value or an `id` that is not an IRI is refused. For the full order
+/// and pins, build a [`Stack`] instead.
 pub fn screen_space(
     id: &str,
     settings: &[(&str, &str)],
@@ -181,7 +192,8 @@ pub async fn read(inv: &Invocation<'_>, name: &str) -> Result<String, Error> {
 pub(crate) fn default_endpoint() -> FnEndpoint {
     FnEndpoint::new("ui-setting-name", |inv: &Invocation<'_>| {
         let name = inv.bindings.get("name").unwrap_or_default();
-        let value = default_of(name).ok_or_else(|| Error::NotFound(format!("{PREFIX}{name}: not a setting")))?;
+        let value = default_of(name)
+            .ok_or_else(|| Error::NotFound(format!("{PREFIX}{name}: not a setting")))?;
         Ok(Representation::new(ReprType::new(MEDIA_TYPE), value.as_bytes().to_vec()).cacheable())
     })
     .with_description(
@@ -189,8 +201,8 @@ pub(crate) fn default_endpoint() -> FnEndpoint {
             .title("A UI setting's default")
             .summary(
                 "A setting a screen runs under (target, theme, locale, density, viewer, motion, \
-                 contrast, text-scale, spacing, target-size), its default as text. A host's screen space, injected ahead of the root, answers \
-                 the names it binds instead.",
+                 contrast, text-scale, spacing, target-size), its default as text. A host's \
+                 screen space, injected ahead of the root, answers the names it binds instead.",
             )
             .verb(Verb::Source)
             .verb(Verb::Meta)

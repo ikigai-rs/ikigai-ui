@@ -305,7 +305,15 @@ A screen composes references and spaces; the face composes them away before the 
 projects.
 
 - **Settings** are names, `urn:iki:ui:setting:name:{name}` (`target`, `theme`, `locale`,
-  `density`, `viewer`), answered by the space the screen runs in. The library's space answers
+  `density`, `viewer`, and the accessibility settings `motion`, `contrast`, `text-scale`,
+  `spacing`, `target-size`), answered by the space the screen runs in. A setting resolves in
+  one order, nearest last: the library's default, the host's configuration, the active
+  ui-config's defaults (empty until that resource exists), the person's preference, an explicit
+  value in the request; a host can pin one (`setting::Stack`). A person's preference is an atom,
+  `urn:iki:ui:preference:person:{p}:name:{setting}`, readable and writable by that person only
+  (`preference::Preferences`), and a profile, `urn:iki:ui:profile:name:{profile}`, sets several
+  at once. The demo host mounts the preferences screen at `/page/preferences`; no face reads the
+  accessibility settings yet, so only their defaults hold. The library's space answers
   each with its default; a host builds a named screen space (`setting::screen_space`) and
   injects it ahead of the root with `Kernel::issue_in` (`setting::scope`).
   `urn:iki:ui:face:screen:{screen}` reads its target from `setting:name:target` there;

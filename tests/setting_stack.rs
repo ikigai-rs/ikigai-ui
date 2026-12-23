@@ -607,3 +607,31 @@ fn a_pin_holds_against_a_profile_and_the_ui_config() {
         ("auto", Source::Library, true)
     );
 }
+
+/// Each of the five new settings has a row in the generated support matrix, saying for every
+/// target what it does with it (today: no face reads one; only the default holds).
+#[test]
+fn every_new_setting_has_a_row_in_the_support_matrix() {
+    let kernel = host(&Preferences::new());
+    let r = req(Verb::Source, ikigai_ui::target::SUPPORT)
+        .with_arg("as", ArgRef::Inline(b"text/html".to_vec()));
+    let page = String::from_utf8(issue(&kernel, r, &Capability::root()).unwrap().bytes).unwrap();
+    assert!(page.contains("<caption>Every target against every accessibility setting</caption>"));
+    for (name, _, _) in setting::ACCESS {
+        assert!(
+            page.contains(&format!("<tr><th scope=\"row\">{name}</th>")),
+            "{name}: {page}"
+        );
+    }
+    let json = issue(
+        &kernel,
+        req(Verb::Source, ikigai_ui::target::SUPPORT),
+        &Capability::root(),
+    )
+    .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&json.bytes).unwrap();
+    for (name, _, _) in setting::ACCESS {
+        assert!(json["html"]["settings"][name].is_string(), "{name}");
+        assert!(json["gpui"]["settings"][name].is_string(), "{name}");
+    }
+}

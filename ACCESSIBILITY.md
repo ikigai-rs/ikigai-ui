@@ -253,16 +253,6 @@ WebKit 27.2 and Node 24.
 | Switch access | Blocked | No switch-access software has been used on either face. |
 | Braille display | Blocked | No braille display has been used on either face. |
 
-## Settings for needs that are values (ledger #5203)
-
-| Setting | Values (default first) | HTML | GPUI | Evidence |
-|---|---|---|---|---|
-| `motion` | `auto`, `reduce`, `full` | Pass (default follows `prefers-reduced-motion`) | Blocked (no accessibility tree) | `tests/setting_stack.rs`, `assets/tokens.template.css` |
-| `contrast` | `auto`, `more`, `standard` | Pass (default follows `prefers-contrast`) | Blocked (no accessibility tree) | `tests/setting_stack.rs`, `assets/tokens.template.css` |
-| `text-scale` | `100`, `125`, `150`, `200` | Blocked (resolved and served; no face reads it yet) | Blocked | `tests/setting_stack.rs` |
-| `spacing` | `normal`, `wide` | Blocked (resolved and served; no face reads it yet) | Blocked | `tests/setting_stack.rs` |
-| `target-size` | `standard`, `large` | Blocked (resolved and served; no face reads it yet) | Blocked | `tests/setting_stack.rs` |
-
 ## Known limitations
 
 - **A page that fixes its theme.** On a page composed over the shell whose binding writes
@@ -290,6 +280,32 @@ WebKit 27.2 and Node 24.
 - **The 3D scene draws pixels only.** A screen reader hears the scene's name, its keys and what
   `#status` says, and reads the graph itself in the replacement: the replacement is the
   accessible form, not a description of the picture. The GPUI face shows the replacement.
+
+## Settings for needs that are values (ledger #5203)
+
+A person sets these on a preferences screen generated from the settings' own contracts
+(`ikigai_ui::preference::screen`), mounted on the demo host at `/page/preferences` for its one
+fixed person. Each setting is stored and resolved through the setting stack, but no face reads
+one yet: only each setting's default holds. The generated support matrix (`urn:iki:ui:support`,
+"Accessibility settings") says the same per target.
+
+| Setting | Values (default first) | HTML | GPUI | Evidence |
+|---|---|---|---|---|
+| `motion` | `auto`, `reduce`, `full` | Blocked: no face reads it; only the default (`auto`) holds, which follows `prefers-reduced-motion` | Blocked: no face reads it; only the default holds | `tests/setting_stack.rs` (`every_new_setting_has_a_row_in_the_support_matrix`), `assets/tokens.template.css` |
+| `contrast` | `auto`, `more`, `standard` | Blocked: no face reads it; only the default (`auto`) holds, which follows `prefers-contrast` | Blocked: no face reads it; only the default holds | the same |
+| `text-scale` | `100`, `125`, `150`, `200` | Blocked: no face reads it; only the default holds | Blocked: no face reads it; only the default holds | the same |
+| `spacing` | `normal`, `wide` | Blocked: no face reads it; only the default holds | Blocked: no face reads it; only the default holds | the same |
+| `target-size` | `standard`, `large` | Blocked: no face reads it; only the default holds | Blocked: no face reads it; only the default holds | the same |
+
+| Check on the preferences screen (HTML face) | Result | Evidence |
+|---|---|---|
+| Each control labeled by its setting | Pass | `tests/setting_stack.rs` (`the_preferences_screen_is_generated_from_the_settings_contracts`); `demo/tests/door.rs` (`the_preferences_page_saves_announces_and_shows_a_change`): no control labeled `value` |
+| Axe (WCAG 2.2 AA), light, dark and more contrast | Pass when the `axe` job passes | `examples/axe_site.rs` writes `/preferences.html` (a set preference, a pinned setting, the rest at defaults); `.github/workflows/axe.yml` checks every page it writes |
+| A change is said in the one status region, focus kept | Pass (markup and script); not observed in a browser | The Sink answers one sentence marked `data-ui-said data-ui-keep` and no live region (`demo/tests/door.rs`); `assets/shell.js` (rule 3) says it in `#status` and does not swap, so focus stays. No browser test drives it yet |
+| The next page shows the new value; a preference can be cleared; a pinned setting is shown as fixed | Pass | `demo/tests/door.rs`; `tests/setting_stack.rs` |
+| Keyboard only | Blocked | Native form controls and buttons; no person or browser test has driven the page by keyboard |
+| Screen reader (VoiceOver, NVDA, JAWS) | Blocked | No screen reader has been run over the page |
+| GPUI face: the preferences screen | Blocked | Not rendered by the GPUI face in any test; every screen-reader check on the native face is Blocked |
 
 ## Contributing
 

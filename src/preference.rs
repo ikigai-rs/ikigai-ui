@@ -199,10 +199,18 @@ impl Preferences {
 
     /// The endpoint a host binds at `urn:iki:ui:preference:person:{p}:name:{setting}`.
     ///
-    /// Every verb requires `urn:cap:principal:*` (a caller with exactly one principal; root
-    /// holds every scope) and is existence-sensitive, so the kernel collapses a refusal of that
-    /// floor to `NotFound`; the handler then admits only the person themself
-    /// ([`ikigai_core::Capability::acts_as`]), answering anyone else `NotFound` too.
+    /// Every verb requires `urn:cap:principal:*` (root holds every scope) and is
+    /// existence-sensitive. Who answers what:
+    ///
+    /// - a caller with NO principal fails the kernel's capability floor, and the kernel, as the
+    ///   action is existence-sensitive, answers `Unresolved` (the endpoint never runs);
+    /// - a caller with TWO principals passes the floor (it holds a principal scope), and the
+    ///   handler answers `NotFound`: [`ikigai_core::Capability::acts_as`] admits no one-of-two;
+    /// - another person passes the floor, and the handler answers `NotFound`;
+    /// - the person themself, or root, is served.
+    ///
+    /// `Unresolved` and `NotFound` both say the name does not exist; neither says whether it
+    /// does. A Sink answers one sentence ([`SAID`]); no value clears the preference.
     pub fn endpoint(&self) -> FnEndpoint {
         let store = self.clone();
         FnEndpoint::new("ui-preference", move |inv: &Invocation<'_>| {
