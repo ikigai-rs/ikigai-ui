@@ -417,9 +417,11 @@ to ISO/IEC 24751 or GPII common terms (section 2) waits on that decision and is 
 
 **Where an export is read from.** The person's preference resource,
 `urn:iki:ui:preference:person:{p}` (section 7, rule 1): the type first and singular, the one
-partition by its named key. Export is a Source of it with `as=application/ld+json` (`as=` takes a media type), under
+partition by its named key. Its default face is `text/plain` lines (section 7, rule 1). Export
+is a Source of it with `as=application/ld+json` (`as=` takes a media type), under
 `urn:cap:ui:preference:read:person:{p}`, offered as a download. Import is a Sink to it under
-the write capability. Neither carries a value in its name. The export is padded with
+the write capability, with that media type. Both arrive with this section's build; until then
+the resource refuses `application/ld+json` (section 7, rule 1). Neither carries a value in its name. The export is padded with
 trailing spaces (JSON allows whitespace after the value) to exactly 8 KiB, the import bound
 below, so its size is the same for every person: otherwise the door line's `bytes=` for an
 export could be matched against the few sizes the closed lists allow (section 7, "What these
@@ -483,27 +485,50 @@ held. What no rule here can hide is said plainly at the end.
    only the person holds is not designed here; a host that wants it says so.
 
    **The write.** The Sink takes the pairs as the request BODY, never as named arguments:
-   - **Media types.** `application/x-www-form-urlencoded`, one `setting=value` field per
-     stated setting, which is what the preferences screen's POST form sends with no script;
-     and `application/ld+json`, the portable file of section 6, for import. ikigai-web pipes a
-     write's body to the Sink as `content`, with its `Content-Type`, while only query
-     parameters become request arguments (ikigai-web 0.7.0 README, "The mapping"), so the
-     door's `q=` column (rule 4) never holds a pair. Anything else is refused
-     `InvalidArgument`, in words naming no value.
-   - **A write replaces every pair.** The body is the whole set: a setting absent from it has
-     no stated value afterwards. A merge would need a separate way to say "remove", and a
-     replace keeps one rule. Import is the one exception, and it is still one write: the host
-     reads the stored set, lays the file's known pairs over it (section 6), and stores the
-     result whole. Two tabs saving at once must not lose one another's change silently: the
-     form carries the version it was drawn from and the write is conditional (the door keeps a
-     failed `If-Match` as 412, ikigai-web 0.7.0 README, "The mapping"), answered "Your
-     preferences changed in another window; here they are now."
+   - **Media types.** Two faces of the same pairs. `text/plain`: `name value` lines, one
+     pair a line, the name, one space, the value. It is what the Source answers by default,
+     and a body the Sink accepts (a body with no `Content-Type` is read as lines). And
+     `application/x-www-form-urlencoded`, one `setting=value` field per setting, which is
+     what the preferences screen's POST form sends with no script. `application/ld+json`, the
+     portable file of section 6, arrives with section 6's build; until then the Sink refuses
+     it `InvalidArgument` like any other media type, and the Source does not offer it.
+     ikigai-web pipes a write's body to the Sink as `content`, with its `Content-Type`, while
+     only query parameters become request arguments (ikigai-web 0.7.0 README, "The mapping"),
+     so the door's `q=` column (rule 4) never holds a pair. Anything else is refused
+     `InvalidArgument` (rule 5 says what the person is told).
+   - **The size bound.** A form or lines body is at most **1024 bytes**, checked on the
+     body's length before it is parsed; a longer one is refused and nothing is stored.
+     Section 6's file keeps its own bound, 8 KiB.
+   - **What a field means.** An HTML `<select>` always submits its selected option, so the
+     no-script form sends every setting it holds, and "Not set" is sent as `setting=` with an
+     empty value. So: **an empty value means no stated value for that name.** A body in which
+     every setting's value is empty is the person choosing "Not set" for all of them, and
+     stores the empty set. A body with no field that is a setting name (an empty body, or
+     only a submit button's unnamed field) is refused `InvalidArgument` and stores nothing:
+     it is never a clear. Delete on the resource is the clear. A field whose name is not a
+     setting a person sets, or a name given twice, or a value outside the setting's closed
+     list, refuses the whole body; nothing is stored.
+   - **A write replaces every pair.** The stored set becomes exactly the body's nonempty
+     pairs: a setting absent from the body, or sent empty, has no stated value afterwards.
+     This is what the setting stack builds; whether a write should instead set only the
+     names it gives is open, decision 27, and until it is decided this document says
+     replace. Import is the one exception, and it is still one write: the host reads the
+     stored set, lays the file's known pairs over it (section 6), and stores the result
+     whole.
+   - **No guard against two tabs in the first build.** A no-script form cannot send
+     `If-Match`, and ikigai-web's README says `If-Match` narrows a lost update but cannot
+     prevent one, and a field that is not a setting name refuses the body (above), so the
+     first build has no conditional write. What two tabs then lose: each Save replaces the
+     whole set with the form as it was drawn, so when two tabs save one after the other, the
+     later save restores every value the earlier one changed to what the later tab showed
+     when it was drawn. The earlier change is lost, silently. A guard (a version that the
+     Sink checks inside the write) is the builder's item, not designed here.
    - **Removing one value.** Each control on the preferences screen has a first option
-     "Not set", which sends no field for that setting. Saving then leaves the setting with no
+     "Not set", whose value is empty. Saving with it chosen leaves that setting with no
      stated value, so the stack falls through to the layers below (and a pin or a
      point-of-use value may fill it again, section 3). Delete on the resource removes every
      value at once. "Stated none" in section 3 means exactly this: no pair for that setting in
-     the stored body.
+     the stored set.
    - **The native face.** `Worker::submit` sends one named argument per input
      (`gpui/src/worker.rs:183-186`), and a generated form asks for one input per field of a
      Sink's contract (`src/form.rs:4-6`). That would make each pair a request argument, which
@@ -514,8 +539,8 @@ held. What no rule here can hide is said plainly at the end.
    **What decision 12 costs**, accepted with it: an agent's read covers every setting the
    person stated, not only the ones it honors (section 8), because there is no finer
    resource to delegate; one change to any setting cuts every screen that read any of them
-   (rule 6); and every save sends the whole set, so a lost update is possible without the
-   conditional write above.
+   (rule 6); and every save sends the whole set, so with no guard in the first build two
+   tabs can lose one another's change (above).
 2. **No preference value in a URL, query or path.** Today's `theme=` (section 1) goes: the
    page endpoint stops taking `theme` as an argument (`src/lib.rs:1670-1678`), and the shell
    stops reading it from the URL (`assets/shell.js:131-134`). A signed-in person chooses a
