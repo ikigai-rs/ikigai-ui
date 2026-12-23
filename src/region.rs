@@ -178,7 +178,12 @@ pub async fn narrow<'a>(
         (Some(a), Some(b)) => Some(a.into_iter().filter(|s| b.contains(s)).collect()),
     };
     // The screen's settings, and the context it was issued in (ledger #3943), pass inside.
-    let settings = crate::setting::all_names()
+    // Only `setting::NAMES`: each name passed is read here, so the region's cache entry hangs
+    // from it. The accessibility settings (`setting::ACCESS`) are read by the setting stack
+    // and the preferences screen, not inside a region; passing them would add five edges to
+    // every narrowed composition for nothing that reads them.
+    let settings = crate::setting::NAMES
+        .iter()
         .map(|n| Iri::parse(format!("{}{n}", crate::setting::PREFIX)).expect("a setting's IRI"))
         .chain(std::iter::once(
             Iri::parse(crate::context::IN_FORCE).expect("the context's IRI"),
