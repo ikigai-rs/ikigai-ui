@@ -474,11 +474,27 @@ The three host stamps (`prov:wasAttributedTo`, `dcterms:created`, `ik:seq`) are 
 The host refuses them if they are sent (README:20-23). A shape that targets several classes
 gives a choice of class first.
 
-**This is not built.** `src/form.rs` generates a form from a contract or an OpenAPI document
-(`src/form.rs:244`, `src/form.rs:426`). A SHACL shape works "in principle" (`src/form.rs:7`),
-but no reader exists. A layer's `say` contract has one input, `content`, the whole Turtle
-document (README:680), so a form from the contract would be one text area. Desk needs
-`form::from_shape` (section 13, item 6).
+**The form is not built; the shape reader is.** `src/form.rs` generates a form from a contract or
+an OpenAPI document (`src/form.rs:244`, `src/form.rs:426`), and a layer's `say` contract has one
+input, `content`, the whole Turtle document (README:680), so a form from the contract would be
+one text area. But a SHACL reader **does** exist: `src/view.rs` reads a shape in any RDF syntax
+the host reads, flattened and compacted, taking `sh:targetClass`, `sh:property`, `sh:path`,
+`sh:name` and `sh:order` (`src/view.rs:19-26`, its context at `src/view.rs:70-76`), and
+generates views from it. `form::from_shape` is built **on that reader**, extending its context
+with `sh:datatype`, `sh:minCount`, `sh:maxLength` and `sh:in` (section 16, increment 3).
+
+### 6.1a How an entry of any shape is displayed
+
+The reader hard-codes an entry as a title and a body. Desk displays an entry of any shape
+through the same generated view `src/view.rs` builds (`urn:iki:ui:view:generated:{iri}`,
+`src/view.rs:5-8`): the entry's classes pick the layer's node shape; each `sh:property` with
+a value is a labeled row in `sh:order`, labeled by `sh:name` (else the context term); a value
+that is another resource is a link to its own view, within `MAX_DEPTH` and `MAX_NODES`
+(`src/view.rs:79-81`); the three host stamps are shown as the frame's "by {author}, {time}",
+never as rows; a literal typed as Markdown (`ik:body`) goes through the Markdown reading of
+section 5. A known class may have a curated view (`urn:iki:ui:view:type:{class}`) — Desk ships
+ones for `File`, `Brief` and `Issue` (section 4.5) — and every other class gets the generated
+one. No layer kind is hard-coded.
 
 On submit, Desk's draft resource builds the Turtle about `<urn:layer:new>` (README:680),
 escaping literals as `lib.rs:275-289` does, and sends it with the draft's `idempotency-key`
@@ -565,7 +581,7 @@ answer.
 - **A layer held with `read` but not `feed`.** The wait may name only layers the grant holds
   `feed` on (`urn:cap:layer:feed:{each}`, README 0.14.1:58-59), so Desk leaves such a layer out
   of the wait. Its screen says "Not live: new entries show when you refresh", has a "Refresh"
-  button (and the reload key, section 16), and refetches when opened. It is never polled.
+  button (and the reload key, section 16, which does not exist yet), and refetches when opened. It is never polled.
 - **A channel with no `kind`.** `kind` is optional and the JSON face gives `null` (README
   0.14.1:214-219, 1051). Navigation groups such layers under "Other layers", after the kinds it
   knows, ordered by label. Nothing is inferred from the model or the shapes, as the host
@@ -979,11 +995,52 @@ Nothing is cached on disk except the atoms marked "stored" in section 2.2.
     every response with host content is `no-store`, and no argument list Desk starts holds a
     token (the test reads the spawned command line).
 11. **The two faces agree.** For every screen of every shipped arrangement, the model the HTML
-    face renders equals the one the native face draws (both from `Worker::load`).
+    face renders equals the one the native face draws. The native face loads through
+    `Worker::load`, which is the gpui target's only (`gpui/src/worker.rs:64`); the HTML face's model
+    is read from the same kernel name, and the test compares the two models, not the faces.
 12. **Arrangements.** Each shipped arrangement validates. Each shows the same set of actions as
     the default (section 3). Switching changes one setting (`ui-config.md:151`).
 
-## 16. DECISIONS FOR BRIAN
+13. **Enrollment.** Against a host with a lobby and a grants layer: the posted `onb:proof`
+    equals gonk's `proof(code, fingerprint)` (its RFC 4231 vector too); a pending read is
+    "waiting"; a current entitlement approves; a superseded, expired, revoking or gonk-only one
+    does not.
+
+## 16. What must exist first, and the first build as increments
+
+What Desk needs that does not exist today, with its state on `main` at `823e965`:
+
+| Needed | State today | Evidence |
+|---|---|---|
+| The ui-config resource and switching between arrangements | **Not built** (designed) | `docs/design/ui-config.md:3` ("decided 2026-12-22; not built") |
+| Slots | **Not built** | `docs/design/ui-config.md:25` |
+| Flows (steps, gates, computed current step) | **Not built** | `docs/design/ui-config.md:3`, section 6 |
+| The setting stack in the full order, and a person's preference atom | **Not on `main`.** Open PR 120 builds a stack and a preference resource, held **in memory only**, named `urn:iki:ui:preference:person:{p}` where `{p}` is an IRI the caller acts as. So `{p} = local` and a separate `urn:cap:desk:preference:write` do not fit it; `{p}` is decision 7 | PR 120's description, points 1 and "one preference resource per person"; `src/setting.rs:1-11` on `main` has only host-built settings |
+| Text scale on the native face | **Not built**: sizes are fixed pixels | `gpui/src/native.rs:785` (`px((30 - level * 2) as f32)`), `gpui/src/native.rs:1408` (`px(16.)`) |
+| A masked input on the native face (pairing code, passphrase) | **Not built**: no password hint | `gpui/README.md:192` ("Other field input hints use text editing") |
+| A reload key on the native face | **Not built** | section 7's "press F5" needs it; no key binding for reload in `gpui/src/native.rs` |
+| Native focus restored by node path after a reload | **Not built** | `gpui/src/native.rs:338-353` |
+| A push stream on the HTML door | **Not in ikigai-web 0.7.0** | section 10.1 |
+| `form::from_shape` | **Not built**; its shape reader is (`src/view.rs:19-26`) | section 6.1 |
+
+**The first build, as increments.** Each ends with a check that must pass before the next.
+
+| # | Increment | Where | Check |
+|---|---|---|---|
+| 1 | `form::from_shape` on `src/view.rs`'s reader, and the generated entry view (6.1a) | ikigai-ui | test 5 (fields equal the shape's properties minus the stamps) |
+| 2 | Native face: a masked input with paste allowed, text scale, a reload key | ikigai-ui-gpui | a window test per control (macOS), and the HTML face's equivalent in `axe` |
+| 3 | The setting stack and a persisted preference, after PR 120 settles | ikigai-ui | `tests/setting_stack.rs` plus a restart test that the value persists |
+| 4 | Slots as regions confined to one source, with a frame | ikigai-ui | test 2 (`Unresolved` across hosts) |
+| 5 | The ui-config resource with switching, and flows with a computed step | ikigai-ui | test 12 |
+| 6 | A push stream on the loopback door, and the no-cookie session (10.1) | ikigai-web / Desk | test 10 |
+| 7 | Identity per host in the keystore; add a host (descriptor, or door + `server.crt` + pin) | Desk | test 1, and a pin-mismatch test |
+| 8 | Open join to public feeds; reading `feed` and `talk` with `last=` and `continueAfter`; unread | Desk | tests 3 and 8, and a cut-page test against a 0.14 host with a small budget |
+| 9 | Enrollment by invite with the built proof, and the approval rule | Desk | test 13 |
+| 10 | Live updates, one wait per host | Desk | test 7 |
+| 11 | Writing to `talk` from the generated form, pre-checked; drafts in memory | Desk | test 5's refusal half |
+| 12 | Two hosts, the three arrangements, the loopback face, the two faces agreeing | Desk | tests 2, 11 and 12; section 10's checks |
+
+## 17. DECISIONS FOR BRIAN
 
 1. **Where the application lives.** Recommendation: **grow it from `apps/reader` in this
    repository** for the first build. The reader is already a workspace member
@@ -1004,18 +1061,10 @@ Nothing is cached on disk except the atoms marked "stored" in section 2.2.
 5. **Whether it can load an arrangement from outside in the first build.** Recommendation:
    **no: ships its own three only** (`switch = "shipped"`, `ui-config.md:91-94`). Supplied
    arrangements need the trust check (ui-config §9 step 7), which is not built.
-6. **The first build's scope.** Recommendation, small enough to finish and test well:
-   1. Identity per host in the keystore (macOS Keychain; age-file with a passphrase elsewhere).
-   2. Add a host from its descriptor, pinning its server certificate; a QUIC door.
-   3. Open join to public feeds (4.3), and enrollment by invite (4.2) with the built proof.
-   4. Read `feed` and `talk` layers, paged; one entry; unread counts.
-   5. Write to `talk` with a form from shapes, pre-checked, with drafts in memory only.
-   6. Live updates with one wait per host; HTML face focus kept; native face reload deferred
-      while a control has focus.
-   7. Two hosts in one window, framed and isolated.
-   8. The three arrangements; the setting stack for theme, density and text size.
-   9. The loopback HTML face with its launch token.
-   10. Tests 1-5, 7, 8, 10, 11 and 12 from section 15.
+6. **The first build's scope.** Recommendation: the increments of section 16, in that order,
+   each finished with its check before the next starts. Increments 1-6 are in ikigai-ui and
+   are prerequisites; Desk's own build is increments 7-12. Tuplespaces, sealed drafts, supplied
+   arrangements and an agent's own certificate are not in it.
 7. **One certificate per host, or one for all.** Recommendation: **one per host.** Principals
    are opaque per host (README:313-317), and one shared fingerprint would let two hosts link the
    person.
