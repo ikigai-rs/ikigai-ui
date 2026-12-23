@@ -470,7 +470,8 @@ impl Stack {
     /// Whether the request may set `name` over this stack: not when the host pinned it, nor when
     /// it is an accessibility setting ([`is_accessibility`]) the person stated.
     pub fn yields_to_request(&self, name: &str) -> bool {
-        !self.is_pinned(name) && !(is_accessibility(name) && self.states(Source::Preference, name))
+        let stated = is_accessibility(name) && self.states(Source::Preference, name);
+        !(self.is_pinned(name) || stated)
     }
 }
 
