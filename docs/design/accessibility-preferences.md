@@ -261,7 +261,7 @@ design moves Extend to the floor for every person:
   shell says once, politely, in `#status`: "Writing ends in 1 minute. Use Keep writing, beside
   your work, to continue." Beside the same element the lapse note will use, it shows a "Keep
   writing" button. Its label says what it does: after a lapse the person is still signed in
-  and can still read (`assets/shell.js:706`), so "Stay signed in" would be wrong.
+  and can still read (`assets/shell.js:707`), so "Stay signed in" would be wrong.
 - **Focus stays where it is.** The person may be typing when the warning comes, and moving
   focus would send their next keystrokes into the button, or activate it with a space, and
   change context without their asking. The criterion's note says it "should be considered in
