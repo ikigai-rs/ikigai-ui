@@ -289,6 +289,21 @@ impl Preferences {
         )
     }
 
+    /// One request's explicit values for `person`, as an UNNAMED space a host injects ahead of
+    /// [`Preferences::space`] ([`setting::request_space`] over [`Preferences::stack`]): it binds
+    /// no setting `base` pins and no accessibility setting ([`setting::is_accessibility`]) the
+    /// person stated, by a pair (`auto` included) or their profile, so their stated value holds
+    /// and the request fills only what they left unstated. Refused, naming the setting and never
+    /// the value, as [`setting::request_space`] is.
+    pub fn request_space(
+        &self,
+        person: &str,
+        base: &Stack,
+        values: &[(&str, &str)],
+    ) -> Result<ikigai_core::EndpointSpace, crate::ConfigError> {
+        setting::request_space(&self.stack(person, base.clone()), values)
+    }
+
     /// The scope a host issues `person`'s face requests in: [`Preferences::space`] injected
     /// ahead of the root.
     pub fn scope(

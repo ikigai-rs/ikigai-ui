@@ -96,13 +96,13 @@ fn each_nearer_source_wins() {
         Source::Preference,
         Source::Request,
     ];
-    let values = ["reduce", "full", "reduce", "full"];
+    let values = ["compact", "spacious", "compact", "spacious"];
     let mut stack = Stack::new();
-    assert_eq!(stack.resolve("motion").unwrap().value, "auto");
-    assert_eq!(stack.resolve("motion").unwrap().source, Source::Library);
+    assert_eq!(stack.resolve("density").unwrap().value, "comfortable");
+    assert_eq!(stack.resolve("density").unwrap().source, Source::Library);
     for (source, value) in order.iter().zip(values) {
-        stack = stack.set(*source, "motion", value).unwrap();
-        let r = stack.resolve("motion").unwrap();
+        stack = stack.set(*source, "density", value).unwrap();
+        let r = stack.resolve("density").unwrap();
         assert_eq!(
             (r.value.as_str(), r.source),
             (value, *source),
@@ -110,8 +110,38 @@ fn each_nearer_source_wins() {
         );
     }
     // Setting a farther source after a nearer one changes nothing.
-    let stack = stack.set(Source::Host, "motion", "auto").unwrap();
-    assert_eq!(stack.resolve("motion").unwrap().source, Source::Request);
+    let stack = stack.set(Source::Host, "density", "cozy").unwrap();
+    assert_eq!(stack.resolve("density").unwrap().source, Source::Request);
+
+    // An accessibility setting: the same order, except that a value the person stated is
+    // theirs, and the request fills it only where they stated none (decided 2026-12-23).
+    let mut stack = Stack::new();
+    assert_eq!(stack.resolve("motion").unwrap().source, Source::Library);
+    for (source, value) in [
+        (Source::Host, "reduce"),
+        (Source::UiConfig, "full"),
+        (Source::Preference, "reduce"),
+    ] {
+        stack = stack.set(source, "motion", value).unwrap();
+        let r = stack.resolve("motion").unwrap();
+        assert_eq!(
+            (r.value.as_str(), r.source),
+            (value, source),
+            "{source:?} wins"
+        );
+    }
+    let stack = stack.set(Source::Request, "motion", "full").unwrap();
+    let r = stack.resolve("motion").unwrap();
+    assert_eq!((r.value.as_str(), r.source), ("reduce", Source::Preference));
+    // With nothing stated, the request is the nearest.
+    let r = Stack::new()
+        .set(Source::UiConfig, "motion", "reduce")
+        .unwrap()
+        .set(Source::Request, "motion", "full")
+        .unwrap()
+        .resolve("motion")
+        .unwrap();
+    assert_eq!((r.value.as_str(), r.source), ("full", Source::Request));
     // Closed values are refused, naming the setting and never echoing the value.
     let err = Stack::new()
         .set(Source::Host, "motion", "sideways")
@@ -780,7 +810,7 @@ fn meta_of_a_pinned_setting_names_no_persons_value() {
     assert_eq!(got.bytes, b"high-contrast");
 }
 
-/// Each of the five new settings has a row in the generated support matrix, saying for every
+/// Each of the four new settings has a row in the generated support matrix, saying for every
 /// target what it does with it (today: no face reads one; only the default holds).
 #[test]
 fn every_new_setting_has_a_row_in_the_support_matrix() {
@@ -888,7 +918,8 @@ fn a_refused_write_never_cuts_another_persons_cache() {
 /// A space is named by its id alone and answers cacheably, so two spaces with one id and
 /// different bases serve each other's values (said on `Stack::space` and `Preferences::space`).
 /// A host therefore injects a request's explicit values as a second, UNNAMED space ahead of the
-/// person's: a value given once is never served to a later request without it.
+/// person's: a value given once is never served to a later request without it. It never binds an
+/// accessibility setting the person stated, nor one the host pins.
 #[test]
 fn request_values_ride_an_unnamed_space_and_are_never_served_to_a_later_request() {
     let prefs = Preferences::new();
@@ -903,21 +934,32 @@ fn request_values_ride_an_unnamed_space_and_are_never_served_to_a_later_request(
     };
     let person_scope = || prefs.scope(ALICE, &base, &id).unwrap();
     let with_request = |values: &[(&str, &str)]| {
-        person_scope().with(Arc::new(setting::request_space(&base, values).unwrap()))
+        person_scope().with(Arc::new(prefs.request_space(ALICE, &base, values).unwrap()))
     };
-    // Given in the request: the request's value wins over the person's (unpinned).
+    // The person stated `spacing`: the request's value never overrides it.
     assert_eq!(
         read(with_request(&[("spacing", "normal")]), "spacing"),
-        b"normal"
+        b"wide"
     );
-    // The next request, without it, rebuilt as a host does per request: the person's value.
-    assert_eq!(read(person_scope(), "spacing"), b"wide");
+    // The same through `setting::request_space` over the person's layered stack.
+    let layered = prefs.stack(ALICE, base.clone());
+    let scope = person_scope().with(Arc::new(
+        setting::request_space(&layered, &[("spacing", "normal")]).unwrap(),
+    ));
+    assert_eq!(read(scope, "spacing"), b"wide");
+    // A setting the person did not state: the request fills it.
+    assert_eq!(
+        read(with_request(&[("motion", "reduce")]), "motion"),
+        b"reduce"
+    );
+    // The next request, without it, rebuilt as a host does per request: the default.
+    assert_eq!(read(person_scope(), "motion"), b"auto");
     // And again with it, then without: never the request's value.
     assert_eq!(
-        read(with_request(&[("spacing", "normal")]), "spacing"),
-        b"normal"
+        read(with_request(&[("motion", "reduce")]), "motion"),
+        b"reduce"
     );
-    assert_eq!(read(person_scope(), "spacing"), b"wide");
+    assert_eq!(read(person_scope(), "motion"), b"auto");
     // A pin ignores the request: the request space does not bind it.
     assert_eq!(
         read(with_request(&[("target-size", "large")]), "target-size"),
@@ -932,14 +974,14 @@ fn request_values_ride_an_unnamed_space_and_are_never_served_to_a_later_request(
     // What the docs warn of: request values put into the BASE of a named space with the same id
     // are served to a later request whose base has none. That is why they ride an unnamed space.
     let wrong = Stack::new()
-        .set(Source::Request, "motion", "reduce")
+        .set(Source::Request, "density", "compact")
         .unwrap();
     let first = prefs.scope(ALICE, &wrong, &id).unwrap();
-    assert_eq!(read(first, "motion"), b"reduce");
+    assert_eq!(read(first, "density"), b"compact");
     let later = prefs.scope(ALICE, &Stack::new(), &id).unwrap();
     assert_eq!(
-        read(later, "motion"),
-        b"reduce",
+        read(later, "density"),
+        b"compact",
         "served from the first space's entry"
     );
 }
@@ -974,4 +1016,152 @@ fn another_persons_capability_in_a_persons_scope_gets_the_base() {
     // Root acts as everyone, so it reads Alice's (the module doc says the host's root reads
     // every preference).
     assert_eq!(read(&Capability::root(), "motion"), b"reduce");
+}
+
+/// Decided 2026-12-23: for an accessibility setting, neither a host's pin nor an explicit value in
+/// the request overrides a value the person stated (a stored pair, `auto` included, or their
+/// profile's value). A request value fills such a setting only where the person stated none.
+/// Every other setting still follows the request.
+#[test]
+fn a_request_never_overrides_a_persons_accessibility_value() {
+    let id = format!("urn:demo:space:screen:person:{ALICE}");
+    // For each setting: a value to state, a different one the request gives.
+    let cases = [
+        ("motion", "reduce", "full"),
+        ("text-scale", "150", "200"),
+        ("spacing", "wide", "normal"),
+        ("target-size", "large", "standard"),
+        ("theme", "dark", "light"),
+    ];
+    for (name, _, _) in cases {
+        assert!(setting::is_accessibility(name), "{name}");
+    }
+    for (name, mine, theirs) in cases {
+        let default = setting::default_of(name).unwrap();
+        // What the person states: a stored pair, their stated default (`auto` for motion and
+        // theme), and the profile that gives this setting (no profile gives `theme`).
+        let profile = preference::PROFILES.iter().map(|(p, _)| *p).find(|p| {
+            preference::profile(p)
+                .unwrap()
+                .iter()
+                .any(|(s, _)| *s == name)
+        });
+        let mut stated = vec![
+            (format!("{name} {mine}"), mine),
+            (format!("{name} {default}"), default),
+        ];
+        if let Some(p) = profile {
+            let given = preference::profile(p)
+                .unwrap()
+                .into_iter()
+                .find(|(s, _)| *s == name)
+                .unwrap()
+                .1;
+            stated.push((format!("profile {p}"), given));
+        } else {
+            assert_eq!(name, "theme", "every new setting has a profile giving it");
+        }
+        for (body, expected) in stated {
+            let request = if expected == theirs { mine } else { theirs };
+            let prefs = Preferences::new();
+            let kernel = host(&prefs);
+            let alice = person(ALICE);
+            sink(&kernel, &alice, ALICE, &body).unwrap();
+            let layered = prefs.stack(ALICE, Stack::new());
+            assert!(layered.states(Source::Preference, name), "{body}");
+            // A `Source::Request` value in the stack.
+            let r = layered
+                .clone()
+                .set(Source::Request, name, request)
+                .unwrap()
+                .resolve(name)
+                .unwrap();
+            assert_eq!(
+                (r.value.as_str(), r.source),
+                (expected, Source::Preference),
+                "{body}: the stack"
+            );
+            // A `request_space` value, both ways a host builds it.
+            for space in [
+                prefs
+                    .request_space(ALICE, &Stack::new(), &[(name, request)])
+                    .unwrap(),
+                setting::request_space(&layered, &[(name, request)]).unwrap(),
+            ] {
+                let scope = prefs
+                    .scope(ALICE, &Stack::new(), &id)
+                    .unwrap()
+                    .with(Arc::new(space));
+                let r = req(Verb::Source, &format!("{}{name}", setting::PREFIX));
+                let got = block_on(kernel.issue_in(r, &alice, scope)).unwrap().bytes;
+                assert_eq!(got, expected.as_bytes(), "{body}: the request space");
+            }
+        }
+        // Unstated: the request fills it, in the stack and through the request space.
+        let prefs = Preferences::new();
+        let kernel = host(&prefs);
+        let alice = person(ALICE);
+        sink(
+            &kernel,
+            &alice,
+            ALICE,
+            if name == "theme" {
+                "motion reduce"
+            } else {
+                "theme dark"
+            },
+        )
+        .unwrap();
+        let layered = prefs.stack(ALICE, Stack::new());
+        assert!(!layered.states(Source::Preference, name), "{name}");
+        let r = layered
+            .set(Source::Request, name, theirs)
+            .unwrap()
+            .resolve(name)
+            .unwrap();
+        assert_eq!(
+            (r.value.as_str(), r.source),
+            (theirs, Source::Request),
+            "{name}"
+        );
+        let scope = prefs
+            .scope(ALICE, &Stack::new(), &id)
+            .unwrap()
+            .with(Arc::new(
+                prefs
+                    .request_space(ALICE, &Stack::new(), &[(name, theirs)])
+                    .unwrap(),
+            ));
+        let r = req(Verb::Source, &format!("{}{name}", setting::PREFIX));
+        let got = block_on(kernel.issue_in(r, &alice, scope)).unwrap().bytes;
+        assert_eq!(
+            got,
+            theirs.as_bytes(),
+            "{name}: unstated, the request fills it"
+        );
+    }
+
+    // `density` is no accessibility setting: the request still wins over every other source.
+    assert!(!setting::is_accessibility("density"));
+    let r = Stack::new()
+        .set(Source::Preference, "density", "compact")
+        .unwrap()
+        .set(Source::Request, "density", "spacious")
+        .unwrap()
+        .resolve("density")
+        .unwrap();
+    assert_eq!((r.value.as_str(), r.source), ("spacious", Source::Request));
+    let base = Stack::new()
+        .set(Source::Preference, "density", "compact")
+        .unwrap();
+    let prefs = Preferences::new();
+    let kernel = host(&prefs);
+    let scope = prefs.scope(ALICE, &base, &id).unwrap().with(Arc::new(
+        setting::request_space(&base, &[("density", "spacious")]).unwrap(),
+    ));
+    let r = req(Verb::Source, &format!("{}density", setting::PREFIX));
+    let got = block_on(kernel.issue_in(r, &person(ALICE), scope))
+        .unwrap()
+        .bytes;
+    assert_eq!(got, b"spacious");
 }

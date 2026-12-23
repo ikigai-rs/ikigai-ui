@@ -369,12 +369,18 @@ impl Stack {
             source: Source::Library,
             pinned: self.pinned.contains(name),
         };
+        // An accessibility setting the person stated is theirs: neither a pin nor the request
+        // overrides it (decided 2026-12-23).
         let person_holds = is_accessibility(name);
+        let person_stated = person_holds && self.states(Source::Preference, name);
         for &source in SOURCES {
             if answer.pinned
                 && source > Source::Host
                 && !(person_holds && source == Source::Preference)
             {
+                continue;
+            }
+            if person_stated && source == Source::Request {
                 continue;
             }
             if let Some(value) = self.layers.get(&source).and_then(|l| l.get(name)) {
@@ -440,14 +446,34 @@ impl Stack {
     pub fn is_pinned(&self, name: &str) -> bool {
         self.pinned.contains(name)
     }
+
+    /// Whether `source` holds a value for `name`. For [`Source::Preference`]: whether the
+    /// person stated `name`, by a stored pair (`auto` included) or the profile they chose.
+    pub fn states(&self, source: Source, name: &str) -> bool {
+        self.layers
+            .get(&source)
+            .is_some_and(|l| l.contains_key(name))
+    }
+
+    /// Whether the request may set `name` over this stack: not when the host pinned it, nor when
+    /// it is an accessibility setting ([`is_accessibility`]) the person stated.
+    pub fn yields_to_request(&self, name: &str) -> bool {
+        !self.is_pinned(name) && !(is_accessibility(name) && self.states(Source::Preference, name))
+    }
 }
 
 /// The explicit values of one request, as a space a host injects ahead of a stack's named
 /// space ([`Stack::space`], [`crate::preference::Preferences::space`]): UNNAMED, so the kernel
 /// fingerprints it afresh each time it is built and nothing computed through it is served to a
-/// request without it. A name `base` pins is not bound (a pin ignores the request), and a name
-/// that is not a setting, or a value it does not admit, is refused, naming the setting and never
-/// the value.
+/// request without it.
+///
+/// `base` is the stack the request lands on, with the person's preferences layered in
+/// ([`crate::preference::Preferences::stack`], or [`crate::preference::Preferences::request_space`],
+/// which does that for you). A name `base` pins is not bound (a pin ignores the request), nor an
+/// accessibility setting ([`is_accessibility`]) the person stated, by a pair (`auto` included)
+/// or their profile: a request value fills such a setting only where the person stated none
+/// ([`Stack::yields_to_request`]). A name that is not a setting, or a value it does not admit,
+/// is refused, naming the setting and never the value.
 pub fn request_space(
     base: &Stack,
     values: &[(&str, &str)],
@@ -465,7 +491,7 @@ pub fn request_space(
             return Err(invalid(format!("`{name}`: not one of its values")));
         }
         seen.push(*name);
-        if base.is_pinned(name) {
+        if !base.yields_to_request(name) {
             continue;
         }
         space = space.bind(
