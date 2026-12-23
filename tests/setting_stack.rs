@@ -475,12 +475,29 @@ fn a_person_sets_only_what_is_theirs_to_set() {
         );
         err
     };
-    // Not a person's to set: the setting is named, the value never is.
+    // Not a person's to set: refused without repeating any token of the body, name or value.
     for name in ["target", "viewer", "locale", "density", "not-a-setting"] {
         let err = invalid(sink(&kernel, &alice, ALICE, &format!("{name} svg")), name);
         assert!(!format!("{err:?}").contains("svg"), "{err:?}");
-        assert!(format!("{err:?}").contains(name), "{err:?}");
+        assert!(!format!("{err:?}").contains(name), "{err:?}");
     }
+    // A name and value swapped: the value in the name's place is never quoted.
+    let err = invalid(sink(&kernel, &alice, ALICE, "reduce motion"), "swapped");
+    assert!(!format!("{err:?}").contains("reduce"), "{err:?}");
+    assert!(
+        format!("{err:?}").contains("a name in the body is not a setting a person sets"),
+        "{err:?}"
+    );
+    // About a known setting: named (which control is in error), the value never.
+    let err = invalid(sink(&kernel, &alice, ALICE, "motion sideways"), "a value");
+    assert!(format!("{err:?}").contains("`motion`"), "{err:?}");
+    assert!(!format!("{err:?}").contains("sideways"), "{err:?}");
+    let err = invalid(
+        sink(&kernel, &alice, ALICE, "motion reduce\nmotion full"),
+        "twice",
+    );
+    assert!(format!("{err:?}").contains("`motion`"), "{err:?}");
+    assert!(!format!("{err:?}").contains("reduce"), "{err:?}");
     for theme in ikigai_ui::THEMES {
         sink(&kernel, &alice, ALICE, &format!("theme {theme}")).unwrap();
         assert_eq!(value(&prefs, ALICE, "theme"), *theme);

@@ -129,7 +129,10 @@ pub type Pairs = BTreeMap<String, String>;
 /// each name once and one a person sets ([`settable_names`]), each value admitted. An empty
 /// value states no preference for that name; a form field with no name (a submit button's) is
 /// no pair. A body with no pair is refused, never a clear.
-/// A refusal names the setting (or says the name is not one), never the value.
+/// A refusal never repeats a token from the body it did not know: a name that is not one a
+/// person sets is refused without quoting it (it may be a value, `reduce motion`). The two
+/// refusals about a known setting (given twice, not one of its values) name the setting, so
+/// the person is told which control is in error, and never the value.
 pub fn parse_body(content: &[u8], content_type: Option<&str>) -> Result<Pairs, Error> {
     let refuse = |detail: String| Error::InvalidArgument {
         name: "content".into(),
@@ -179,13 +182,10 @@ pub fn parse_body(content: &[u8], content_type: Option<&str>) -> Result<Pairs, E
     let mut stated = Pairs::new();
     for (n, v) in pairs {
         if !settable(&n) {
-            // Named only when it is a setting's shape; never anything else the body held.
-            let shown = if n.len() <= 32 && n.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') {
-                format!("`{n}`")
-            } else {
-                "a name".into()
-            };
-            return Err(refuse(format!("{shown} is not a setting a person sets")));
+            // Never quoted: what stands in the name's place may be a value (`reduce motion`).
+            return Err(refuse(
+                "a name in the body is not a setting a person sets".into(),
+            ));
         }
         if !seen.insert(n.clone()) {
             return Err(refuse(format!("`{n}` is given twice")));
