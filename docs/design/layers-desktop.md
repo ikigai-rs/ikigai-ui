@@ -368,13 +368,13 @@ so a person moving between the two meets the same behavior:
   writes nothing when either differs (client README:384-387); it refuses the same names the
   client refuses (agent and shell configuration names, a leading dot, `:` and the characters
   Windows forbids, a trailing dot or space, Windows device names, invisible characters; client
-  README:396-407), never replaces an existing file without asking, and writes to the downloads
+  README:393-407), never replaces an existing file without asking, and writes to the downloads
   directory by default. **A saved file is never opened or run by Desk**: there is no "Open"
   button, only "Show in folder". A file's text is entry text: memory only, never cached on
   disk (section 9).
 - **One certificate per actor.** The client makes one certificate set per actor, so a person and
   their agent are told apart by the door, stamped separately and revocable separately (client
-  README:244-249). This bears on decision 12: an agent acting for a person is an actor of its
+  README:252-257). This bears on decision 12: an agent acting for a person is an actor of its
   own.
 - **The pinned server certificate.** The client keeps the door's `server.crt` itself and accepts
   exactly that certificate (client README:258-269). Desk keeps the pinned certificate's PEM in
