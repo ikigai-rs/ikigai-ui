@@ -546,7 +546,6 @@ fn no_preference() -> Node {
 pub fn label(name: &str) -> String {
     match name {
         "motion" => "Motion",
-        "contrast" => "Contrast",
         "text-scale" => "Text scale (percent)",
         "spacing" => "Spacing",
         "target-size" => "Target size",

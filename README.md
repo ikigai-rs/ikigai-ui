@@ -305,8 +305,8 @@ A screen composes references and spaces; the face composes them away before the 
 projects.
 
 - **Settings** are names, `urn:iki:ui:setting:name:{name}` (`target`, `theme`, `locale`,
-  `density`, `viewer`, and the accessibility settings `motion`, `contrast`, `text-scale`,
-  `spacing`, `target-size`), answered by the space the screen runs in. A setting resolves in
+  `density`, `viewer`, and the accessibility settings `motion`, `text-scale`, `spacing`,
+  `target-size`; contrast is asked for through the theme, `high-contrast`), answered by the space the screen runs in. A setting resolves in
   one order, nearest last: the library's default, the host's configuration, the active
   ui-config's defaults (empty until that resource exists), the person's preference, an explicit
   value in the request; a host can pin one (`setting::Stack`). A person's preferences are ONE resource,

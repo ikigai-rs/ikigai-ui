@@ -136,27 +136,27 @@ fn every_new_setting_has_a_closed_list_and_a_default_that_is_in_it() {
 #[test]
 fn a_pinned_setting_ignores_a_preference_and_meta_reports_the_pin() {
     let stack = Stack::new()
-        .set(Source::Host, "contrast", "standard")
+        .set(Source::Host, "density", "compact")
         .unwrap()
-        .pin("contrast")
+        .pin("density")
         .unwrap()
-        .set(Source::Preference, "contrast", "more")
+        .set(Source::Preference, "density", "spacious")
         .unwrap()
-        .set(Source::Request, "contrast", "more")
+        .set(Source::Request, "density", "spacious")
         .unwrap();
-    let r = stack.resolve("contrast").unwrap();
+    let r = stack.resolve("density").unwrap();
     assert_eq!(
         (r.value.as_str(), r.source, r.pinned),
-        ("standard", Source::Host, true)
+        ("compact", Source::Host, true)
     );
     let kernel = host(&Preferences::new());
     let scope = stack.scope("urn:demo:space:screen").unwrap();
     assert_eq!(
-        setting_in(&kernel, scope.clone(), "contrast", Verb::Source).bytes,
-        b"standard"
+        setting_in(&kernel, scope.clone(), "density", Verb::Source).bytes,
+        b"compact"
     );
-    let meta = String::from_utf8(setting_in(&kernel, scope.clone(), "contrast", Verb::Meta).bytes)
-        .unwrap();
+    let meta =
+        String::from_utf8(setting_in(&kernel, scope.clone(), "density", Verb::Meta).bytes).unwrap();
     assert!(meta.contains("Pinned"), "{meta}");
     let meta = String::from_utf8(setting_in(&kernel, scope, "motion", Verb::Meta).bytes).unwrap();
     assert!(!meta.contains("Pinned"), "{meta}");
@@ -354,7 +354,6 @@ fn the_preferences_screen_is_generated_from_the_settings_contracts() {
         choices.iter().map(|c| label(c)).collect::<Vec<_>>(),
         [
             "Motion",
-            "Contrast",
             "Text scale (percent)",
             "Spacing",
             "Target size",
@@ -624,8 +623,8 @@ fn a_pin_holds_against_a_profile_and_the_ui_config() {
     let s = prefs.stack(ALICE, base.clone());
     assert_eq!(s.resolve("text-scale").unwrap().value, "100");
     assert_eq!(
-        s.resolve("contrast").unwrap().value,
-        "more",
+        s.resolve("spacing").unwrap().value,
+        "wide",
         "unpinned: the profile"
     );
     let ui = base.set(Source::UiConfig, "motion", "reduce").unwrap();
@@ -662,4 +661,25 @@ fn every_new_setting_has_a_row_in_the_support_matrix() {
         assert!(json["html"]["settings"][name].is_string(), "{name}");
         assert!(json["gpui"]["settings"][name].is_string(), "{name}");
     }
+}
+
+/// Contrast is asked for through the theme (`high-contrast`), never a setting of its own
+/// (decided 2026-12-23): no stack, preference or profile names it.
+#[test]
+fn contrast_is_no_setting_and_is_asked_for_through_the_theme() {
+    assert!(!setting::is_setting("contrast"));
+    assert!(!preference::settable("contrast"));
+    assert!(Stack::new().set(Source::Host, "contrast", "more").is_err());
+    assert!(preference::parse_body(b"contrast more", None).is_err());
+    for (name, text) in preference::PROFILES {
+        assert!(!text.contains("contrast"), "{name}");
+    }
+    assert!(ikigai_ui::THEMES.contains(&"high-contrast"));
+    let stated = preference::parse_body(b"theme high-contrast", None).unwrap();
+    assert_eq!(
+        stated.get("theme").map(String::as_str),
+        Some("high-contrast")
+    );
+    let kernel = host(&Preferences::new());
+    assert!(common::source(&kernel, &format!("{}contrast", setting::PREFIX)).is_err());
 }

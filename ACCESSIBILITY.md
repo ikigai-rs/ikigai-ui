@@ -287,12 +287,13 @@ A person sets these on a preferences screen generated from the settings' own con
 (`ikigai_ui::preference::screen`), mounted on the demo host at `/page/preferences` for its one
 fixed person. Each setting is stored and resolved through the setting stack, but no face reads
 one yet: only each setting's default holds. The generated support matrix (`urn:iki:ui:support`,
-"Accessibility settings") says the same per target.
+"Accessibility settings") says the same per target. Contrast is no setting of its own: it is
+asked for through the theme (`high-contrast`), which `prefers-contrast: more` selects under
+`auto`.
 
 | Setting | Values (default first) | HTML | GPUI | Evidence |
 |---|---|---|---|---|
 | `motion` | `auto`, `reduce`, `full` | Blocked: no face reads it; only the default (`auto`) holds, which follows `prefers-reduced-motion` | Blocked: no face reads it; only the default holds | `tests/setting_stack.rs` (`every_new_setting_has_a_row_in_the_support_matrix`), `assets/tokens.template.css` |
-| `contrast` | `auto`, `more`, `standard` | Blocked: no face reads it; only the default (`auto`) holds, which follows `prefers-contrast` | Blocked: no face reads it; only the default holds | the same |
 | `text-scale` | `100`, `125`, `150`, `200` | Blocked: no face reads it; only the default holds | Blocked: no face reads it; only the default holds | the same |
 | `spacing` | `normal`, `wide` | Blocked: no face reads it; only the default holds | Blocked: no face reads it; only the default holds | the same |
 | `target-size` | `standard`, `large` | Blocked: no face reads it; only the default holds | Blocked: no face reads it; only the default holds | the same |

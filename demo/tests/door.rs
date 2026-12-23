@@ -870,7 +870,6 @@ async fn the_preferences_page_saves_announces_and_shows_a_change() {
     );
     for label in [
         "Motion",
-        "Contrast",
         "Text scale (percent)",
         "Spacing",
         "Target size",

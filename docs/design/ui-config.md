@@ -20,7 +20,7 @@ where wanted.
 |---|---|---|
 | Screens | Outline, s-expression and Lisp screens compile to the model (`src/lib.rs:29-32`). Forms come from a resource's contract (`src/form.rs:4-7`). Generated views read its contract, data and shapes (`src/view.rs:11-18`). Lenses render query results with named templates (`src/lens.rs:1-2`). | Nothing names the set of screens a host presents. |
 | Directory | `urn:iki:ui:dir:{path}` replaces a shipped artifact per name (`src/lib.rs:49-53`). | It cannot add a name (`src/lib.rs:61-62`). |
-| Settings | A host-built screen space answers `urn:iki:ui:setting:name:{name}` ahead of root defaults for `target`, `theme`, `locale`, `density`, `viewer` and the accessibility settings `motion`, `contrast`, `text-scale`, `spacing`, `target-size` (`src/setting.rs:1-12`, `src/setting.rs:40-61`). | The order of section 2 is implemented (`setting::Stack`, `src/setting.rs:278`), with the ui-config's place in it still empty, and a host can pin a setting. A person's preferences are one resource, `urn:iki:ui:preference:person:{p}`, its pairs in the body (`src/preference.rs:37`, `src/preference.rs:290`). The demo host binds it and its preferences screen (`/page/preferences`), but no host injects a stack into its faces yet, and no face reads an accessibility setting: only their defaults hold. |
+| Settings | A host-built screen space answers `urn:iki:ui:setting:name:{name}` ahead of root defaults for `target`, `theme`, `locale`, `density`, `viewer` and the accessibility settings `motion`, `text-scale`, `spacing`, `target-size`, contrast being asked for through the theme (`high-contrast`) (`src/setting.rs:1-13`, `src/setting.rs:40-63`). | The order of section 2 is implemented (`setting::Stack`, `src/setting.rs:278`), with the ui-config's place in it still empty, and a host can pin a setting. A person's preferences are one resource, `urn:iki:ui:preference:person:{p}`, its pairs in the body (`src/preference.rs:37`, `src/preference.rs:290`). The demo host binds it and its preferences screen (`/page/preferences`), but no host injects a stack into its faces yet, and no face reads an accessibility setting: only their defaults hold. |
 | Workspace | Panes saved per person (`src/workspace.rs:1-8`) and a composed `addable` list (`src/workspace.rs:2824-2831`). | It is one person's layout, not what a host ships. |
 | Slots | Designed (a visual space with named slots and contributions under the narrower of two capabilities). | Not built. |
 | Trust | None in this crate for supplied configs. | Signed artifacts were "later". |
@@ -127,15 +127,18 @@ caller must hold, or a condition on a resource.
 
 ## 7. Accessibility
 
-- Needs that are VALUES (text scale, spacing, contrast, motion, target size,
-  verbosity, timing) are settings, gathered into profiles, honored by every
-  ui-config through the setting stack.
+- Needs that are VALUES (text scale, spacing, motion, target size, verbosity,
+  timing) are settings, gathered into profiles, honored by every ui-config
+  through the setting stack. Contrast is asked for through the theme
+  (`high-contrast`; decided 2026-12-23: ikigai-ui PR 119, decision 3), not a
+  setting of its own.
 - Needs that change STRUCTURE (a simplified arrangement, a focus arrangement, a
   linear one) are alternate ui-configs a host ships beside its default.
 - A person's profile belongs to them. It is readable and writable only by them,
   never written to a log, and never required in order to use a host.
-- On the HTML face, the browser's stated preferences (reduced motion, contrast,
-  forced colors, color scheme) give the defaults of the matching settings.
+- On the HTML face, the browser's stated preferences (reduced motion, forced
+  colors, color scheme) give the defaults of the matching settings, and
+  `prefers-contrast: more` selects the high-contrast theme under `auto`.
 - Each profile is a column in the support matrix, with Pass, Fail or Blocked and
   its evidence.
 - The native (GPUI) face exposes no accessibility tree today

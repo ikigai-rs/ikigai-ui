@@ -1,7 +1,8 @@
 //! Settings as resources (ledger #3361): a screen's target, theme, locale, density and viewer,
-//! and the accessibility settings of [`ACCESS`] (ledger #5203: motion, contrast, text-scale,
-//! spacing, target-size, each a closed list), are names, `urn:iki:ui:setting:name:{name}`,
-//! answered by the SPACE the screen runs in, never passed to a face as an argument.
+//! and the accessibility settings of [`ACCESS`] (ledger #5203: motion, text-scale, spacing,
+//! target-size, each a closed list; contrast is asked for through the theme, `high-contrast`),
+//! are names, `urn:iki:ui:setting:name:{name}`, answered by the SPACE the screen runs in, never
+//! passed to a face as an argument.
 //!
 //! [`crate::space`] answers every setting ([`all_names`]) with its default ([`DEFAULTS`],
 //! [`ACCESS`]), from the root. A host that runs a screen in another binding builds a SCREEN SPACE ([`screen_space`],
@@ -50,11 +51,11 @@ pub const DEFAULTS: [(&str, &str); 5] = [
 ];
 /// The accessibility settings (ledger #5203): each name, its default (today's behavior) and its
 /// closed list of values. `auto` defers to what the face already follows: on the HTML face the
-/// browser's stated preferences (`prefers-reduced-motion`, `prefers-contrast`), through the
-/// token stylesheet's media queries.
+/// browser's stated preference (`prefers-reduced-motion`), through the token stylesheet's media
+/// queries. Contrast is not among them: it is asked for through the theme (`high-contrast`),
+/// which `prefers-contrast: more` already selects under `auto`.
 pub const ACCESS: &[(&str, &str, &[&str])] = &[
     ("motion", "auto", &["auto", "reduce", "full"]),
-    ("contrast", "auto", &["auto", "more", "standard"]),
     ("text-scale", "100", &["100", "125", "150", "200"]),
     ("spacing", "normal", &["normal", "wide"]),
     ("target-size", "standard", &["standard", "large"]),
@@ -201,7 +202,7 @@ pub(crate) fn default_endpoint() -> FnEndpoint {
             .title("A UI setting's default")
             .summary(
                 "A setting a screen runs under (target, theme, locale, density, viewer, motion, \
-                 contrast, text-scale, spacing, target-size), its default as text. A host's \
+                 text-scale, spacing, target-size), its default as text. A host's \
                  screen space, injected ahead of the root, answers the names it binds instead.",
             )
             .verb(Verb::Source)

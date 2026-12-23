@@ -489,15 +489,14 @@ struct Support<'a> {
 }
 
 /// What `target` does with accessibility setting `name` today. No face reads any of them yet:
-/// only each setting's default holds. On the html face the default of `motion` and `contrast`
-/// (`auto`) is the browser's stated preference, which the token stylesheet's media queries
-/// follow (`prefers-reduced-motion`, `prefers-contrast`); a person's other value is stored and
-/// resolved but not drawn.
+/// only each setting's default holds. On the html face the default of `motion` (`auto`) is the
+/// browser's stated preference, which the token stylesheet's media queries follow
+/// (`prefers-reduced-motion`); a person's other value is stored and resolved but not drawn.
+/// Contrast is no setting of its own: it is asked for through the theme (`high-contrast`).
 pub fn setting_support(target: &str, name: &str) -> String {
     let default = crate::setting::default_of(name).unwrap_or_default();
     match (target, name) {
         ("html", "motion") => "Not read: only the default (auto) holds, which follows the browser's prefers-reduced-motion".into(),
-        ("html", "contrast") => "Not read: only the default (auto) holds, which follows the browser's prefers-contrast".into(),
         _ => format!("Not read: only the default ({default}) holds"),
     }
 }
