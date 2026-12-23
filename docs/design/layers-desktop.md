@@ -12,7 +12,13 @@ main output.
 How citations read:
 
 - `README:N` is the ikigai-layers 0.13.0 README, the release `apps/reader/Cargo.toml:26`
-  depends on, as published on crates.io.
+  depends on, as published on crates.io. `README 0.14.1:N` is the ikigai-layers README on its
+  `main` branch, version 0.14.1 (`Cargo.toml`), read on 2026-12-23. Where the two differ, Desk
+  targets 0.14.1 and section 7.1 says how it reads an older host.
+- `client README:N` is ikigai-layers-client's README on its `main` branch, and `client
+  onboard.py:N` is its `src/ikigai_layers_client/onboard.py`. `gonk onboard.rs:N` is
+  ikigai-gonk's `src/onboard.rs` on its `main` branch. All three are public and were read on
+  2026-12-23.
 - `README.md:N` is this repository's README.
 - `ikigai-secret README:N` is ikigai-secret 0.6.0's README. `ikigai-quic` citations are
   ikigai-quic 0.8.1.
@@ -21,7 +27,13 @@ How citations read:
 - "ui-config" is `docs/design/ui-config.md` in this repository.
 
 The working name in this document is **Desk** (`ikigai-desk`), and the application's own names
-use the prefix `urn:iki:desk:`. Both are decision 2.
+use the prefix `urn:iki:desk:`. Both are still a decision (decision 2): the name is a working
+name only.
+
+Only merged work in this repository is described as built. Anything that exists only in an
+open pull request (ikigai-ui PR 119's accessibility-preferences design, PR 120's setting
+stack) or is an open decision of ikigai-runtime PR 32's trust-set design is named as such and
+is never assumed here.
 
 ## 0. The problem
 
@@ -277,20 +289,47 @@ channel of their own.
 | Step | Gate | Absent before it |
 |---|---|---|
 | 1. Steps 1-5 of 4.1 | identity exists | — |
-| 2. Enter the invite id and the pairing code (a form Desk draws; the code field is a password field) | both match their patterns | any lobby request |
+| 2. Enter the invite id and the pairing code (a form on Desk's trusted path; the code field is masked, `autocomplete=off`, and allows paste, section 10) | both match their patterns | any lobby request |
 | 3. Send the enrollment request | the lobby accepted an `onb:EnrollmentRequest` with `onb:invite`, `onb:certificate`, `onb:fingerprint`, `onb:proof` (`enroll.shapes.ttl:14-22`) | the code is cleared from memory now, whether or not the send succeeded |
-| 4. Wait for the operator | `urn:layers:me` answers a participant principal, or the grants layer holds an entitlement for this fingerprint (README:393) | every layer screen; the window says "Waiting for {host label}'s operator to let you in" and offers "Check now" |
-| 5. Done | the grant names at least one layer | — |
+| 4. Wait for the operator | the grants layer holds a **current** entitlement for this fingerprint that grants at least one layer capability (the approval rule below) | every layer screen; the window says "Waiting for {host label}'s operator to let you in" and offers "Check now" |
+| 5. Done | the next connection's grant names at least one layer | — |
 
-`onb:proof` is "the controller's to check" (`onboard/layers/enroll.toml:8`), and the README does
-not say how it is built from the pairing code. Desk must compute it the way gonk's controller
-checks it. Until that construction is written down, Desk cannot implement this flow
-(decision 9).
+**The proof is written down and built.** gonk's controller checks `onb:proof` as lowercase hex
+`HMAC-SHA256(key = the pairing code's UTF-8 bytes, message = the fingerprint's ASCII)`, compared
+in constant time (gonk `onboard.rs:39-43` in the module doc; `pub fn proof`, `onboard.rs:880-899`,
+whose doctest is RFC 4231 test case 2; `proof_holds`, `onboard.rs:901-911`). ikigai-layers-client
+posts the same proof (client README:36-41). Desk computes exactly this. So the proof is **bound
+to the fingerprint**: a captured proof is useless for any other certificate, and the code never
+leaves the machine. gonk keeps the code itself in its keystore and deletes it when the invite is
+used (`onboard.rs:39-43`), so the code is single use.
 
-Step 4 does not poll. Before it is entitled, the certificate can `say` on the lobby and nothing
-else (README:377-379), so it cannot follow a feed that would wake it. Desk checks once at
-start, at each reconnect, and when the person presses "Check now". This is a real gap; see
-section 13.
+**The approval rule**, as the client applies it (client README:56-59): read **every page** of the
+grants layer's `onb:Entitlement` entries (client `onboard.py:145`), honor `ik:supersedes` (the
+newest verified entitlement for the fingerprint, which supersedes the one before it, is current),
+ignore an expired one (`onb:expires` passed), and treat a current revocation (an entitlement with
+no `onb:layerGrant`) or one that grants only gonk access as **refused**, never as approved. Desk
+applies the same rule and shows a refusal as "{host label}'s operator did not let this
+certificate in." The door still enforces every capability; the rule only decides what Desk shows.
+
+**How Desk learns the grants layer's name.** The descriptor does not publish it (it carries
+`door`, `server_cert`, `join` and `public_layers`, client README:153-162). gonk's controller
+defaults to `grants` and the lobby to `enroll`, and an operator may rename either
+(`onboard.rs:12-13`, the `lobby=` and `grants=` words). The client hard-codes `grants`
+(`onboard.py:145`). Desk uses `enroll` and `grants` by default and offers both as optional
+fields in step 2, labeled "Only if your operator gave you other names". Every entitlement gonk
+grants carries `read` on the grants layer, so an approved node can always read its own
+(`onboard.rs:64-65`).
+
+**Waiting.** Before approval the certificate can `say` on the lobby and read nothing
+(README:377-379), so it cannot follow a feed that would wake it, and a read of the grants layer
+is refused (the client treats that as "pending", `onboard.py:148`). The client polls, backing off
+from 5 s to 300 s for up to a day (client README:49-52; `onboard.py:228`). Whether Desk polls the
+same way, or checks only at start, at reconnect and on "Check now", is decision 9. The
+recommendation is to poll as the client does while the window is open, because the person is
+otherwise left to guess when to press a button. gonk reads trusted certificates at start, so an
+approved certificate may need gonk restarted before it is accepted (`onboard.rs:56-58`); Desk says
+"Approved; {host label} may take a few minutes to let you in" if the first connection after
+approval is refused.
 
 ### 4.3 Joining a public feed through open join
 
@@ -499,12 +538,14 @@ issues or accepts these other values that a holder could present:
   `127.0.0.1`. It lasts while Desk runs and ends when Desk quits. It is accepted only on the
   loopback listener, only with `Host: 127.0.0.1:{port}`, which stops DNS rebinding, and a write
   needs an `Origin` that matches. It is never logged.
-- **An invite's pairing code** (accepted, not issued). It authorizes enrolling one certificate
-  under one invite. It cannot be bound because it is how a host that does not yet know the key
-  learns to trust it. Limits: the controller's (single use, its expiry). Desk holds it in memory
-  for one request, sends only `onb:proof`, never writes it to disk and never logs it. Whether
-  the proof binds the code to the fingerprint, so that a captured proof is useless for another
-  certificate, is the open question in decision 9.
+- **An invite's pairing code** (accepted, never sent). The code itself never leaves Desk. What
+  Desk presents is `onb:proof = HMAC-SHA256(code, fingerprint)` (section 4.2; gonk
+  `onboard.rs:880-899`), which **is bound to the certificate's fingerprint**: it authorizes
+  enrolling only the certificate whose fingerprint it was computed over, and that certificate is
+  then proved by its key at the handshake. A captured proof cannot enroll another certificate.
+  Limits: the controller's (the code is deleted when the invite is used, `onboard.rs:39-43`; the
+  operator's approval is still required). Desk holds the code in memory for one request, never
+  writes it to disk, never logs it, and clears it after the send.
 - **Not credentials:** `idempotency-key` is a dedup token that grants nothing (README:697-714).
   The feed epoch is public (README:1276-1277). Invite ids, entry ids and receipt ids grant
   nothing without the certificate.
@@ -753,7 +794,7 @@ Nothing is cached on disk except the atoms marked "stored" in section 2.2.
 6. **The first build's scope.** Recommendation, small enough to finish and test well:
    1. Identity per host in the keystore (macOS Keychain; age-file with a passphrase elsewhere).
    2. Add a host from its descriptor, pinning its server certificate; a QUIC door.
-   3. Open join to public feeds (4.3), and enrollment by invite (4.2) once decision 9 is settled.
+   3. Open join to public feeds (4.3), and enrollment by invite (4.2) with the built proof.
    4. Read `feed` and `talk` layers, paged; one entry; unread counts.
    5. Write to `talk` with a form from shapes, pre-checked, with drafts in memory only.
    6. Live updates with one wait per host; HTML face focus kept; native face reload deferred
@@ -769,10 +810,10 @@ Nothing is cached on disk except the atoms marked "stored" in section 2.2.
    and P-384 only (ikigai-quic 0.8.1 `src/lib.rs:94-100`), and whether its client accepts an
    Ed25519 certificate is unchecked. Recommendation: **P-256**, the door's default, and the only curve
    Apple's Secure Enclave holds (a platform fact, not one from a file here). Check with a QUIC test before the first build.
-9. **The invite proof.** `onb:proof` is the controller's to check (`enroll.toml:8`), and its
-   construction is not written in the layers README. Recommendation: **ask gonk to document it
-   as HMAC-SHA256(pairing code, fingerprint)**, or whatever it is. Desk implements it only from
-   that document. If the proof is not bound to the fingerprint, say so in `## Tokens`.
+9. **Does enrollment poll?** Options: (a) poll the grants layer as ikigai-layers-client does,
+   5 s backing off to 300 s, while the window is open (client README:49-52); (b) check only at
+   start, at reconnect and on "Check now". Recommendation: **(a)**, stopping after a day as the
+   client does and keeping "Check now". The cost is one small read per interval to one host.
 10. **Keystores on Linux and Windows.** Recommendation: **age-file with a passphrase for the
     first build**, and ask ikigai-secret for Secret Service and Windows Credential Manager (or
     DPAPI) stores (ikigai-secret README:598-599). Desk should not write its own.
