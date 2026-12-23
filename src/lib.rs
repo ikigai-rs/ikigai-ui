@@ -127,6 +127,7 @@ pub mod map;
 pub mod meter;
 pub mod model;
 pub mod palette;
+pub mod preference;
 pub mod reference;
 pub mod region;
 pub mod scene;
@@ -925,6 +926,10 @@ fn space_holding(renders: html::Renders) -> EndpointSpace {
         .bind(
             template(&format!("{}{{name}}", setting::PREFIX)),
             setting::default_endpoint(),
+        )
+        .bind(
+            template(&format!("{}{{profile}}", preference::PROFILE)),
+            preference::profile_endpoint(),
         )
         .bind(
             template(&format!("{}{{name}}", model::STRUCTURE_PREFIX)),

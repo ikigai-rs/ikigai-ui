@@ -178,8 +178,7 @@ pub async fn narrow<'a>(
         (Some(a), Some(b)) => Some(a.into_iter().filter(|s| b.contains(s)).collect()),
     };
     // The screen's settings, and the context it was issued in (ledger #3943), pass inside.
-    let settings = crate::setting::NAMES
-        .iter()
+    let settings = crate::setting::all_names()
         .map(|n| Iri::parse(format!("{}{n}", crate::setting::PREFIX)).expect("a setting's IRI"))
         .chain(std::iter::once(
             Iri::parse(crate::context::IN_FORCE).expect("the context's IRI"),

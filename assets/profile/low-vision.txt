@@ -1,0 +1,4 @@
+text-scale 150
+contrast more
+spacing wide
+target-size large

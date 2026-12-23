@@ -253,6 +253,16 @@ WebKit 27.2 and Node 24.
 | Switch access | Blocked | No switch-access software has been used on either face. |
 | Braille display | Blocked | No braille display has been used on either face. |
 
+## Settings for needs that are values (ledger #5203)
+
+| Setting | Values (default first) | HTML | GPUI | Evidence |
+|---|---|---|---|---|
+| `motion` | `auto`, `reduce`, `full` | Pass (default follows `prefers-reduced-motion`) | Blocked (no accessibility tree) | `tests/setting_stack.rs`, `assets/tokens.template.css` |
+| `contrast` | `auto`, `more`, `standard` | Pass (default follows `prefers-contrast`) | Blocked (no accessibility tree) | `tests/setting_stack.rs`, `assets/tokens.template.css` |
+| `text-scale` | `100`, `125`, `150`, `200` | Blocked (resolved and served; no face reads it yet) | Blocked | `tests/setting_stack.rs` |
+| `spacing` | `normal`, `wide` | Blocked (resolved and served; no face reads it yet) | Blocked | `tests/setting_stack.rs` |
+| `target-size` | `standard`, `large` | Blocked (resolved and served; no face reads it yet) | Blocked | `tests/setting_stack.rs` |
+
 ## Known limitations
 
 - **A page that fixes its theme.** On a page composed over the shell whose binding writes

@@ -20,7 +20,7 @@ where wanted.
 |---|---|---|
 | Screens | Outline, s-expression and Lisp screens compile to the model (`src/lib.rs:29-32`). Forms come from a resource's contract (`src/form.rs:4-7`). Generated views read its contract, data and shapes (`src/view.rs:11-18`). Lenses render query results with named templates (`src/lens.rs:1-2`). | Nothing names the set of screens a host presents. |
 | Directory | `urn:iki:ui:dir:{path}` replaces a shipped artifact per name (`src/lib.rs:49-53`). | It cannot add a name (`src/lib.rs:61-62`). |
-| Settings | A host-built screen space answers `urn:iki:ui:setting:name:{target,theme,locale,density,viewer}` ahead of root defaults (`src/setting.rs:1-11`, `src/setting.rs:28-40`). | The full order in section 2 is not defined. A person's preference has no name. |
+| Settings | A host-built screen space answers `urn:iki:ui:setting:name:{target,theme,locale,density,viewer}` ahead of root defaults (`src/setting.rs:1-11`, `src/setting.rs:28-40`). | The order of section 2 is implemented (`setting::Stack`, `src/setting.rs`), with the ui-config's place in it still empty; a person's preference is named `urn:iki:ui:preference:person:{p}:name:{setting}` (`src/preference.rs`). |
 | Workspace | Panes saved per person (`src/workspace.rs:1-8`) and a composed `addable` list (`src/workspace.rs:2824-2831`). | It is one person's layout, not what a host ships. |
 | Slots | Designed (a visual space with named slots and contributions under the narrower of two capabilities). | Not built. |
 | Trust | None in this crate for supplied configs. | Signed artifacts were "later". |

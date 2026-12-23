@@ -38,10 +38,63 @@ pub const DEFAULTS: [(&str, &str); 5] = [
     ("density", "comfortable"),
     ("viewer", "anonymous"),
 ];
+/// The accessibility settings (ledger #5203): each name, its default (today's behavior) and its
+/// closed list of values. `auto` defers to what the face already follows: on the HTML face the
+/// browser's stated preferences (`prefers-reduced-motion`, `prefers-contrast`), through the
+/// token stylesheet's media queries.
+pub const ACCESS: [(&str, &str, &[&str]); 5] = [
+    ("motion", "auto", &["auto", "reduce", "full"]),
+    ("contrast", "auto", &["auto", "more", "standard"]),
+    ("text-scale", "100", &["100", "125", "150", "200"]),
+    ("spacing", "normal", &["normal", "wide"]),
+    ("target-size", "standard", &["standard", "large"]),
+];
+/// The stack's sources, in order, nearest last ([`Stack`]).
+pub const SOURCES: [Source; 5] = [
+    Source::Library,
+    Source::Host,
+    Source::Config,
+    Source::Preference,
+    Source::Request,
+];
 /// The longest setting value, in bytes.
 pub const MAX_VALUE: usize = 256;
 /// What a setting is served as.
 pub const MEDIA_TYPE: &str = "text/plain; charset=utf-8";
+
+/// Every setting name: [`NAMES`], then [`ACCESS`]'s.
+pub fn all_names() -> impl Iterator<Item = &'static str> {
+    NAMES.into_iter().chain(ACCESS.iter().map(|(n, _, _)| *n))
+}
+
+/// Whether `name` is a setting.
+pub fn is_setting(name: &str) -> bool {
+    all_names().any(|n| n == name)
+}
+
+/// The library's default for setting `name`.
+pub fn default_of(name: &str) -> Option<&'static str> {
+    DEFAULTS
+        .iter()
+        .map(|(n, v)| (*n, *v))
+        .chain(ACCESS.iter().map(|(n, v, _)| (*n, *v)))
+        .find(|(n, _)| *n == name)
+        .map(|(_, v)| v)
+}
+
+/// The closed list of values for setting `name`, if it has one (the [`ACCESS`] settings).
+pub fn values_of(name: &str) -> Option<&'static [&'static str]> {
+    ACCESS
+        .iter()
+        .find(|(n, _, _)| *n == name)
+        .map(|(_, _, v)| *v)
+}
+
+/// Whether `value` is a value of setting `name`: a setting value, and one of its closed list
+/// when it has one.
+pub fn admits(name: &str, value: &str) -> bool {
+    value_ok(value) && values_of(name).is_none_or(|values| values.contains(&value))
+}
 
 fn invalid(detail: impl Into<String>) -> crate::ConfigError {
     crate::ConfigError(detail.into())
@@ -77,16 +130,16 @@ pub fn screen_space(
     let mut space = EndpointSpace::new().named(id);
     let mut seen = Vec::new();
     for (name, value) in settings {
-        if !NAMES.contains(name) {
+        if !is_setting(name) {
             return Err(invalid(format!(
                 "`{name}` is not a setting ({})",
-                NAMES.join(", ")
+                all_names().collect::<Vec<_>>().join(", ")
             )));
         }
         if seen.contains(name) {
             return Err(invalid(format!("`{name}` is set twice")));
         }
-        if !value_ok(value) {
+        if !admits(name, value) {
             return Err(invalid(format!("`{name}`: not a setting value")));
         }
         seen.push(*name);
@@ -128,18 +181,15 @@ pub async fn read(inv: &Invocation<'_>, name: &str) -> Result<String, Error> {
 pub(crate) fn default_endpoint() -> FnEndpoint {
     FnEndpoint::new("ui-setting-name", |inv: &Invocation<'_>| {
         let name = inv.bindings.get("name").unwrap_or_default();
-        let (_, value) = DEFAULTS
-            .iter()
-            .find(|(n, _)| *n == name)
-            .ok_or_else(|| Error::NotFound(format!("{PREFIX}{name}: not a setting")))?;
+        let value = default_of(name).ok_or_else(|| Error::NotFound(format!("{PREFIX}{name}: not a setting")))?;
         Ok(Representation::new(ReprType::new(MEDIA_TYPE), value.as_bytes().to_vec()).cacheable())
     })
     .with_description(
         Description::new("ui-setting-name")
             .title("A UI setting's default")
             .summary(
-                "A setting a screen runs under (target, theme, locale, density, viewer), its \
-                 default as text. A host's screen space, injected ahead of the root, answers \
+                "A setting a screen runs under (target, theme, locale, density, viewer, motion, \
+                 contrast, text-scale, spacing, target-size), its default as text. A host's screen space, injected ahead of the root, answers \
                  the names it binds instead.",
             )
             .verb(Verb::Source)
@@ -149,8 +199,227 @@ pub(crate) fn default_endpoint() -> FnEndpoint {
                     .summary("the setting")
                     .class(crate::XSD_STRING)
                     .binding()
-                    .one_of(NAMES),
+                    .one_of(all_names()),
             )
+            .output(MEDIA_TYPE),
+    )
+}
+
+// --- the setting stack (ledger #5203, design `docs/design/ui-config.md`, section 2) --------
+
+/// Where a setting's value came from: the stack's sources, farthest first. The last one present
+/// wins, unless the host pinned the setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Source {
+    /// The library's default ([`default_of`]).
+    Library,
+    /// The host's configuration.
+    Host,
+    /// The active ui-config's defaults. Empty until the ui-config resource exists: the place is
+    /// kept so it lands between the host and the person.
+    Config,
+    /// The person's own preference (`urn:iki:ui:preference:person:{p}:name:{setting}`), or the
+    /// value of the profile they chose, which a preference for one setting beats.
+    Preference,
+    /// An explicit value in the request.
+    Request,
+}
+
+impl Source {
+    /// The source's word, as Meta states it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Source::Library => "library",
+            Source::Host => "host",
+            Source::Config => "config",
+            Source::Preference => "preference",
+            Source::Request => "request",
+        }
+    }
+}
+
+/// One setting's answer from a [`Stack`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    /// The value.
+    pub value: String,
+    /// The source it came from.
+    pub source: Source,
+    /// Whether the host pinned it, so every source after the host's was ignored.
+    pub pinned: bool,
+}
+
+/// The setting stack a host builds for one request and injects as a screen space ([`Stack::space`],
+/// [`Stack::scope`]), as it does a [`screen_space`].
+///
+/// A setting resolves in one order, nearest last: the library's default, the host's
+/// configuration, the active ui-config's defaults, the person's preference (a profile's values
+/// first, then single preferences over them), an explicit value in the request. The last one
+/// present wins. A setting the host pins keeps the host's value (or the library's, if the host
+/// set none) and ignores every later source; its Meta says it is pinned.
+///
+/// The stack holds values, never names of who set them: a person's preference is resolved into
+/// it by the host, and nothing here writes a value to a log line or an error message.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Stack {
+    layers: std::collections::BTreeMap<Source, std::collections::BTreeMap<String, String>>,
+    pinned: std::collections::BTreeSet<String>,
+}
+
+impl Stack {
+    /// The empty stack: every setting is the library's default.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set `name` to `value` at `source`, replacing what that source said before. A name that is
+    /// not a setting, or a value the setting does not admit, is refused, naming the setting and
+    /// never echoing the value. [`Source::Library`] is fixed and refused.
+    pub fn set(
+        mut self,
+        source: Source,
+        name: &str,
+        value: &str,
+    ) -> Result<Self, crate::ConfigError> {
+        if source == Source::Library {
+            return Err(invalid("the library's defaults are fixed"));
+        }
+        if !is_setting(name) {
+            return Err(invalid(format!("`{name}` is not a setting")));
+        }
+        if !admits(name, value) {
+            return Err(invalid(format!("`{name}`: not one of its values")));
+        }
+        self.layers
+            .entry(source)
+            .or_default()
+            .insert(name.to_string(), value.to_string());
+        Ok(self)
+    }
+
+    /// Set each `(name, value)` of `settings` at `source` ([`Stack::set`]).
+    pub fn set_all(
+        self,
+        source: Source,
+        settings: &[(&str, &str)],
+    ) -> Result<Self, crate::ConfigError> {
+        settings
+            .iter()
+            .try_fold(self, |stack, (n, v)| stack.set(source, n, v))
+    }
+
+    /// The host pins `name`: every source after the host's is ignored for it.
+    pub fn pin(mut self, name: &str) -> Result<Self, crate::ConfigError> {
+        if !is_setting(name) {
+            return Err(invalid(format!("`{name}` is not a setting")));
+        }
+        self.pinned.insert(name.to_string());
+        Ok(self)
+    }
+
+    /// Setting `name`'s answer, or `None` when it is not a setting.
+    pub fn resolve(&self, name: &str) -> Option<Resolved> {
+        let mut answer = Resolved {
+            value: default_of(name)?.to_string(),
+            source: Source::Library,
+            pinned: self.pinned.contains(name),
+        };
+        for source in SOURCES {
+            if answer.pinned && source > Source::Host {
+                break;
+            }
+            if let Some(value) = self.layers.get(&source).and_then(|l| l.get(name)) {
+                answer.value = value.clone();
+                answer.source = source;
+            }
+        }
+        Some(answer)
+    }
+
+    /// Every setting's answer, in [`all_names`]' order.
+    pub fn resolved(&self) -> Vec<(&'static str, Resolved)> {
+        all_names()
+            .map(|n| (n, self.resolve(n).expect("a setting")))
+            .collect()
+    }
+
+    /// The screen space for this stack: a space named `{id}:stack:{hash}`, binding every setting
+    /// at `urn:iki:ui:setting:name:{name}` to its answer. The name carries a hash of the answers,
+    /// so a changed stack (a preference written) is a new name and its screens a new cache
+    /// entry: an open page that asks again is answered afresh. A host gives each person their own
+    /// `id` (`…:person:{p}`), so two people's screens never share an entry. Each setting's Meta
+    /// says its source, and that it is pinned when it is.
+    pub fn space(&self, id: &str) -> Result<EndpointSpace, crate::ConfigError> {
+        let resolved = self.resolved();
+        let mut h = Fnv::default();
+        for (n, r) in &resolved {
+            h.write(n.as_bytes());
+            h.write(&[0]);
+            h.write(r.value.as_bytes());
+            h.write(&[0, u8::from(r.pinned)]);
+        }
+        let name = format!("{id}:stack:{:016x}", h.0);
+        let name = Iri::parse(&name).map_err(|e| invalid(format!("`{id}` is not an IRI: {e}")))?;
+        let mut space = EndpointSpace::new().named(name);
+        for (n, r) in resolved {
+            space = space.bind(Exact::new(format!("{PREFIX}{n}")), stacked(n, r));
+        }
+        Ok(space)
+    }
+
+    /// The scope a host issues a face request in: [`Stack::space`] injected ahead of the root.
+    pub fn scope(&self, id: &str) -> Result<Scope, crate::ConfigError> {
+        Ok(Scope::empty().with(Arc::new(self.space(id)?)))
+    }
+}
+
+/// FNV-1a, 64 bits: a stable hash for a stack's space name (no dependency, the same on every
+/// platform and every run).
+struct Fnv(u64);
+
+impl Default for Fnv {
+    fn default() -> Self {
+        Fnv(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Fnv {
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.0 ^= u64::from(*b);
+            self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+}
+
+fn stacked(name: &str, resolved: Resolved) -> FnEndpoint {
+    let summary = if resolved.pinned {
+        format!(
+            "The setting `{name}`, as text. Pinned by the host: every source after the host's \
+             configuration is ignored. Source: {}.",
+            resolved.source.word()
+        )
+    } else {
+        format!(
+            "The setting `{name}`, as text, the last source present in the stack. Source: {}.",
+            resolved.source.word()
+        )
+    };
+    let title = if resolved.pinned {
+        "A UI setting (pinned)"
+    } else {
+        "A UI setting"
+    };
+    let value = resolved.value;
+    FnEndpoint::new("ui-setting-stack", move |_: &Invocation<'_>| {
+        Ok(Representation::new(ReprType::new(MEDIA_TYPE), value.clone().into_bytes()).cacheable())
+    })
+    .with_description(
+        Description::new("ui-setting-stack")
+            .title(title)
+            .summary(summary)
+            .verb(Verb::Source)
+            .verb(Verb::Meta)
             .output(MEDIA_TYPE),
     )
 }
