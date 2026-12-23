@@ -185,7 +185,7 @@ No preference. The floor already says nothing by color alone
 (`assets/tokens.template.css:55-66`), and every palette pair is held to a contrast floor
 before it is served (`src/lib.rs:618-632`). A color-vision palette would be a fifth theme,
 data under `urn:iki:ui:palette:{name}`, which a ui-config may already ship
-(`ui-config.md` section 3). Test: the existing "never color alone" criteria, plus a grayscale
+(`ui-config.md` section 3): decision 19. Test: the existing "never color alone" criteria, plus a grayscale
 screenshot probe of each role. A person's pass with each type of color-vision deficiency:
 Blocked.
 
@@ -512,12 +512,15 @@ follows each value where it can, `text-scale` first.
 7. **Aggregate counts.** **Recommend:** no telemetry on preferences at all in the first build.
    Revisit only with a minimum count per bucket and a published rule.
 8. **Signed-out persistence.** **Recommend:** `localStorage` in this browser only, as the
-   theme does today (`assets/shell.js:14`), with export always available.
+   shell keeps the theme today (`assets/shell.js:106-125`), but no longer read from or sent as
+   `theme=` (decision 13), with export always available.
 9. **Arrangements as ui-configs.** **Recommend:** ship `linear` first among arrangements,
    because it is nearest to today's narrow layout (`assets/base.css:220-226`), then `focus`,
    then `simplified`.
-10. **`lang` follows `locale`.** **Recommend:** fix it in the setting-stack work (ledger
-    #5203), not here, because a screen reader picks its voice from `lang`.
+10. **`lang` follows `locale`: a defect to refer, not a choice.** `assets/shell.html:2`
+    writes `lang="en"` whatever `locale` says, and a screen reader picks its voice from `lang`.
+    There is nothing to decide: it is a defect against the floor. **Recommend:** refer it to
+    the setting-stack work (ledger #5203), which makes the page read settings at all.
 11. **Interoperable vocabulary.** **Recommend:** map to ISO/IEC 24751-2 and GPII terms only
     after someone reads the current edition of 24751, which this review could not fetch.
 12. **One write target per person.** `docs/design/ui-config.md` section 1 names a preference
@@ -549,3 +552,13 @@ follows each value where it can, `text-scale` first.
     **Recommend:** use each setting's own name, `urn:iki:ui:setting:name:{name}`, as the
     property, with a two-term context (section 6), and leave mappings to ISO/IEC 24751 and GPII
     terms for a later item once someone has read the current editions.
+18. **Unknown names in an imported profile, and signing.** **Recommend:** ignore unknown names
+    and values, and list them to the person in words, so a profile made on a richer host still
+    carries what this one offers; refuse only a file outside the bounds of section 6. Do not
+    require or check a signature: the profile grants nothing, and requiring one would tie a
+    person's own data to a key they must manage.
+19. **A color-vision palette as a theme.** Color is never the only cue (section 4.3), so a
+    palette is comfort, not access. **Recommend:** no color-vision theme in the first build.
+    If one is added, it is a fifth `theme` value backed by a palette held to the same contrast
+    floor (`src/lib.rs:618-632`), not a separate `color-vision` setting, so that `theme`
+    stays the one place a person picks colors.
