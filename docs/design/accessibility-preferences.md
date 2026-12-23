@@ -289,28 +289,70 @@ A person owns a profile and carries it between hosts. It needs:
 
 ## 7. Privacy rules
 
-A preference can reveal a disability. These rules hold for every preference and profile:
+A preference can reveal a disability. Media Queries 5 says the same of its own features:
+section 17, Privacy Considerations, warns that user-preference features add fingerprinting
+surface (<https://www.w3.org/TR/mediaqueries-5/#privacy>). Each rule below says how it is
+held. What no rule here can hide is said plainly at the end.
 
-1. **Only its person reads or writes it.** The atom
-   `urn:iki:ui:preference:person:{p}:name:{setting}` is readable and writable only under `p`'s
-   own capability. No operator grant, workspace share or agent delegation reads it unless `p`
-   delegated exactly that.
-2. **Never written to a log.** No request log, trace, error message or metric records a
-   preference's value or which preferences a person set. A refusal names the setting, never
-   its value, and repeats nothing from the person's profile.
-3. **Never required.** Every value has a default, and a host never gates anything on a
+1. **Only its person reads or writes it, through one capability.** A person's preferences are
+   one resource, `urn:iki:ui:preference:person:{p}`, written by Sink with every
+   `(setting, value)` pair in the body (decision 12). `{p}` is the person's opaque key, never
+   an email address or a display name. Reading and writing need
+   `urn:cap:ui:preference:read:person:{p}` and `urn:cap:ui:preference:write:person:{p}`, in
+   the house grammar of `urn:cap:ui:workspace:write:person:{person}` (`src/workspace.rs:290-293`):
+   the resource type first, the verb, then the parameter last. No operator grant, workspace
+   share or agent delegation carries either unless `p` delegated exactly that.
+   **What the host can read.** This is access control between callers, not secrecy from the
+   host. The host process composes every screen, so it holds every value in memory while it
+   renders. Whoever runs the store can read the stored resource at rest. Encryption under a key
+   only the person holds is not designed here; a host that wants it says so.
+2. **No preference value in a URL, query or path.** Today's `theme=` (section 1) goes: the
+   page endpoint stops taking `theme` as an argument (`src/lib.rs:1670-1678`), and the shell
+   stops reading it from the URL (`assets/shell.js:131-134`). A signed-in person's chooser is
+   a POST form to their preference resource, which works with no script. A signed-out person
+   with script keeps the choice in `localStorage` and applies it in the browser, as today. A
+   signed-out person with no script **cannot** choose an explicit value. They still get every
+   `auto` value their device states, by CSS with no script (section 5). Decision 13.
+3. **No preference value in a request argument or a segment of a requested name.** Request
+   names appear in cache keys and in the kernel's readouts (`urn:kernel:cache` lists entries
+   by name, `src/debug.rs:3-11`). So the page reads its values with `setting::read` in the
+   screen space it runs in (section 3, "How a face honors a value") and writes the
+   `data-ui-*` attributes from what it read. The chooser is spliced as
+   `urn:iki:ui:chooser:{family}`, with no theme segment, unlike today's
+   `urn:iki:ui:chooser:{family}:{theme}` (`assets/shell.html:17`).
+4. **Never written to a log: values and names.** A trace or door line for a write carries the
+   target `urn:iki:ui:preference:person:{p}` and the outcome, never the body. One target per
+   person, with the pairs in the body, means no line names WHICH setting a person changed;
+   the per-setting atom `urn:iki:ui:preference:person:{p}:name:{setting}` in
+   `docs/design/ui-config.md` section 1 would put the setting name in every line, so this
+   design proposes replacing it (decision 12). An error about a person's preference names
+   neither the setting nor the value: "Your preferences could not be saved."
+5. **Refusals repeat nothing.** A refusal never repeats a value or a setting name from a
+   person's preferences. Today's chooser breaks this: its refusal repeats the requested name,
+   theme segment included (`src/lib.rs:459-463`, `src/lib.rs:546-549`). It ends when the theme
+   leaves the name (rule 3).
+6. **Cache: one screen space per person.** A signed-in person's values are injected as a
+   screen space named `urn:iki:ui:screen-space:person:{p}`, the name holding the person's key
+   and no value. The alternative, one space per combination of values, needs a name per
+   combination; even a digest of it can be enumerated, because every value comes from a
+   closed list. **The cost:** two people with the same values never share a cached answer.
+   Little is lost: within a space every answer is already keyed on the caller's capability
+   fingerprint (`src/setting.rs:13-16`), so signed-in people rarely share entries today. The
+   host's default space stays shared by everyone with no preferences. Decision 14.
+7. **Never required.** Every value has a default, and a host never gates anything on a
    preference. No screen asks a person about their needs before it lets them in.
-4. **Never reported per person.** No per-person report, support-matrix column or analytics
+8. **Never reported per person.** No per-person report, support-matrix column or analytics
    event. A host that wants to know which preferences are used asks people, or counts in
    aggregate only, under decision 7.
-5. **Never sent on the person's behalf.** `auto` is resolved in the browser. The face does not
-   use preference client hints (section 2), and the shell sends nothing it keeps
-   (`assets/shell.js:14`).
-6. **Cache keys.** A preference must not make a shared cache entry tell one person's values to
-   another. Each person's settings live in a screen space whose name is in the cache key
-   (`src/setting.rs:13-16`), and each answer stays keyed on the caller's capability. A screen
-   space's name must not contain the person's values in readable form, because names can
-   appear in the kernel's readouts.
+9. **Never sent on the person's behalf.** `auto` is resolved in the browser. The face does not
+   use preference client hints (section 2).
+
+**What these rules cannot hide.** Some values change WHICH requests arrive:
+`live-updates=on-request` opens no push stream and `data=reduce` fetches no map tiles. A door
+log that records requests shows those values by absence, and so can anyone who watches the
+traffic. This design does not hide it. It requires only that door logs are not kept as
+per-person request histories, and the log-capture test (section 10) checks values and names,
+not absences.
 
 ## 8. An agent acting for a person
 
@@ -366,8 +408,11 @@ already wired on the HTML face, and each can be tested by a machine:
 4. `live-updates`: **`live`**, `on-request`.
 
 With them come the preferences screen (one labeled form, values in words), import and export
-(section 6), and the privacy rules (section 7) as tests: a log-capture test that no
-preference value appears in it.
+(section 6), and the privacy rules (section 7) as tests: a log-capture test that sets every
+first-set preference to a non-default value, renders, writes, refuses and exports, and finds
+in the captured trace and door lines no preference VALUE and no setting NAME of the person's
+(only the target `urn:iki:ui:preference:person:{p}`); and a test that no requested name or
+URL the page makes carries a value.
 
 **Then, in order:** `target-size`; `spacing`; `focus-emphasis`; `data`; `timing`; `confirm`;
 the `linear`, `focus` and `simplified` arrangements (after ui-configs, `ui-config.md`
@@ -402,3 +447,17 @@ follows each value where it can, `text-scale` first.
     #5203), not here, because a screen reader picks its voice from `lang`.
 11. **Interoperable vocabulary.** **Recommend:** map to ISO/IEC 24751-2 and GPII terms only
     after someone reads the current edition of 24751, which this review could not fetch.
+12. **One write target per person.** `docs/design/ui-config.md` section 1 names a preference
+    per setting, `urn:iki:ui:preference:person:{p}:name:{setting}`, so every trace and door
+    line names the setting changed. **Recommend:** one resource per person,
+    `urn:iki:ui:preference:person:{p}`, with the pairs in the Sink body, and amend
+    `ui-config.md` section 1 to match (section 7, rules 1 and 4).
+13. **No preference in a URL, and the signed-out person with no script.** **Recommend:** drop
+    `theme=` from the page's arguments and the shell's URL reading. A signed-out person with no
+    script then cannot choose an explicit value and keeps the device's `auto`; that is the
+    price of never putting a preference in a request (section 7, rule 2). The alternative, a
+    cookie, sends the value on every request.
+14. **Cache spaces per person, not per combination.** **Recommend:** per person
+    (`urn:iki:ui:screen-space:person:{p}`). A per-combination name, even as a digest, can be
+    enumerated from the closed lists. The cost is no sharing of cached answers between people
+    with the same values, which signed-in people rarely share today (section 7, rule 6).
