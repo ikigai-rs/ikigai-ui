@@ -139,12 +139,13 @@ moving a host does not rename the person's data. `{layer}` is the host's layer n
 | a preference | `urn:iki:ui:preference:person:{p}:name:{setting}` | **ATOM** | the person's own value | config home, plain; **never sent to a host** |
 | a profile | `urn:iki:ui:profile:name:{profile}` | list | a named set of setting values | shipped, or the person's |
 
-Atoms: host, identity, cursor, unread, draft, question, session, preference. Everything a
+Atoms: host, identity, cursor, unread, draft, question, agent, session, preference. Everything a
 person sees is composed from those and from the host's names.
 
-**`{p}`, the person.** Desk has one person per operating-system account. `{p}` is `local`.
-`{p}` is never a host principal: a host's principal for Desk is opaque and per host
-(README:313-317), and a preference must not link two hosts.
+**`{p}`, the person.** Desk has one person per operating-system account. What `{p}` is, is
+decision 19: in open PR 120's design it is an IRI the caller acts as, so a bare `local` does not
+fit. Whatever it is, `{p}` is never a host principal: a host's principal for Desk is opaque and
+per host (README:313-317), and a preference must not link two hosts.
 
 ### 2.3 The kernel and its spaces
 
@@ -187,7 +188,7 @@ narrower one decides. Desk's scopes:
 | mark read | `urn:iki:desk:unread:…` Sink | `urn:cap:desk:unread:write:host:{h}` | none | — |
 | ask the person | `urn:iki:desk:question` Sink | `urn:cap:desk:ask` (an agent's) | none | InvalidArgument (too long) |
 | answer a question | `urn:iki:desk:question:id:{q}` Sink | person only, trusted path | none | NotFound, Conflict (answered) |
-| set a preference | the preference resource, `{p}` per decision 7 | the person acting as `{p}`, as the preference resource rules (not a separate Desk scope; PR 120's open design) | none | InvalidArgument |
+| set a preference | the preference resource, `{p}` per decision 19 | the person acting as `{p}`, as the preference resource rules (not a separate Desk scope; PR 120's open design) | none | InvalidArgument |
 | read a draft | `urn:iki:desk:draft:host:{h}:…` Source | `urn:cap:desk:draft:read:host:{h}` (person only by default, section 11) | none | NotFound |
 | read unread state | `urn:iki:desk:unread:host:{h}:…` Source | `urn:cap:desk:unread:read:host:{h}` | none | NotFound |
 | read a cursor | `urn:iki:desk:cursor:host:{h}` Source | `urn:cap:desk:cursor:read:host:{h}` (Desk's own feed task; never an agent's) | none | NotFound |
@@ -198,7 +199,7 @@ narrower one decides. Desk's scopes:
 
 The person's capability holds every `urn:cap:desk:*` scope for the hosts they added. An agent's
 is an attenuation of it (section 11). `urn:cap:desk:identity:*`, `urn:cap:desk:host:write`,
-`urn:cap:desk:join`, `urn:cap:desk:enroll`, `urn:cap:desk:preference:write` and the answer
+`urn:cap:desk:join`, `urn:cap:desk:enroll`, `urn:cap:desk:agent:write`, the preference write and the answer
 form are never in an agent's capability. Desk's kernel refuses before a request reaches a host.
 So an agent can never spend a host grant its person did not hand it, even where the host would
 allow it. The host's grant is the certificate's, not the agent's.
@@ -543,6 +544,8 @@ answer.
   computed from `layers:leaseUntil` when the screen is composed. It is never a ticking counter
   that a screen reader would hear. "Renew" and "Done" are buttons. "Done" asks for a result IRI
   when the layer's `[result]` requires one (README:181-184).
+- **Before a lease ends**, Desk says once in the status region, five minutes before its end,
+  "Your lease on {offer} ends at {time}", with "Renew" beside it (SC 2.2.1), never a counter.
 - **A receipt** shows the attempt number, the state (`held`, `done`, `lapsed`, README:833-836),
   the result, and the tuple as taken. A lapsed receipt says "Your lease ended at {time}; the
   offer went back to the space."
@@ -597,7 +600,7 @@ answer.
   knows, ordered by label. Nothing is inferred from the model or the shapes, as the host
   requires.
 - **Focus never moves** on either face because of an update. New entries are announced only when
-  the person turns on the setting `announce-new` (default off), because D13 says live views
+  the person turns on the setting `announce-new` (off by default, decision 20), because D13 says live views
   say nothing (README.md:667-671).
 
 ### 7.1 Reading pages from a 0.13 or a 0.14 host
@@ -725,7 +728,7 @@ the old file or the new one, never half of either.
 | identity | `{home}/identity/{h}.crt` and `{home}/identity/{h}.toml` | PEM; TOML | `version = 1` in the TOML | the certificate; its fingerprint, key algorithm and ikigai-secret key name. The key is in the keystore, never here |
 | cursor | `{home}/cursor/{h}.toml` | TOML | `version = 1` | epoch; last `seq` per layer (numbers only) |
 | unread | `{home}/unread/{h}.toml` | TOML | `version = 1` | epoch; last opened `seq` per layer (numbers only) |
-| preference | `{home}/preference.toml` | TOML | `version = 1` | `name = value` pairs (section 2.2, `{p}` is decision 7) |
+| preference | `{home}/preference.toml` | TOML | `version = 1` | `name = value` pairs (section 2.2, `{p}` is decision 19) |
 | draft (only if decision 11 keeps them) | `{home}/draft/{h}/{d}.age` | age ciphertext of TOML | `version = 1` inside the plaintext | field values, idempotency key |
 | migration record | `{home}/migrated.toml` | TOML | `version = 1` | which migrations finished, and when |
 | control socket, launch files | `{home}/run/` (0700) | socket; one-time HTML | none: never read across versions, removed at start | — |
@@ -846,6 +849,14 @@ accessible way in. The ui-config design asks this of any host with a native wind
 | Native face: keyboard paths and focus on open | Blocked | `apps/reader/tests/window.rs` is macOS-only and CI's macOS input is off (ACCESSIBILITY.md:235). |
 | Native face: focus kept across a live update | Fail (by inspection) | A reload clears focus and refocuses the root (`gpui/src/native.rs:345-353`). Section 7 keeps reloads off while a control has focus. |
 | Native face: platform high contrast and text size | Blocked | GPUI 0.2.2 reports neither (ACCESSIBILITY.md:270-275). |
+| Visible focus and focus order (SC 2.4.7, 2.4.3, 2.4.11), HTML face | Blocked | Not built. The shell's focus ring and DOM order pass for the demo's kinds under `axe/aria.spec.mjs` (ACCESSIBILITY.md:217); Desk's screens and flows not run. |
+| Visible focus and focus order, native face | Blocked | Not built; native window tests are macOS-only and input is off in CI (ACCESSIBILITY.md:235). |
+| Target size, at least 24 by 24 CSS px (SC 2.5.8) | Blocked | Not built. Would be measured by a Playwright probe over each screen; the native face has no probe. |
+| Reduced motion (SC 2.3.3) | Blocked | Not built. Desk adds no animation; the shell's behavior under `prefers-reduced-motion` is not run on Desk's pages. |
+| No information by color alone (SC 1.4.1) | Blocked | Not built. By design every state (unread, held, lapsed, refused, source) is in words (sections 5, 6.3); no check has run. |
+| Text scale to 200% (SC 1.4.4) | Blocked on the HTML face (not built); **Fail** on the native face by inspection | The native face uses fixed pixel sizes (`gpui/src/native.rs:785`, `gpui/src/native.rs:1408`); section 16, increment 2. |
+| Accessible authentication (SC 3.3.8): paste allowed in the pairing code and passphrase fields, no cognitive test | Blocked | Not built. The fields are `autocomplete=off` but never block paste (sections 4.2, 10.1); the native face has no masked input yet (`gpui/README.md:192`). Would be tested by pasting into each field in Playwright. |
+| Timing adjustable (SC 2.2.1): a warning before a lease ends, with "Renew" | Blocked | Not built. Design: a held lease says "ends in 5 minutes" once in the status region at five minutes before `layers:leaseUntil`, with "Renew" beside it (section 6.3); a session never times out while Desk runs. |
 
 **What would unblock the native checks:** a GPUI release carrying AccessKit and turned on
 (ACCESSIBILITY.md:266-269; `gpui/README.md`, "Accessibility tree"); window tests run in CI on
@@ -1035,7 +1046,7 @@ What Desk needs that does not exist today, with its state on `main` at `823e965`
 | The ui-config resource and switching between arrangements | **Not built** (designed) | `docs/design/ui-config.md:3` ("decided 2026-12-22; not built") |
 | Slots | **Not built** | `docs/design/ui-config.md:25` |
 | Flows (steps, gates, computed current step) | **Not built** | `docs/design/ui-config.md:3`, section 6 |
-| The setting stack in the full order, and a person's preference atom | **Not on `main`.** Open PR 120 builds a stack and a preference resource, held **in memory only**, named `urn:iki:ui:preference:person:{p}` where `{p}` is an IRI the caller acts as. So `{p} = local` and a separate `urn:cap:desk:preference:write` do not fit it; `{p}` is decision 7 | PR 120's description, points 1 and "one preference resource per person"; `src/setting.rs:1-11` on `main` has only host-built settings |
+| The setting stack in the full order, and a person's preference atom | **Not on `main`.** Open PR 120 builds a stack and a preference resource, held **in memory only**, named `urn:iki:ui:preference:person:{p}` where `{p}` is an IRI the caller acts as. So `{p} = local` and a separate `urn:cap:desk:preference:write` do not fit it; `{p}` is decision 19 | PR 120's description, points 1 and "one preference resource per person"; `src/setting.rs:1-11` on `main` has only host-built settings |
 | Text scale on the native face | **Not built**: sizes are fixed pixels | `gpui/src/native.rs:785` (`px((30 - level * 2) as f32)`), `gpui/src/native.rs:1408` (`px(16.)`) |
 | A masked input on the native face (pairing code, passphrase) | **Not built**: no password hint | `gpui/README.md:192` ("Other field input hints use text editing") |
 | A reload key on the native face | **Not built** | section 7's "press F5" needs it; no key binding for reload in `gpui/src/native.rs` |
