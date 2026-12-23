@@ -22,7 +22,7 @@ where wanted.
 |---|---|---|
 | Screens | Outline, s-expression and Lisp screens compile to the model (`src/lib.rs:29-32`). Forms come from a resource's contract (`src/form.rs:4-7`). Generated views read its contract, data and shapes (`src/view.rs:11-18`). Lenses render query results with named templates (`src/lens.rs:1-2`). | Nothing names the set of screens a host presents. |
 | Directory | `urn:iki:ui:dir:{path}` replaces a shipped artifact per name (`src/lib.rs:49-53`). | It cannot add a name (`src/lib.rs:61-62`). |
-| Settings | A host-built screen space answers `urn:iki:ui:setting:name:{name}` ahead of root defaults for `target`, `theme`, `locale`, `density`, `viewer` and the accessibility settings `motion`, `text-scale`, `spacing`, `target-size`, contrast being asked for through the theme (`high-contrast`) (`src/setting.rs:1-14`, `src/setting.rs:41-62`). | The order of section 2 is implemented (`setting::Stack`, `src/setting.rs:295`), with the ui-config's place in it still empty, and a host can pin a setting, which never overrides a person's accessibility value (`setting::is_accessibility`). A person's preferences are one resource, `urn:iki:ui:preference:person:{p}`, its pairs in the body (`src/preference.rs:38`, `src/preference.rs:321`). The demo host binds it and its preferences screen (`/page/preferences`), but no host injects a stack into its faces yet, and no face reads an accessibility setting: only their defaults hold. |
+| Settings | A host-built screen space answers `urn:iki:ui:setting:name:{name}` ahead of root defaults for `target`, `theme`, `locale`, `density`, `viewer` and the accessibility settings `motion`, `text-scale`, `spacing`, `target-size`, contrast being asked for through the theme (`high-contrast`) (`src/setting.rs:1-14`, `src/setting.rs:41-64`). | The order of section 2 is implemented (`setting::Stack`, `src/setting.rs:304`), with the ui-config's place in it still empty, and a host can pin a setting; neither a pin nor a request value overrides a person's accessibility value (`setting::is_accessibility`, section 2). A person's preferences are one resource, `urn:iki:ui:preference:person:{p}`, its pairs in the body (`src/preference.rs:38`, `src/preference.rs:338`). The demo host binds it and its preferences screen (`/page/preferences`), but no host injects a stack into its faces yet, and no face reads an accessibility setting: only their defaults hold. |
 | Workspace | Panes saved per person (`src/workspace.rs:1-8`) and a composed `addable` list (`src/workspace.rs:2824-2831`). | It is one person's layout, not what a host ships. |
 | Slots | Designed (a visual space with named slots and contributions under the narrower of two capabilities). | Not built. |
 | Trust | None in this crate for supplied configs. | Signed artifacts were "later". |
@@ -57,14 +57,18 @@ own repositories).
 - **The setting stack.** A setting resolves through, in order: the host's
   default, the operator's configuration, the active ui-config's defaults, the
   person's preference, an explicit value at the point of use. The last present
-  wins. A host can pin a setting. A pin never overrides a person's accessibility
-  value (decided 2026-12-23: ikigai-ui PR 119, decision 16): for the
-  accessibility settings (`motion`, `text-scale`, `spacing`, `target-size`, and
-  `theme`, which carries contrast) a pin ignores the ui-config's defaults and
-  the point-of-use value, but the person's stated preference, or their
-  profile's value, still wins; the pin fills it only where they stated none.
-  Any other pinned setting ignores every source after the host's
-  (`setting::Stack::resolve`).
+  wins, with one exception. A host can pin a setting.
+- **A person's accessibility value is theirs.** For the accessibility settings
+  (`motion`, `text-scale`, `spacing`, `target-size`, and `theme`, which carries
+  contrast), neither a host's pin NOR an explicit value at the point of use
+  overrides a value the person stated: a pair in their stored preferences
+  (`auto` included) or the value of the profile they chose. A pin or a
+  point-of-use value fills such a setting only where the person stated none.
+  This departs from this section's first rule (the last present wins) by the
+  owner's decision of 2026-12-23 (ikigai-ui PR 119, decision 16). Any other
+  pinned setting ignores every source after the host's, and any other setting
+  follows the point-of-use value (`setting::Stack::resolve`;
+  `setting::request_space` binds no accessibility setting the person stated).
 - **The config's corridor.** A supplied config composes inside a region confined
   to the names it declares (`src/region.rs:1-18`). It declares no authority, so
   it holds none.

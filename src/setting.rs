@@ -22,7 +22,9 @@
 //! [`Stack`] is the full order (design `docs/design/ui-config.md`, section 2), nearest last:
 //! the library's default, the host's configuration, the active ui-config's defaults (empty
 //! until that resource exists), the person's preference ([`crate::preference`]), an explicit
-//! value in the request. A host can pin a setting. [`Stack::space`] is named by its id alone,
+//! value in the request. The last present wins, with one exception: an accessibility setting
+//! ([`is_accessibility`]) the person stated is theirs, and neither a host's pin nor a request
+//! value overrides it (decided 2026-12-23). A host can pin a setting. [`Stack::space`] is named by its id alone,
 //! never by a value; a host that layers a person's preferences in uses
 //! [`crate::preference::Preferences::space`], whose settings read the person's current values
 //! when asked and hang from their one preferences resource, so a write recomputes every page
@@ -73,8 +75,8 @@ pub const MAX_VALUE: usize = 256;
 /// What a setting is served as.
 pub const MEDIA_TYPE: &str = "text/plain; charset=utf-8";
 
-/// Whether `name` is an accessibility setting, whose stated value a host's pin never
-/// overrides ([`Stack`]): the [`ACCESS`] settings and `theme`, which carries contrast
+/// Whether `name` is an accessibility setting, whose stated value neither a host's pin nor a
+/// request value overrides ([`Stack`]): the [`ACCESS`] settings and `theme`, which carries contrast
 /// (`high-contrast`). Decided 2026-12-23; the list is closed.
 pub fn is_accessibility(name: &str) -> bool {
     name == "theme" || ACCESS.iter().any(|(n, _, _)| *n == name)
@@ -228,7 +230,8 @@ pub(crate) fn default_endpoint() -> FnEndpoint {
 // --- the setting stack (ledger #5203, design `docs/design/ui-config.md`, section 2) --------
 
 /// Where a setting's value came from: the stack's sources, farthest first. The last one present
-/// wins, unless the host pinned the setting.
+/// wins, unless the host pinned the setting or it is an accessibility setting the person stated
+/// ([`Stack`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Source {
@@ -243,7 +246,9 @@ pub enum Source {
     /// The person's own preference (a pair in `urn:iki:ui:preference:person:{p}`), or the
     /// value of the profile they chose, which a preference for one setting beats.
     Preference,
-    /// An explicit value in the request.
+    /// An explicit value in the request. It wins over every other source, except for an
+    /// accessibility setting ([`is_accessibility`]) the person stated: it fills such a setting
+    /// only where the person stated none.
     Request,
 }
 
@@ -281,12 +286,16 @@ pub struct Resolved {
 /// A setting resolves in one order, nearest last: the library's default, the host's
 /// configuration, the active ui-config's defaults, the person's preference (a profile's values
 /// first, then single preferences over them), an explicit value in the request. The last one
-/// present wins. A setting the host pins keeps the host's value (or the library's, if the host
-/// set none) and ignores the ui-config's defaults and the request; its Meta says it is pinned.
-/// A pin never overrides a person's accessibility value ([`is_accessibility`], decided
-/// 2026-12-23): for such a setting the person's stored preference, or their profile's value,
-/// still wins over the pin, and the pin fills it only where the person stated none. Any other
-/// pinned setting ignores the person too.
+/// present wins, with one exception below. A setting the host pins keeps the host's value (or
+/// the library's, if the host set none) and ignores the ui-config's defaults and the request;
+/// its Meta says it is pinned.
+///
+/// An accessibility setting ([`is_accessibility`]) the person stated is theirs (decided
+/// 2026-12-23): neither a host's pin nor an explicit value in the request overrides it.
+/// "Stated" means [`Source::Preference`] holds it ([`Stack::states`]): a stored pair, `auto`
+/// included, or the value of the profile they chose. A pin or a request value fills such a
+/// setting only where the person stated none. Any other pinned setting ignores the person too,
+/// and any other setting follows the request.
 ///
 /// The stack holds values, never names of who set them: a person's preference is resolved into
 /// it by the host, and nothing here writes a value to a log line or an error message. Its
@@ -362,7 +371,9 @@ impl Stack {
         Ok(self)
     }
 
-    /// Setting `name`'s answer, or `None` when it is not a setting.
+    /// Setting `name`'s answer, or `None` when it is not a setting: the last source present, a
+    /// pin ignoring every source after the host's, and an accessibility setting the person
+    /// stated ignoring the pin and the request ([`Stack`]).
     pub fn resolve(&self, name: &str) -> Option<Resolved> {
         let mut answer = Resolved {
             value: default_of(name)?.to_string(),
@@ -413,7 +424,8 @@ impl Stack {
     /// explicit value in the request) never goes into a stack a named space is built from: a
     /// host injects request values as a second, UNNAMED space ahead of this one
     /// ([`request_space`]), which the kernel fingerprints afresh each time it is built, so a
-    /// value given once is never served to a later request without it.
+    /// value given once is never served to a later request without it. That space binds no
+    /// accessibility setting the person stated.
     pub fn space(&self, id: &str) -> Result<EndpointSpace, crate::ConfigError> {
         let me = self.clone();
         stack_space(

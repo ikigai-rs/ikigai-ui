@@ -289,8 +289,9 @@ WebKit 27.2 and Node 24.
 
 A person sets these on a preferences screen generated from the settings' own contracts
 (`ikigai_ui::preference::screen`), mounted on the demo host at `/page/preferences` for its one
-fixed person. Each setting is stored and resolved through the setting stack, but no face reads
-one yet: only each setting's default holds. The generated support matrix (`urn:iki:ui:support`,
+fixed person. Each setting is stored and resolved through the setting stack, where a value the
+person states is theirs: neither the host's pin nor a request value overrides it (decided
+2026-12-23, `setting::Stack`). No face reads one yet: only each setting's default holds. The generated support matrix (`urn:iki:ui:support`,
 "Accessibility settings") says the same per target. Contrast is no setting of its own: it is
 asked for through the theme (`high-contrast`), which `prefers-contrast: more` selects under
 `auto`.

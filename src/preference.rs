@@ -15,8 +15,8 @@
 //! Anyone else is answered `NotFound`, as if it did not exist: the endpoint is declared
 //! existence-sensitive. No value is ever written to a log line or put in an error message.
 //!
-//! The host's root capability reads every preference ([`ikigai_core::Capability::acts_as`] is
-//! true of root for everyone). Preferences are held in memory ([`Preferences`]) and lost when
+//! The host's root capability reads, writes and deletes every person's preferences
+//! ([`ikigai_core::Capability::acts_as`] is true of root for everyone). Preferences are held in memory ([`Preferences`]) and lost when
 //! the host restarts.
 //!
 //! The host stores nothing here but holds a [`Preferences`] (in memory) and, for each request,
@@ -266,7 +266,9 @@ impl Preferences {
     /// different bases SERVE EACH OTHER'S VALUES. So a host gives one id to one person and one
     /// fixed base, and never puts a request's explicit values into `base`: it injects them as a
     /// second, UNNAMED space ahead of this one ([`setting::request_space`]), so a value given
-    /// once is never served to a later request without it.
+    /// once is never served to a later request without it ([`Preferences::request_space`],
+    /// which binds no accessibility setting the person stated: their stated value holds against
+    /// the request as it does against a pin).
     pub fn space(
         &self,
         person: &str,
@@ -517,8 +519,8 @@ pub fn screen(person: &str, stated: &Pairs) -> Result<Node, Error> {
 /// one. `action` is a door path of the host's (`None`: the html face's submit rule).
 ///
 /// Every setting on it is an accessibility setting ([`setting::is_accessibility`]), whose
-/// stated value a host's pin never overrides, so each is always a choice here, never "This host
-/// fixes it".
+/// stated value neither a host's pin nor a request's value overrides, so each is always a
+/// choice here, never "This host fixes it", and what the person states holds on every screen.
 ///
 /// A Sink answers one sentence
 /// marked `data-ui-said data-ui-keep`: the shell's script swaps the form for its re-rendered
@@ -540,7 +542,7 @@ pub fn screen_at(person: &str, stated: &Pairs, action: Option<&str>) -> Result<N
         .collect();
     let mut form = crate::form::form(
         "Your preferences",
-        "Each setting holds on every screen unless something nearer overrides it.",
+        "Each setting you state holds on every screen: neither this host nor a request overrides it.",
         &key(person),
         &inputs,
     )?;

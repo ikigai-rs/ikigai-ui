@@ -830,7 +830,7 @@ fn fragment_parts(name: &str) -> (&'static str, &'static str, Option<&'static st
         ),
         "contact" => ("<h1>Contact</h1>", "urn:iki:ui:html:screen:contact", None),
         "preferences" => (
-            "<h1>Preferences</h1>\n<p>Each setting holds on every screen unless something nearer overrides it. A preference is yours alone.</p>",
+            "<h1>Preferences</h1>\n<p>Each setting you state holds on every screen: neither this host nor a request overrides it. A preference is yours alone.</p>",
             "urn:iki:ui:html:screen:preferences",
             None,
         ),
