@@ -59,9 +59,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The kernel debugger (ledger #4775): its six panes over this host's own readouts.
     let (debugger, debug_workspace) =
         ikigai_ui::debug::mount("urn:person:demo", ikigai_ui::scene::EXAMPLE_GRAPH)?;
+    // The preferences screen (ledger #5203) in each of its states: a setting the person chose
+    // (with its clear form), one the host pinned (a sentence, no form), and the rest at their
+    // defaults.
+    let stack = ikigai_ui::setting::Stack::new()
+        .set(ikigai_ui::setting::Source::Preference, "motion", "reduce")?
+        .set(ikigai_ui::setting::Source::Host, "contrast", "more")?
+        .pin("contrast")?;
+    let preferences =
+        serde_json::to_vec(&ikigai_ui::preference::screen("urn:person:demo", &stack)?)?;
+    let preferences = ikigai_core::EndpointSpace::new().bind(
+        ikigai_core::Exact::new("urn:iki:ui:screen:name:preferences"),
+        ikigai_core::FnEndpoint::new(
+            "axe-preferences-screen",
+            move |_: &ikigai_core::Invocation<'_>| {
+                Ok(ikigai_core::Representation::new(
+                    ikigai_core::ReprType::new(ikigai_ui::model::MEDIA_TYPE),
+                    preferences.clone(),
+                )
+                .cacheable())
+            },
+        )
+        .with_description(
+            ikigai_core::Description::new("axe-preferences-screen")
+                .title("The preferences screen")
+                .summary("The axe site's preferences screen.")
+                .verb(ikigai_core::Verb::Source)
+                .output(ikigai_ui::model::MEDIA_TYPE),
+        ),
+    );
     let kernel = common::host_with(
         None,
-        vec![std::sync::Arc::new(atoms), std::sync::Arc::new(debugger)],
+        vec![
+            std::sync::Arc::new(atoms),
+            std::sync::Arc::new(debugger),
+            std::sync::Arc::new(preferences),
+        ],
     );
     let mut files: Vec<(String, String, Vec<u8>)> = Vec::new();
     // The assets, at the paths the shell links them by (the door's route-table entry:
@@ -106,7 +139,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .split_once("<main id=\"main\" tabindex=\"-1\">")
         .expect("the shell's main");
     let (_, tail) = rest.split_once("</main>").expect("the shell's main");
-    for (screen, title) in [("gallery", "Gallery"), ("elements", "Elements")] {
+    for (screen, title) in [
+        ("gallery", "Gallery"),
+        ("elements", "Elements"),
+        ("preferences", "Preferences"),
+    ] {
         let body = ikigai_ui::testkit::render::source(
             &kernel,
             &format!("urn:iki:ui:html:screen:{screen}"),

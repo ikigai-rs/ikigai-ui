@@ -847,3 +847,92 @@ async fn autosave_refuses_a_stale_edit_and_a_shared_workspace_is_copied_never_wr
         "Alice's has one version: {v2}"
     );
 }
+
+/// The preferences page (ledger #5203): every control labeled by its setting, a change posted
+/// through the door as the demo's one person answers one sentence (which the shell says in the
+/// page's one status region, leaving the form and focus in place: shell.js, `data-ui-keep`),
+/// the next page shows the new value, a clear form brings the default back, and a value not in
+/// the setting's list is refused without being echoed.
+#[tokio::test(flavor = "current_thread")]
+async fn the_preferences_page_saves_announces_and_shows_a_change() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(ikigai_ui_demo::serve(listener, Store::default()));
+
+    let page = call(addr, "GET", "/page/preferences", "").await;
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(page.contains("<h1>Preferences</h1>"), "{page}");
+    assert_eq!(
+        page.matches("id=\"status\"").count(),
+        1,
+        "one status region"
+    );
+    for label in [
+        "Motion",
+        "Contrast",
+        "Text scale (percent)",
+        "Spacing",
+        "Target size",
+        "Profile",
+    ] {
+        assert!(
+            page.contains(&format!(">{label}<")),
+            "labeled {label}: {page}"
+        );
+    }
+    assert!(
+        !page.contains(">value<"),
+        "no control is labeled by its input's name"
+    );
+    assert!(page.contains("action=\"/preference/motion\""), "{page}");
+    assert!(
+        !page.contains("Clear motion"),
+        "nothing to clear before a preference is set"
+    );
+
+    let saved = call(addr, "POST", "/preference/motion", "value=reduce").await;
+    assert!(saved.starts_with("HTTP/1.1 200"), "{saved}");
+    assert!(
+        saved.contains("<p data-ui-said data-ui-keep>Motion is now reduce.</p>"),
+        "{saved}"
+    );
+    assert!(!saved.contains("role=\"status\""), "no second live region");
+
+    let next = call(addr, "GET", "/page/preferences", "").await;
+    assert!(
+        next.contains("value=\"reduce\" checked") || next.contains("value=\"reduce\" selected"),
+        "the next page shows the new value: {next}"
+    );
+    assert!(next.contains("Clear motion"), "{next}");
+
+    let refused = call(addr, "POST", "/preference/motion", "value=sideways").await;
+    assert!(!refused.starts_with("HTTP/1.1 200"), "{refused}");
+    assert!(
+        !refused.contains("sideways"),
+        "the value is never echoed: {refused}"
+    );
+
+    let cleared = call(addr, "POST", "/preference/motion", "").await;
+    assert!(cleared.starts_with("HTTP/1.1 200"), "{cleared}");
+    assert!(
+        cleared.contains("Motion is back to its default."),
+        "{cleared}"
+    );
+    let after = call(addr, "GET", "/page/preferences", "").await;
+    assert!(!after.contains("Clear motion"), "{after}");
+
+    // The preference is the demo person's alone: no other route reaches it.
+    let elsewhere = call(
+        addr,
+        "POST",
+        &format!(
+            "/resolution/iri/{}",
+            ikigai_ui::preference::name(ikigai_ui_demo::PERSON, "motion")
+                .unwrap()
+                .replace(':', "%3A")
+        ),
+        "value=reduce",
+    )
+    .await;
+    assert!(!elsewhere.starts_with("HTTP/1.1 200"), "{elsewhere}");
+}

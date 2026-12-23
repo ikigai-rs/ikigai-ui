@@ -24,7 +24,9 @@
 //    sentence is said there too (politely, visually hidden, since the note is on screen),
 //    prefixed with the control's accessible name. A request clears #status, except one made by
 //    an element inside [data-ui-quiet]: badges, watchers and polls retry on their own, so their
-//    requests and their failures are never messages.
+//    requests and their failures are never messages. A form whose Sink answers a sentence
+//    marked [data-ui-said][data-ui-keep] (a preference, ledger #5203) is not swapped: #status
+//    says that sentence, and the form and focus stay where they are.
 // 4. Focus after a swap (D13). A swap into #main moves focus to its first heading (or #main); a
 //    swap that took the focused element gives focus to the element with the same id in the new
 //    content, else to the swapped region, so a swap never leaves focus on <body> after taking it.
@@ -447,6 +449,22 @@
     if (d.target && d.target.removeAttribute) d.target.removeAttribute("aria-busy");
     var s = d.xhr && bySession.get(d.xhr);
     if (s && d.successful && sessions.indexOf(s) >= 0) endSession(s);
+  });
+
+  // A form whose Sink answers one sentence marked [data-ui-said][data-ui-keep] (a person's
+  // preference, ledger #5203) keeps its place: nothing is swapped, so the form and focus stay
+  // where they are, and #status says the sentence once, politely.
+  document.addEventListener("htmx:beforeSwap", function (e) {
+    var d = e.detail || {};
+    var elt = d.elt;
+    if (!elt || !elt.matches || !elt.matches("form[data-ui-form]") || !d.xhr) return;
+    if (d.xhr.status < 200 || d.xhr.status >= 300) return;
+    var text = d.xhr.responseText || "";
+    if (text.indexOf("data-ui-keep") < 0) return;
+    var p = new DOMParser().parseFromString(text, "text/html").querySelector("[data-ui-said][data-ui-keep]");
+    if (!p) return;
+    d.shouldSwap = false;
+    status(p.textContent, false);
   });
 
   // ---- 4. focus after a swap ------------------------------------------------------------------

@@ -373,8 +373,55 @@ fn the_preferences_screen_is_generated_from_the_settings_contracts() {
             assert!(json.contains(v));
         }
     }
-    assert_eq!(node.children.len(), setting::ACCESS.len() + 1);
+    // A form per setting and the profile's, and the profile's clear form; nothing else to
+    // clear before a preference is set.
+    assert_eq!(node.children.len(), setting::ACCESS.len() + 2);
     assert!(node.children.iter().all(|f| f.kind == "form"));
+    // Each control is labeled by its setting, never by its input's name (`value`).
+    let label = |n: &ikigai_ui::model::Node| match n.properties.get("label") {
+        Some(ikigai_ui::model::Value::Text(t)) => t.clone(),
+        _ => String::new(),
+    };
+    let choices: Vec<String> = node
+        .children
+        .iter()
+        .flat_map(|f| f.children.iter().filter(|c| c.kind == "choice"))
+        .map(label)
+        .collect();
+    assert_eq!(
+        choices,
+        [
+            "Motion",
+            "Contrast",
+            "Text scale (percent)",
+            "Spacing",
+            "Target size",
+            "Profile"
+        ]
+    );
+
+    // A preference the person set has a clear form; a setting the host pinned is a sentence
+    // saying so, with no form that would do nothing.
+    let stack = Stack::new()
+        .set(Source::Preference, "motion", "reduce")
+        .unwrap()
+        .pin("contrast")
+        .unwrap();
+    let node = preference::screen(ALICE, &stack).unwrap();
+    let labels: Vec<String> = node.children.iter().map(label).collect();
+    assert!(labels.iter().any(|l| l == "Clear motion"), "{labels:?}");
+    assert!(!labels.iter().any(|l| l == "Contrast"), "{labels:?}");
+    let fixed = node
+        .children
+        .iter()
+        .find(|c| c.kind == "text")
+        .expect("the pinned setting's sentence");
+    assert!(
+        serde_json::to_string(fixed)
+            .unwrap()
+            .contains("Contrast: auto. This host fixes it"),
+        "{fixed:?}"
+    );
 }
 
 #[test]

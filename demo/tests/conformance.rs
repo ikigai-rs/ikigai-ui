@@ -52,7 +52,55 @@ fn conforms() {
         ikigai_ui_demo::root(store),
     ]));
     let kernel = ikigai_ui_demo::kernel(root.clone());
+    // The demo person's preference (ledger #5203), holding one value so every verb has
+    // something to answer for them; probed as that person.
+    let as_person = ikigai_core::Capability::scoped(Vec::<String>::new())
+        .with_principal(ikigai_ui_demo::PERSON)
+        .unwrap();
+    let seed = ikigai_core::Request::new(
+        Verb::Sink,
+        ikigai_core::Iri::parse(
+            ikigai_ui::preference::name(ikigai_ui_demo::PERSON, "motion").unwrap(),
+        )
+        .unwrap(),
+    )
+    .with_arg("value", ikigai_core::ArgRef::Inline(b"reduce".to_vec()));
+    futures::executor::block_on(kernel.issue(seed, &as_person)).expect("the person's preference");
     let mut suite = Suite::new()
+        .fixture(
+            Fixture::new("ui-preference", Verb::Source)
+                .binding("p", ikigai_ui_demo::PERSON)
+                .binding("setting", "motion")
+                .capability(as_person.clone()),
+        )
+        .fixture(Fixture::new("ui-preference", Verb::Exists).capability(as_person.clone()))
+        .fixture(
+            Fixture::new("ui-preference", Verb::Sink)
+                .arg("value", "reduce")
+                .arg("content", "value=reduce")
+                .capability(as_person.clone()),
+        )
+        // As in ikigai-ui's tests/conformance.rs: live by decision, existence-sensitive.
+        .live("ui-preference")
+        .opt_out_check(
+            "ui-preference",
+            Check::Bodies,
+            "live by decision (a person's current value, read fresh); its Source reads no \
+             body. ikigai-ui's tests/setting_stack.rs reads the value back after each write.",
+        )
+        .opt_out_check(
+            "ui-preference",
+            Check::Outputs,
+            "Delete takes no content, so the pipeline probe cannot fire it as the person; \
+             ikigai-ui's tests/setting_stack.rs deletes as the owner and reads Exists after.",
+        )
+        .opt_out_check(
+            "ui-preference",
+            Check::Enforced,
+            "existence-sensitive: the kernel collapses its capability floor's refusal to \
+             Unresolved, never Denied. ikigai-ui's tests/setting_stack.rs \
+             no_principal_or_two_is_not_found_on_every_verb_and_root_reads proves both answers.",
+        )
         .pure("test-action-probe")
         .pure("ui-lens-operations")
         .pure("test-workspace-atom")

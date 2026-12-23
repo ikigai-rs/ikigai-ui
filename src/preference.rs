@@ -235,6 +235,12 @@ impl Preferences {
                 }
                 Verb::Sink => {
                     let value = sunk_value(inv)?;
+                    let what = label(&name);
+                    // No value clears it, as Delete does: an HTML form has no DELETE.
+                    if value.is_empty() {
+                        store.held().remove(&key);
+                        return Ok(said(&format!("{what} is back to its default.")));
+                    }
                     if !admits(&name, &value) {
                         // The setting is named; the value never is.
                         return Err(Error::InvalidArgument {
@@ -242,8 +248,9 @@ impl Preferences {
                             detail: format!("not a value of `{name}`"),
                         });
                     }
+                    let sentence = format!("{what} is now {value}.");
                     store.held().insert(key, value);
-                    Ok(empty())
+                    Ok(said(&sentence))
                 }
                 Verb::Delete => {
                     store.held().remove(&key);
@@ -295,7 +302,8 @@ fn description() -> Description {
         .action(
             verb(
                 Verb::Sink,
-                "Store the value, given as `value` or as `content`.",
+                "Store the value, given as `value` or as `content`; no value clears it. \
+                 Answers one sentence.",
             )
             .input(
                 ArgSpec::new("value")
@@ -305,25 +313,49 @@ fn description() -> Description {
             )
             .input(
                 ArgSpec::new("content")
-                    .summary("the value, as a body (a piped value)")
+                    .summary("the value, as a body: the value itself, or a form's `value=`")
                     .class(crate::XSD_STRING)
                     .optional(),
             )
-            .output(setting::MEDIA_TYPE),
+            .input(
+                ArgSpec::new("content-type")
+                    .summary("the body's media type, as a door names it")
+                    .class(crate::XSD_STRING)
+                    .optional(),
+            )
+            .output(SAID),
         )
         .action(verb(Verb::Delete, "Clear the preference.").output(setting::MEDIA_TYPE))
         .action(verb(Verb::Exists, "Whether the person set it.").output(setting::MEDIA_TYPE))
         .verb(Verb::Meta)
 }
 
-/// The value a Sink carries: `value`, else the `content` body.
+/// A Sink's answer: its one sentence, for the person who made the change, marked for the
+/// shell's script to say in the page's status region ([`screen_at`]).
+fn said(sentence: &str) -> Representation {
+    Representation::new(
+        ReprType::new(SAID),
+        format!(
+            "<p data-ui-said data-ui-keep>{}</p>",
+            ikigai_fn::html::html_text(sentence)
+        )
+        .into_bytes(),
+    )
+}
+
+/// What a Sink answers: one HTML sentence.
+pub const SAID: &str = "text/html; charset=utf-8";
+
+/// The value a Sink carries: `value`, else the `content` body, which is the value itself (a
+/// piped value) or a form's `value=…` (an HTML form's post). Empty, or neither given: no value,
+/// which clears the preference.
 fn sunk_value(inv: &Invocation<'_>) -> Result<String, Error> {
     let bytes = if inv.request.args.contains_key("value") {
         inv.inline_str("value")?.as_bytes().to_vec()
     } else if inv.request.args.contains_key("content") {
         inv.inline_arg("content")?.to_vec()
     } else {
-        return Err(Error::MissingArgument("value".into()));
+        return Ok(String::new());
     };
     if bytes.len() > setting::MAX_VALUE + 2 {
         return Err(Error::InvalidArgument {
@@ -331,12 +363,23 @@ fn sunk_value(inv: &Invocation<'_>) -> Result<String, Error> {
             detail: format!("over {} bytes", setting::MAX_VALUE),
         });
     }
-    String::from_utf8(bytes)
-        .map(|v| v.trim().to_string())
-        .map_err(|_| Error::InvalidArgument {
-            name: "value".into(),
-            detail: "not UTF-8".into(),
-        })
+    let text = String::from_utf8(bytes).map_err(|_| Error::InvalidArgument {
+        name: "value".into(),
+        detail: "not UTF-8".into(),
+    })?;
+    let text = text.trim();
+    if text.contains('=') || inv.request.args.contains_key("content-type") {
+        let pairs = ikigai_fn::html::form_pairs(text).map_err(|_| Error::InvalidArgument {
+            name: "content".into(),
+            detail: "not a form body".into(),
+        })?;
+        return Ok(pairs
+            .into_iter()
+            .find(|(k, _)| k == "value")
+            .map(|(_, v)| v.trim().to_string())
+            .unwrap_or_default());
+    }
+    Ok(text.to_string())
 }
 
 /// `urn:iki:ui:profile:name:{profile}` in the root: a profile's lines.
@@ -369,52 +412,145 @@ pub(crate) fn profile_endpoint() -> FnEndpoint {
     )
 }
 
-/// The preferences screen for `person`, generated from the settings' own contracts: one form
-/// per setting ([`setting::ACCESS`], then the profile), each a choice of its closed values with
-/// the person's current answer selected, posting `value=` to the person's preference. The page's
-/// one status region announces a change; the form keeps focus (the HTML face's form handling).
+/// The preferences screen for `person` ([`screen_at`]), each form posting through the html
+/// face's submit rule (`/resolution/iri/{name}`).
 pub fn screen(person: &str, stack: &Stack) -> Result<Node, Error> {
-    let mut forms = Vec::new();
+    screen_at(person, stack, &|_| None)
+}
+
+/// The preferences screen for `person`, generated from the settings' own contracts: one form
+/// per setting ([`setting::ACCESS`], then the profile), each a choice of its closed values
+/// labeled by the setting, the current answer selected, posting `value=` to the person's
+/// preference. A setting the person set also has a form that clears it (a Sink with no value);
+/// a setting the host pinned is shown as fixed, a sentence and no form. `action` gives a
+/// setting's form a door path of the host's (`None`: the html face's submit rule).
+///
+/// A Sink answers one sentence marked `data-ui-said data-ui-keep`: the shell's script says it
+/// in the page's one status region (`#status`) and leaves the form, and focus, where they are.
+pub fn screen_at(
+    person: &str,
+    stack: &Stack,
+    action: &dyn Fn(&str) -> Option<String>,
+) -> Result<Node, Error> {
+    let mut children = Vec::new();
     for (name, _, values) in setting::ACCESS {
-        let current = stack.resolve(name).map(|r| r.value);
-        let input = crate::form::Input {
-            name: "value".into(),
-            summary: format!("The {name} setting."),
-            required: true,
-            input: crate::form::InputType::Text,
-            one_of: Some(values.iter().map(|v| v.to_string()).collect()),
-            default: current,
-        };
-        forms.push(crate::form::form(
-            &label(name),
-            &format!("Your preference for {name}."),
-            &self::key(person, name),
-            &[input],
+        let resolved = stack.resolve(name);
+        let current = resolved.as_ref().map(|r| r.value.clone());
+        let label = label(name);
+        if resolved.as_ref().is_some_and(|r| r.pinned) {
+            children.push(text_node(&format!(
+                "{label}: {}. This host fixes it; it cannot be changed here.",
+                current.unwrap_or_default()
+            )));
+            continue;
+        }
+        let values: Vec<String> = values.iter().map(|v| v.to_string()).collect();
+        children.push(setting_form(
+            person, name, &label, &values, current, action,
         )?);
+        if resolved.is_some_and(|r| r.source == Source::Preference) {
+            children.push(clear_form(person, name, &label, action)?);
+        }
     }
-    let profiles = crate::form::Input {
-        name: "value".into(),
-        summary: "A profile sets several settings at once.".into(),
-        required: true,
-        input: crate::form::InputType::Text,
-        one_of: Some(PROFILES.iter().map(|(n, _)| n.to_string()).collect()),
-        default: None,
-    };
-    forms.push(crate::form::form(
+    let profiles: Vec<String> = PROFILES.iter().map(|(n, _)| n.to_string()).collect();
+    children.push(setting_form(
+        person,
+        PROFILE_SETTING,
         "Profile",
-        "A profile applies several settings; a single preference beats it.",
-        &self::key(person, PROFILE_SETTING),
-        &[profiles],
+        &profiles,
+        None,
+        action,
     )?);
+    children.push(clear_form(person, PROFILE_SETTING, "Profile", action)?);
     let node = Node {
         kind: "group".into(),
         hint: BTreeMap::new(),
         replacement: None,
         properties: [("label".to_string(), Value::Text("Preferences".into()))].into(),
-        children: forms,
+        children,
     };
     crate::model::validate(&node)?;
     Ok(node)
+}
+
+/// A form's controls relabeled: its choice by the setting, its button by what it does.
+fn relabel(mut form: Node, choice: &str, button: &str) -> Node {
+    for child in &mut form.children {
+        let label = match child.kind.as_str() {
+            "choice" => choice,
+            "button" => button,
+            _ => continue,
+        };
+        child
+            .properties
+            .insert("label".into(), Value::Text(label.to_string()));
+    }
+    form
+}
+
+fn with_action(mut form: Node, setting: &str, action: &dyn Fn(&str) -> Option<String>) -> Node {
+    if let Some(path) = action(setting) {
+        form.properties.insert("action".into(), Value::Text(path));
+    }
+    form
+}
+
+fn setting_form(
+    person: &str,
+    name: &str,
+    label: &str,
+    values: &[String],
+    current: Option<String>,
+    action: &dyn Fn(&str) -> Option<String>,
+) -> Result<Node, Error> {
+    let input = crate::form::Input {
+        name: "value".into(),
+        summary: if name == PROFILE_SETTING {
+            "A profile sets several settings at once; a single preference beats it.".into()
+        } else {
+            format!("Your preference for {}.", label.to_lowercase())
+        },
+        required: true,
+        input: crate::form::InputType::Text,
+        one_of: Some(values.to_vec()),
+        default: current,
+    };
+    let form = crate::form::form(label, "", &self::key(person, name), &[input])?;
+    Ok(with_action(
+        relabel(form, label, &format!("Save {}", label.to_lowercase())),
+        name,
+        action,
+    ))
+}
+
+fn clear_form(
+    person: &str,
+    name: &str,
+    label: &str,
+    action: &dyn Fn(&str) -> Option<String>,
+) -> Result<Node, Error> {
+    let what = label.to_lowercase();
+    let form = crate::form::form(
+        &format!("Clear {what}"),
+        &format!("Go back to the default for {what}."),
+        &self::key(person, name),
+        &[],
+    )?;
+    Ok(with_action(
+        relabel(form, "", &format!("Clear {what}")),
+        name,
+        action,
+    ))
+}
+
+fn text_node(content: &str) -> Node {
+    Node {
+        kind: "text".into(),
+        hint: BTreeMap::new(),
+        replacement: None,
+        properties: [("content".to_string(), Value::Text(content.into()))].into(),
+        children: Vec::new(),
+    }
 }
 
 fn label(name: &str) -> String {
@@ -424,6 +560,7 @@ fn label(name: &str) -> String {
         "text-scale" => "Text scale (percent)",
         "spacing" => "Spacing",
         "target-size" => "Target size",
+        PROFILE_SETTING => "Profile",
         other => other,
     }
     .to_string()
