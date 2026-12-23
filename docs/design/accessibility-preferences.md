@@ -91,18 +91,27 @@ setting name next to the five in `src/setting.rs:32`, with:
 - `auto` in the list when a device can state the need. `auto` means "the device decides" and
   is resolved by the face (section 5), never sent to the server.
 
-The default equals today's behavior. A host that sets nothing renders byte for byte as it does
-now.
+The default equals today's behavior. A host that sets nothing serves every page's HTML byte for
+byte as it does now: at a default value the shell writes no `data-ui-*` attribute. The token
+stylesheet does grow (section 5 adds rules under `[data-ui-*]` selectors and media features),
+so its bytes are not compared; the computed style of every element in the gallery is
+(section 9). The one deliberate change is the floor's timeout warning (section 4.4), which
+fixes a defect rather than adding a preference.
 
 **The stack.** A value resolves through the five layers in `docs/design/ui-config.md`
 section 2. A person's preference is the fourth layer, so a value they set once holds on every
-screen of every arrangement unless the point of use states one explicitly. Point-of-use values
-are for the screen, never for overriding a person. A host may pin a setting, and a pinned
-accessibility setting must be one the person can still change in the browser or system
-(theme, for example, still follows `forced-colors`).
+screen of every arrangement. For most settings a point-of-use value (the fifth layer) wins
+over it, and a host may pin a setting. **Accessibility settings refuse both over a person's
+own value:** for the settings in section 4, a pin or a point-of-use value fills the value only
+where the person has stated none, and the stack skips it when the fourth layer is present. A
+screen that needs, say, a dark scene sets it for people who chose nothing; it never undoes a
+person's `theme=high-contrast`. This changes the order `ui-config.md` section 2 gives for these
+settings only (decision 16). The browser's own overrides stay out of reach of all five layers:
+`forced-colors` wins over every theme.
 
 **A profile** (`urn:iki:ui:profile:name:{profile}`) is a named set of `(setting, value)`
-pairs, for example `low-vision` = `text-scale=200, spacing=wide, theme=high-contrast`. A
+pairs, for example `larger-text-strong-contrast` = `text-scale=200, spacing=wide,
+theme=high-contrast`. A
 person applies a profile, which writes each value as their own preference, and can then change
 any one value. A profile is a starting point, never a diagnosis. Its name describes the
 settings ("larger text"), never a condition.
@@ -166,7 +175,7 @@ The web offers no way to do so, and guessing would mark the person (section 7).
 
 | Preference | Need | Kind | Values | HTML | GPUI | Test |
 |---|---|---|---|---|---|---|
-| `verbosity` | "The status messages say too much" or "I need them to say more." | V | **`standard`**, `brief` | Can: `#status` sentences gain a short form. Today each is one string (`assets/shell.js:173-183`). | Cannot: no accessibility tree (`ACCESSIBILITY.md:264`). | Unit test of each sentence's two forms. Screen reader: VoiceOver informational job only (`ACCESSIBILITY.md:249`). Everything else Blocked (`ACCESSIBILITY.md:250`). |
+| `verbosity` | "The status messages say too much" or "I need them to say more." | V | **`standard`**, `brief`, `full` (`brief`: the outcome only; `full`: the outcome, then what to do next, for example "Saved. Your changes are in version 4; Revert is in the Pane menu.") | Can: `#status` sentences gain a short and a long form. Today each is one string (`assets/shell.js:173-183`). | Cannot: no accessibility tree (`ACCESSIBILITY.md:264`). | Unit test of each sentence's three forms. Screen reader: VoiceOver informational job only (`ACCESSIBILITY.md:249`). Everything else Blocked (`ACCESSIBILITY.md:250`). |
 
 `verbosity` also governs an agent (section 8). It is not in the first set.
 
@@ -227,7 +236,7 @@ Blocked, since voice control reads the accessibility tree it lacks.
 | Preference | Need | Kind | Values | HTML | GPUI | Test |
 |---|---|---|---|---|---|---|
 | arrangement `focus` | "Only the thing I'm doing, nothing else." (COGA objective 5) | S | `config` = **host default**, `focus` | Can once ui-configs are built: one pane, maximized (a workspace already has `maximize={key}`, `src/workspace.rs:775-779`). | Can. | Support-matrix column. |
-| `live-updates` | "Numbers changing and badges appearing pull me away." (SC 2.2.2 Pause, Stop, Hide, <https://www.w3.org/TR/WCAG22/#pause-stop-hide>: auto-updating content shown beside other content needs a way to pause, stop or hide it. The floor is that control per view; this preference makes the choice hold everywhere.) | V | **`live`**, `on-request` | Can: at `on-request` the shell does not subscribe (`assets/shell.js:34-41`), and each live view shows "Refresh" and "Updated since you looked" once, in words, without a count. Badges are already quiet (`assets/shell.js:25-27`). | Not needed today: the native face subscribes to nothing (`grep -rn "EventSource\|subscribe" gpui/src` matches nothing). Its screens load once. | Shell test: no EventSource opened at `on-request`, and one Refresh control per live view. |
+| `live-updates` | "Numbers changing and badges appearing pull me away." (SC 2.2.2 Pause, Stop, Hide, <https://www.w3.org/TR/WCAG22/#pause-stop-hide>: auto-updating content shown beside other content needs a way to pause, stop or hide it. The floor is that control per view; this preference makes the choice hold everywhere.) | V | **`live`**, `on-request` | Can: at `on-request` the shell opens no push stream (`assets/shell.js:34-41`), so it cannot know that anything changed. Each live view shows a "Refresh" button instead, and nothing says "updated". Badges: today they are quiet only in that they are never SPOKEN (`assets/shell.js:25-27`); they still appear and poll. At `on-request` the shell starts no poll inside `[data-ui-quiet]`, and a badge shows the value it loaded with until the person presses Refresh. | Not needed today: the native face subscribes to nothing (`grep -rn "EventSource\|subscribe" gpui/src` matches nothing). Its screens load once. | Shell test: no EventSource opened and no poll request at `on-request`, and one Refresh control per live view. |
 
 ### 4.8 Vestibular and seizure
 
@@ -253,13 +262,14 @@ the floor and a preference only picks their style.
 | Limit | What serves it | Kind | Test |
 |---|---|---|---|
 | One hand | `target-size=44` (4.4) and the `linear` arrangement (S): one column in reading order, no splitters. The narrow layout already stacks (`assets/base.css:220-226`). | V + S | Viewport probes at 320 px. |
-| Low bandwidth | `data`: **`auto`**, `reduce`. At `reduce`: no map tiles (`CHANGELOG.md`, map renderer: tiles are opt-in), no scene canvas (show its replacement), `live-updates=on-request`, push rate 10 s. HTML can; GPUI fetches no tiles (`grep -rln tile gpui/` matches nothing). `auto` follows `prefers-reduced-data` (Media Queries 5, 12.6). | V | Count the requests a page makes at each value. |
+| Low bandwidth | `data`: **`auto`**, `reduce`. At `reduce`: no map tiles (`CHANGELOG.md`, map renderer: tiles are opt-in), no scene canvas (show its replacement), `live-updates=on-request`, push rate 10 s. HTML can; GPUI fetches no tiles (`grep -rln tile gpui/` matches nothing). `auto` follows `prefers-reduced-data` (Media Queries 5, 12.6), read by the shell with `matchMedia`: skipping tiles and the push stream is script, not CSS. MDN's compatibility table reports that no browser supports `prefers-reduced-data` (<https://developer.mozilla.org/en-US/docs/Web/CSS/@media/prefers-reduced-data>), so today `auto` equals today's behavior; once a browser ships it, `auto` stops equaling it for people whose device asks to save data. | V | Count the requests a page makes at each value. |
 | Bright light | `theme=high-contrast`. The device's `prefers-contrast: more` already selects it under `auto`. | V | Existing more-contrast axe mode. |
 
 ## 5. Browser-stated preferences as the HTML face's defaults
 
-Each row fills a setting's `auto` value, resolved in the browser by CSS (no script and no
-request). An explicit value a person sets wins over the device, because it sits above it in
+Each row fills a setting's `auto` value, resolved in the browser and never sent. Every row is
+CSS with no script, except `data=auto`: what it changes (tiles, the push stream) is requests,
+which only the shell script can skip (section 4.10). An explicit value a person sets wins over the device, because it sits above it in
 the stack.
 
 | Browser feature (Media Queries 5) | Setting it supplies | Today |
@@ -300,7 +310,10 @@ A person owns a profile and carries it between hosts. It needs:
 5. **No signature required**: it is the person's own data and grants nothing. A setting value
    cannot carry authority (`src/setting.rs:65-67` bounds it to short text).
 6. **Works signed out**: with no person, the browser keeps the values in `localStorage` as it
-   keeps the theme (`assets/shell.js:106-125`), and exporting still works.
+   keeps the theme (`assets/shell.js:106-125`), and exporting still works. **After sign-in the
+   person's stored preference wins.** A value kept in the browser for a setting the person has
+   stored is dropped. For a setting they have not stored, the preferences screen offers it once
+   ("This browser uses: Dark theme. Keep it?") and writes nothing until they say yes.
 
 ## 7. Privacy rules
 
@@ -377,7 +390,7 @@ or text:
 
 | Preference | What the agent does |
 |---|---|
-| `verbosity` | `brief`: one sentence per result. `standard`: as the screen says it. |
+| `verbosity` | `brief`: the outcome only. `standard`: as the screen says it. `full`: the outcome, then what the person can do next. |
 | `plain-language` | Says things in short, common words and explains any term it has to use. |
 | `symbols` | When it shows text, puts symbols beside the words, as the face would. |
 | `steps` | Says "step 2 of 4" before each step of a flow. |
@@ -394,12 +407,14 @@ anyone else what the person set.
 
 ## 9. Testing
 
-- **Each value is a column of the support matrix** (`ui-config.md` section 7), with Pass,
-  Fail or Blocked per check and its evidence. The axe workflow's media modes
-  (`axe/check.mjs:16-18`) grow a mode per setting value: a `data-ui-*` attribute on `<html>`
-  as well as emulated media.
+- **Each profile is a column of the support matrix**, as `ui-config.md` section 7 says
+  (its line 139), with Pass, Fail or Blocked per check and its evidence. Every value appears
+  in at least one shipped profile, so every value is checked. Within a column, the axe
+  workflow's media modes (`axe/check.mjs:16-18`) grow a mode per value the profile sets: a
+  `data-ui-*` attribute on `<html>` as well as emulated media.
 - **Default equals today**: a test renders the gallery with every new setting at its
-  default and compares it with today's snapshots, byte for byte. `tests/accessibility_preferences.rs`
+  default and compares each page's HTML with today's, byte for byte, and the computed style of
+  every element with today's (the stylesheet's bytes change; section 3). `tests/accessibility_preferences.rs`
   pins today's names, defaults and media features so this comparison has a fixed base.
 - **Blocked until someone runs it**: every person's pass; screen reader beyond the eight
   VoiceOver checks (`ACCESSIBILITY.md:250`); magnifier, speech input, switch access and
@@ -482,3 +497,8 @@ follows each value where it can, `text-scale` first.
     and refer today's behavior as a defect against the floor (a ledger item, not this spike).
     Keep `timing` (**`floor`**, `early`) for warning earlier. The alternative, arguing the
     Essential exception, does not hold: extending a session does not invalidate the activity.
+16. **Pins and point-of-use values against a person's accessibility preference.** The stack
+    lets the fifth layer win over the fourth, and lets a host pin. **Recommend:** for the
+    settings in section 4, neither overrides a person's stated value; they fill it only where
+    the person stated none (section 3). A host that truly cannot honor a value says so on the
+    screen and in the support matrix as Blocked, rather than silently replacing it.
