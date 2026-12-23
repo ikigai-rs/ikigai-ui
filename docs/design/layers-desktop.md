@@ -1079,8 +1079,10 @@ Every place the decided principles were unclear, missing or awkward here:
 8. **The accessible face needs authentication.** "Run the same arrangements on the HTML face"
    makes a local web server, and that needs a credential that is not bound to its holder
    (`## Tokens`). The principles say nothing about how a local face authenticates. A shared
-   rule (loopback only, a launch token per press kept out of argument lists, no cookie, `no-store`, `Host` and `Origin` checks) belongs in
-   ui-config §7.
+   rule (loopback only, a launch token per press kept out of argument lists, no cookie, `no-store`,
+   `Host` and `Origin` checks made in the door's admission before anything answers, since `OPTIONS`,
+   `?description` and the push stream never reach the kernel) belongs in ui-config §7. And a
+   header-carried session makes the accessible face script-only (decision 16).
 9. **Focus on a live update, native face.** "Focus never moves" holds on the HTML face
    (README.md:215-217) and not on the native one, which rebuilds focus on every load
    (`gpui/src/native.rs:345-353`). The principle should state that both faces keep focus, by
