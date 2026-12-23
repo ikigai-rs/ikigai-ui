@@ -804,3 +804,59 @@ fn contrast_is_no_setting_and_is_asked_for_through_the_theme() {
     let kernel = host(&Preferences::new());
     assert!(common::source(&kernel, &format!("{}contrast", setting::PREFIX)).is_err());
 }
+
+/// A refused write cuts nothing (ledger #5203, rework 3 point 4): the kernel cuts a write's
+/// target whenever its endpoint ran, unless the endpoint says it wrote nothing. Bob's Sink and
+/// Delete at Alice's name, and Alice's own refused body, leave Alice's cached page in place.
+#[test]
+fn a_refused_write_never_cuts_another_persons_cache() {
+    let prefs = Preferences::new();
+    let kernel = host(&prefs);
+    let (alice, bob) = (person(ALICE), person(BOB));
+    sink(&kernel, &alice, ALICE, "motion reduce").unwrap();
+    let scope = prefs
+        .scope(
+            ALICE,
+            &Stack::new(),
+            &format!("urn:demo:space:screen:person:{ALICE}"),
+        )
+        .unwrap();
+    let face = || req(Verb::Source, "urn:iki:ui:face:screen:plain");
+    let motion = || req(Verb::Source, &format!("{}motion", setting::PREFIX));
+    let warm = || {
+        block_on(kernel.issue_in(face(), &alice, scope.clone())).unwrap();
+        block_on(kernel.issue_in(motion(), &alice, scope.clone())).unwrap();
+        assert!(kernel.is_cached_in(&face(), &alice, &scope));
+        assert!(kernel.is_cached_in(&motion(), &alice, &scope));
+    };
+    let still = |what: &str| {
+        assert!(
+            kernel.is_cached_in(&face(), &alice, &scope),
+            "{what}: the page"
+        );
+        assert!(
+            kernel.is_cached_in(&motion(), &alice, &scope),
+            "{what}: the setting"
+        );
+    };
+    warm();
+    assert!(matches!(
+        sink(&kernel, &bob, ALICE, "motion auto"),
+        Err(Error::NotFound(_))
+    ));
+    still("Bob's Sink");
+    let del = issue(
+        &kernel,
+        req(Verb::Delete, &preference::name(ALICE).unwrap()),
+        &bob,
+    );
+    assert!(matches!(del, Err(Error::NotFound(_))), "{del:?}");
+    still("Bob's Delete");
+    assert!(sink(&kernel, &alice, ALICE, "motion sideways").is_err());
+    still("Alice's refused body");
+    assert!(sink(&kernel, &alice, ALICE, "").is_err());
+    still("Alice's empty body");
+    // A write that stores is still cut.
+    sink(&kernel, &alice, ALICE, "motion auto").unwrap();
+    assert!(!kernel.is_cached_in(&face(), &alice, &scope));
+}

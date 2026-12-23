@@ -306,11 +306,16 @@ impl Preferences {
         let store = self.clone();
         FnEndpoint::new("ui-preference", move |inv: &Invocation<'_>| {
             let iri = inv.request.target.to_string();
+            // The kernel cuts a write's target whenever this ran, unless it is told nothing was
+            // written: every return that stores nothing says so, so a refused write (another
+            // person's, or a refused body) never recomputes the person's settings and pages.
             let Some(person) = parse_name(&iri) else {
+                inv.nothing_written();
                 return Err(Error::NotFound(iri));
             };
             // Only the person: anyone else learns nothing, not even whether it exists.
             if !inv.capability.acts_as(person) {
+                inv.nothing_written();
                 return Err(Error::NotFound(iri));
             }
             let person = person.to_string();
@@ -334,13 +339,16 @@ impl Preferences {
                     }
                 }
                 Verb::Sink => {
-                    let content = inv.inline_arg("content")?.to_vec();
-                    let media = if inv.request.args.contains_key("content-type") {
-                        Some(inv.inline_str("content-type")?.to_string())
-                    } else {
-                        None
-                    };
-                    let stated = parse_body(&content, media.as_deref())?;
+                    let parsed = (|| {
+                        let content = inv.inline_arg("content")?.to_vec();
+                        let media = if inv.request.args.contains_key("content-type") {
+                            Some(inv.inline_str("content-type")?.to_string())
+                        } else {
+                            None
+                        };
+                        parse_body(&content, media.as_deref())
+                    })();
+                    let stated = parsed.inspect_err(|_| inv.nothing_written())?;
                     let mut held = store.held();
                     if stated.is_empty() {
                         held.remove(&person);
@@ -353,7 +361,10 @@ impl Preferences {
                     store.held().remove(&person);
                     Ok(empty())
                 }
-                _ => Err(Error::NotFound(iri)),
+                _ => {
+                    inv.nothing_written();
+                    Err(Error::NotFound(iri))
+                }
             }
         })
         .with_description(description())
