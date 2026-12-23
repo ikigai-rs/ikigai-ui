@@ -1,10 +1,21 @@
 # Each cache entry under each name it hangs from (a dependency), with its state in words.
+# An entry hangs from every name it was computed from (dozens each, ledger #5240), so the
+# pane's first rows come from the first names alone: the subquery picks the first 101 names
+# (the lens's bound, 100, and one more to say there were more), and only their entries are
+# joined and sorted, never every entry under every name. Each name has an entry, so the rows
+# are the ones the whole join sorted would give.
 PREFIX ik: <https://ikigai-rs.dev/ns#>
 SELECT ?focus ?group ?item ?label WHERE {
+  {
+    SELECT ?thread WHERE {
+      GRAPH <urn:iki:ui:lens:readout:name:cache> { ?any ik:hangsFrom ?thread }
+    } GROUP BY ?thread ORDER BY STR(?thread) LIMIT 101
+  }
   GRAPH <urn:iki:ui:lens:readout:name:cache> {
-    ?entry a ik:CacheEntry ; ik:resolvedFrom ?item ; ik:entryState ?state ;
-           ik:mediaType ?type ; ik:hangsFrom ?thread .
+    ?entry ik:hangsFrom ?thread ; a ik:CacheEntry ; ik:resolvedFrom ?item ;
+           ik:entryState ?state ; ik:mediaType ?type .
   }
   BIND(STRAFTER(STR(?thread), "urn:ikigai:thread:") AS ?group)
   BIND(CONCAT(STR(?item), " (", ?state, ", ", ?type, ")") AS ?label)
 } ORDER BY ?group STR(?item)
+LIMIT 101

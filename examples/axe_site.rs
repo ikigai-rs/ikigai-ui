@@ -84,14 +84,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .output(ikigai_ui::model::MEDIA_TYPE),
         ),
     );
-    let kernel = common::host_with(
-        None,
-        vec![
-            std::sync::Arc::new(atoms),
-            std::sync::Arc::new(debugger),
-            std::sync::Arc::new(preferences),
-        ],
-    );
+    let spaces: Vec<std::sync::Arc<dyn ikigai_core::Space>> = vec![
+        std::sync::Arc::new(atoms),
+        std::sync::Arc::new(debugger),
+        std::sync::Arc::new(preferences),
+    ];
+    let kernel = common::host_with(None, spaces.clone());
+    // The debugger's pages are written from a kernel of their own over the same spaces (ledger
+    // #5240), whose cache holds what the debugger itself reads: the cache pane reads the whole
+    // cache, and this kernel's, after every page above, was 1,976 entries hanging from 95,902
+    // names, a read that ran past the store's 5 s budget in a debug build.
+    let debug_kernel = common::debug_site(spaces)?;
     let mut files: Vec<(String, String, Vec<u8>)> = Vec::new();
     // The assets, at the paths the shell links them by (the door's route-table entry:
     // /ui/x is urn:iki:ui:x).
@@ -186,7 +189,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ] {
         let screen = ikigai_ui::workspace::face_name(&debug_workspace, &Default::default());
         let at = ikigai_core::Iri::parse(format!("urn:iki:ui:html:screen:{screen}"))?;
-        let body = futures::executor::block_on(kernel.issue(
+        let body = futures::executor::block_on(debug_kernel.issue(
             ikigai_core::Request::new(ikigai_core::Verb::Source, at),
             &cap,
         ))?;

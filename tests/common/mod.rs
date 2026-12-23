@@ -390,3 +390,13 @@ pub fn attribute<'a>(html: &'a str, name: &str) -> &'a str {
     let rest = &html[at + name.len() + 3..];
     &rest[..rest.find('"').unwrap()]
 }
+
+/// The kernel the axe site writes the debugger's pages from (ledger #5240): one over `extra`
+/// as [`host_with`], whose cache holds the example graph, read once so the cache, explain and
+/// dependents panes have something to show, and nothing else. The cache pane reads the whole
+/// cache; on the kernel every other page is written from, it read 1,976 entries.
+pub fn debug_site(extra: Vec<Arc<dyn Space>>) -> Result<Kernel> {
+    let kernel = host_with(None, extra);
+    source(&kernel, ikigai_ui::scene::EXAMPLE_GRAPH)?;
+    Ok(kernel)
+}

@@ -555,3 +555,127 @@ fn a_page_or_screen_named_render_is_refused_in_words() {
         );
     }
 }
+
+/// The cache readout's Turtle as root: what the cache pane reads, whole.
+fn cache_turtle(k: &ikigai_core::Kernel) -> String {
+    let rep = block_on(
+        k.issue(
+            Request::new(Verb::Source, Iri::parse("urn:kernel:cache").unwrap())
+                .with_arg("as", ArgRef::Inline(b"text/turtle".to_vec())),
+            &Capability::root(),
+        ),
+    )
+    .unwrap();
+    String::from_utf8(rep.bytes).unwrap()
+}
+
+/// `query` over the cache readout, as the cache pane runs it, as SPARQL results JSON.
+fn over_cache(k: &ikigai_core::Kernel, query: &str) -> serde_json::Value {
+    let rep = block_on(
+        k.issue(
+            Request::new(Verb::Source, Iri::parse("urn:sparql:select").unwrap())
+                .with_arg("query", ArgRef::Inline(query.as_bytes().to_vec()))
+                .with_arg(
+                    "graph",
+                    ArgRef::Inline(b"urn:iki:ui:lens:readout:name:cache".to_vec()),
+                ),
+            &Capability::root(),
+        ),
+    )
+    .unwrap();
+    serde_json::from_slice(&rep.bytes).unwrap()
+}
+
+/// The axe site's debugger pages (ledger #5240) read a cache of what the debugger itself reads.
+/// They were written from the kernel every other page was, and the cache pane, which reads the
+/// whole cache, read 1,976 entries hanging from 95,902 names there: past the store's 5,000 ms
+/// budget in the voiceover job's debug build. Counted, not timed, so it cannot flake.
+#[test]
+fn the_axe_sites_debugger_reads_a_cache_of_its_own() {
+    let (space, iri) =
+        ikigai_ui::debug::mount("urn:person:demo", ikigai_ui::scene::EXAMPLE_GRAPH).unwrap();
+    let k = common::debug_site(vec![Arc::new(space) as Arc<dyn Space>]).unwrap();
+    let html = page_html(&k, &iri, None);
+    // The cache pane still has the selected name to show, marked.
+    let cache = pane(&html, "cache");
+    assert!(
+        cache.contains(&format!("{} (live", ikigai_ui::scene::EXAMPLE_GRAPH)),
+        "{cache}"
+    );
+    let turtle = cache_turtle(&k);
+    let entries = turtle.matches(" a ik:CacheEntry").count();
+    let edges = turtle.matches("ik:hangsFrom").count();
+    println!("after the debug page: {entries} entries, {edges} hangsFrom edges");
+    assert!(entries <= 200, "{entries} cache entries");
+    assert!(edges <= 1_000, "{edges} hangsFrom edges");
+}
+
+/// The cache pane's query before ledger #5240: every entry joined to every name it hangs from,
+/// then all of it sorted, for the first 101 rows.
+const CACHE_QUERY_BEFORE: &str = r#"PREFIX ik: <https://ikigai-rs.dev/ns#>
+SELECT ?focus ?group ?item ?label WHERE {
+  GRAPH <urn:iki:ui:lens:readout:name:cache> {
+    ?entry a ik:CacheEntry ; ik:resolvedFrom ?item ; ik:entryState ?state ;
+           ik:mediaType ?type ; ik:hangsFrom ?thread .
+  }
+  BIND(STRAFTER(STR(?thread), "urn:ikigai:thread:") AS ?group)
+  BIND(CONCAT(STR(?item), " (", ?state, ", ", ?type, ")") AS ?label)
+} ORDER BY ?group STR(?item)
+LIMIT 101"#;
+
+/// The cache pane's query joins only the first 101 names' entries (ledger #5240), and over a
+/// cache with more names than that answers the rows the whole join sorted answered.
+#[test]
+fn the_cache_query_joins_only_the_first_names_and_answers_the_same_rows() {
+    let (k, iri) = host();
+    for (name, _, _) in common::PAGES {
+        for theme in ikigai_ui::THEMES {
+            common::text(&k, &format!("urn:demo:page:{name}"), &[("theme", theme)]);
+        }
+    }
+    page_html(&k, &iri, None);
+    let turtle = cache_turtle(&k);
+    let names: std::collections::BTreeSet<&str> = turtle
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("ik:hangsFrom <"))
+        .collect();
+    assert!(
+        names.len() > 101,
+        "only {} names: the cut is not reached",
+        names.len()
+    );
+    let query = ikigai_ui::debug::LENSES
+        .iter()
+        .find(|(name, _, _)| *name == "kernel-cache")
+        .unwrap()
+        .2;
+    // Its own LIMIT is the lens's bound and one more, and its subquery reads that many names.
+    let lens: serde_json::Value = serde_json::from_str(
+        ikigai_ui::debug::LENSES
+            .iter()
+            .find(|(name, _, _)| *name == "kernel-cache")
+            .unwrap()
+            .1,
+    )
+    .unwrap();
+    let limit = format!("LIMIT {}", lens["bound"].as_u64().unwrap() + 1);
+    assert_eq!(query.matches(&limit).count(), 2, "{query}");
+    let after = over_cache(&k, query);
+    let rows = after["results"]["bindings"].as_array().unwrap();
+    assert_eq!(rows.len(), 101);
+    let before = over_cache(&k, CACHE_QUERY_BEFORE);
+    let before = before["results"]["bindings"].as_array().unwrap();
+    // The same rows in the same order of name and item. Rows tied on both (one name read
+    // under two arguments) may come in either order from either query, so they are compared
+    // as a set.
+    let key = |r: &serde_json::Value| (r["group"].to_string(), r["item"].to_string());
+    assert_eq!(
+        rows.iter().map(key).collect::<Vec<_>>(),
+        before.iter().map(key).collect::<Vec<_>>()
+    );
+    let mut a: Vec<String> = rows.iter().map(|r| r.to_string()).collect();
+    let mut b: Vec<String> = before.iter().map(|r| r.to_string()).collect();
+    a.sort();
+    b.sort();
+    assert_eq!(a, b);
+}
