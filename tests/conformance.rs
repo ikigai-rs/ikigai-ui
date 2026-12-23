@@ -106,6 +106,7 @@ fn conforms() {
             "resource:urn:iki:ui:workspace:person:urn:person:probe:name:probe",
         ))
         .pure("ui-shape-workspace")
+        .pure("ui-profile-name")
         .cacheable("test-action-probe")
         .cacheable("ui-lens-extend")
         .cacheable("ui-lens-connect");

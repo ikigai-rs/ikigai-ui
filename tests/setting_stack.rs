@@ -40,7 +40,7 @@ fn host(prefs: &Preferences) -> Kernel {
     let space = EndpointSpace::new()
         .bind(Exact::new("urn:iki:ui:screen:name:plain"), plain())
         .bind(
-            UriTemplate::parse(&format!("{}{{p}}:name:{{setting}}", preference::PREFIX)).unwrap(),
+            UriTemplate::parse(format!("{}{{p}}:name:{{setting}}", preference::PREFIX)).unwrap(),
             prefs.endpoint(),
         );
     common::host_with(None, vec![Arc::new(space)])
