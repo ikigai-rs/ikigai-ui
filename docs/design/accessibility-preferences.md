@@ -818,7 +818,7 @@ The `src/` lines in the PR 120 cells are at 40edf64 on its branch, not on main.
    **On a host whose ui-config ships no high-contrast theme:** the four themes are this
    crate's (`src/lib.rs:159`) and every host serves them; a ui-config picks a theme by name or
    ships another beside them (`ui-config.md` section 3, its lines 72-73), and cannot remove
-   one. So the person chooses "High contrast" on the preferences screen or the chooser, and
+   one. So the person chooses "High contrast" on the preferences screen (signed out, the chooser), and
    because `theme` is an accessibility value (decision 20), neither the config's default nor
    a pin takes it away. **What `prefers-contrast: more` selects:** the high-contrast tokens
    (`assets/tokens.template.css:22-27`) whenever the theme is not the person's own choice:
