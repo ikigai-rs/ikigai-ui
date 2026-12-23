@@ -120,7 +120,9 @@ fn each_nearer_source_wins() {
     assert!(Stack::new()
         .set(Source::Library, "motion", "reduce")
         .is_err());
-    assert!(Stack::new().set(Source::Host, "colour", "red").is_err());
+    assert!(Stack::new()
+        .set(Source::Host, "not-a-setting", "red")
+        .is_err());
 }
 
 #[test]
@@ -444,7 +446,7 @@ fn a_person_sets_only_what_is_theirs_to_set() {
         err
     };
     // Not a person's to set: the setting is named, the value never is.
-    for name in ["target", "viewer", "locale", "density", "colour"] {
+    for name in ["target", "viewer", "locale", "density", "not-a-setting"] {
         let err = invalid(sink(&kernel, &alice, ALICE, &format!("{name} svg")), name);
         assert!(!format!("{err:?}").contains("svg"), "{err:?}");
         assert!(format!("{err:?}").contains(name), "{err:?}");
@@ -557,6 +559,19 @@ fn debug_prints_a_count_only() {
         "{shown}"
     );
     assert!(shown.contains('1'), "{shown}");
+    // A stack holding her preferences: counts only, no value and no setting's name.
+    let stack = prefs
+        .stack(ALICE, Stack::new().pin("theme").unwrap())
+        .set(Source::Request, "spacing", "wide")
+        .unwrap();
+    let shown = format!("{stack:?}");
+    for word in ["reduce", "motion", "wide", "spacing", "theme", "alice"] {
+        assert!(!shown.contains(word), "{word}: {shown}");
+    }
+    assert!(
+        shown.contains("preference: 1") && shown.contains("pinned: 1"),
+        "{shown}"
+    );
 }
 
 fn hidden(got: &Result<Representation, Error>) -> bool {

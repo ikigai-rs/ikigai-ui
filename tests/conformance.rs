@@ -155,9 +155,12 @@ fn conforms() {
         .opt_out_check(
             "ui-preference",
             Check::Outputs,
-            "Delete takes no content, so the pipeline probe cannot fire it as the person; \
-             tests/setting_stack.rs no_principal_or_two_is_not_found_on_every_verb_and_root_reads \
-             deletes as the owner and reads Exists NotFound after.",
+            "waived per endpoint, as the suite waives, but needed for Delete alone: Delete \
+             takes no content, so the pipeline probe cannot fire it (unwaived, the run says \
+             `unprobed: ui-preference delete OUTPUTS`). Source (text/plain), Sink (text/html) \
+             and Exists are probed by the fixtures above and pass unwaived. \
+             tests/setting_stack.rs a_second_person_never_reads_or_writes_the_first_persons_preference \
+             deletes as the owner and reads the default back.",
         )
         .opt_out_check(
             "ui-preference",

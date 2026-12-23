@@ -1,7 +1,9 @@
 # Design: ui-configs
 
-Status: **decided 2026-12-22; not built.** This is a design document. It changes
-no code.
+Status: **decided 2026-12-22; partly built.** This is a design document. The
+setting stack of section 2 and a person's preferences are built (`setting::Stack`,
+`preference`, ledger #5203); the ui-config resource itself, its slots, flows and
+trust are not.
 
 A **ui-config** is a named arrangement of screens, slots, lenses, flows and setting
 defaults. A host ships one or more, one of them the default. A host that allows it

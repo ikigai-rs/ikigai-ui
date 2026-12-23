@@ -280,6 +280,10 @@ WebKit 27.2 and Node 24.
 - **The 3D scene draws pixels only.** A screen reader hears the scene's name, its keys and what
   `#status` says, and reads the graph itself in the replacement: the replacement is the
   accessible form, not a description of the picture. The GPUI face shows the replacement.
+- **Preferences are lost at restart.** A person's preferences (`ikigai_ui::preference`) are held
+  in the host's memory, `preference::Preferences`, and nothing writes them to disk: when the host
+  restarts, every person's preferences, and the profile they chose, are gone, and each setting
+  falls back to the host's and the library's defaults until they set it again.
 
 ## Settings for needs that are values (ledger #5203)
 

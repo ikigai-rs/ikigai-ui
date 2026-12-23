@@ -956,3 +956,36 @@ async fn the_preferences_page_saves_announces_and_shows_a_change() {
     .await;
     assert!(!elsewhere.starts_with("HTTP/1.1 200"), "{elsewhere}");
 }
+
+/// A save with no script (no `HX-Request`) is answered 303 back to the preferences page, which
+/// then shows the stored value: the form works without JavaScript.
+#[tokio::test(flavor = "current_thread")]
+async fn a_preferences_post_without_script_goes_back_to_the_page() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(ikigai_ui_demo::serve(listener, Store::default()));
+    let body = "motion=reduce&text-scale=150";
+    let request = format!(
+        "POST /preference HTTP/1.1\r\nHost: {addr}\r\n\
+         Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).await.unwrap();
+    assert!(answer.starts_with("HTTP/1.1 303"), "{answer}");
+    let location = answer
+        .lines()
+        .find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.eq_ignore_ascii_case("location")
+                .then(|| v.trim().to_string())
+        })
+        .unwrap_or_else(|| panic!("no Location: {answer}"));
+    assert!(location.ends_with("/page/preferences"), "{location}");
+    let page = call(addr, "GET", "/page/preferences", "").await;
+    assert!(page.contains("value=\"reduce\" selected"), "{page}");
+    assert!(page.contains("value=\"150\" selected"), "{page}");
+}

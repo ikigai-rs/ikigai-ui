@@ -91,8 +91,11 @@ fn conforms() {
         .opt_out_check(
             "ui-preference",
             Check::Outputs,
-            "Delete takes no content, so the pipeline probe cannot fire it as the person; \
-             ikigai-ui's tests/setting_stack.rs deletes as the owner and reads Exists after.",
+            "waived per endpoint, as the suite waives, but needed for Delete alone: Delete \
+             takes no content, so the pipeline probe cannot fire it (ikigai-ui's \
+             tests/conformance.rs, unwaived, says `unprobed: ui-preference delete OUTPUTS`). \
+             Source, Sink and Exists are probed by the fixtures above. ikigai-ui's \
+             tests/setting_stack.rs deletes as the owner and reads the default back.",
         )
         .opt_out_check(
             "ui-preference",

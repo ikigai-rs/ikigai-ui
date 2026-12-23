@@ -289,11 +289,24 @@ pub struct Resolved {
 /// pinned setting ignores the person too.
 ///
 /// The stack holds values, never names of who set them: a person's preference is resolved into
-/// it by the host, and nothing here writes a value to a log line or an error message.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// it by the host, and nothing here writes a value to a log line or an error message. Its
+/// `Debug` shows counts only, never a value (a stack can hold a person's preferences).
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Stack {
     layers: std::collections::BTreeMap<Source, std::collections::BTreeMap<String, String>>,
     pinned: std::collections::BTreeSet<String>,
+}
+
+/// Counts only: how many values each source holds and how many settings are pinned, never a
+/// value (a stack can hold a person's preferences) nor which settings were set.
+impl std::fmt::Debug for Stack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut d = f.debug_struct("Stack");
+        for (source, layer) in &self.layers {
+            d.field(source.word(), &layer.len());
+        }
+        d.field("pinned", &self.pinned.len()).finish()
+    }
 }
 
 impl Stack {
