@@ -306,11 +306,13 @@ fn description() -> Description {
             .input(
                 ArgSpec::new("content")
                     .summary("the value, as a body (a piped value)")
+                    .class(crate::XSD_STRING)
                     .optional(),
-            ),
+            )
+            .output(setting::MEDIA_TYPE),
         )
-        .action(verb(Verb::Delete, "Clear the preference."))
-        .action(verb(Verb::Exists, "Whether the person set it."))
+        .action(verb(Verb::Delete, "Clear the preference.").output(setting::MEDIA_TYPE))
+        .action(verb(Verb::Exists, "Whether the person set it.").output(setting::MEDIA_TYPE))
         .verb(Verb::Meta)
 }
 
