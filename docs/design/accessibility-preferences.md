@@ -116,11 +116,18 @@ shell script a change applies at once and the button is hidden (`src/lib.rs:416-
   With no script, the chooser is not shown at all, rather than shown as a control that does
   nothing, and the page follows the device's `auto` values by CSS (section 5). That person
   cannot choose a theme (decision 13).
-- **A signed-in page's header** holds the chooser as a POST form to
-  `urn:iki:ui:preference:person:{p}` with a Save button, showing the value read from the
-  person's space. With no script, Save writes the preference (section 7, rule 1) and the door
-  answers 303 to the page named in the route's `redirect` (ikigai-web 0.7.0 README, "A form POST's success page"); a host binds the preferences route with one. With script,
-  a change saves at once and the button is hidden, as Apply is today.
+- **A signed-in page's header** holds no form. It shows the current theme, read from the
+  person's space, as text ("Theme: High contrast"), and a link, "Preferences", to the
+  preferences screen. That screen is one POST form to `urn:iki:ui:preference:person:{p}`
+  holding every setting a person sets, with one Save. A write replaces every pair (section 7,
+  rule 1), so a header form holding only the theme would erase the person's text scale,
+  motion and every other value each time it was saved; the header therefore posts nothing.
+  With no script, Save writes the whole set and the door answers 303 to the page named in the
+  route's `redirect` (ikigai-web 0.7.0 README, "A form POST's success page"); a host binds the
+  preferences route with one. **What this costs** a person who changes theme often: a link,
+  a choice and a Save, on another page, where today it is one choice in the header. Whether
+  a write may instead set only the names it gives, which would let the header post the theme
+  alone, is decision 27.
 - **`?theme=` in an existing link** no longer sets anything. The page endpoint keeps `theme`
   as a declared input for one purpose: a request that carries it is answered with a 301 to the
   same URL without it, and the page then renders the person's own value (or `auto`). The
@@ -511,8 +518,10 @@ held. What no rule here can hide is said plainly at the end.
    conditional write above.
 2. **No preference value in a URL, query or path.** Today's `theme=` (section 1) goes: the
    page endpoint stops taking `theme` as an argument (`src/lib.rs:1670-1678`), and the shell
-   stops reading it from the URL (`assets/shell.js:131-134`). A signed-in person's chooser is
-   a POST form to their preference resource, which works with no script. A signed-out person
+   stops reading it from the URL (`assets/shell.js:131-134`). A signed-in person chooses a
+   theme on the preferences screen, one POST form to their preference resource holding every
+   setting, which works with no script; the header holds the current theme and a link to it
+   (section 3). A signed-out person
    with script keeps the choice in `localStorage` and applies it in the browser, as today. A
    signed-out person with no script **cannot** choose an explicit value. They still get every
    `auto` value their device states, by CSS with no script (section 5). Section 3,
@@ -669,8 +678,9 @@ states it, so its default is simply `live`:
    the stack today. Building it means the three steps of "How a face honors a value"
    (section 3): the page endpoint reads `theme` with `setting::read` instead of the `theme`
    argument (`src/lib.rs:1670-1678`); the chooser is spliced under a name with no theme
-   segment (`assets/shell.html:17`) and writes the person's preference through a Sink instead
-   of `theme=` in a URL (section 7); and the native window reads it from its screen space
+   segment (`assets/shell.html:17`), and a signed-in person's theme is written by the
+   preferences screen's one form, through a Sink that takes every pair, instead of `theme=` in
+   a URL (sections 3 and 7); and the native window reads it from its screen space
    instead of its command line (`gpui/src/main.rs:46-47`).
 2. `motion`: **`auto`**, `reduce`.
 3. `text-scale`: **`100`**, `125`, `150`, `200`.
@@ -884,3 +894,17 @@ The `src/` lines in the PR 120 cells are at 40edf64 on its branch, not on main.
     delegates to their agent's host and nothing broader. The cost: the endpoint checks a
     capability scope instead of `acts_as`, and a delegated read covers every setting
     (decision 12).
+27. **A write replaces every pair, or sets only the names it gives (an empty value removing
+    that name).** Open; the owner has been asked, and until an answer this document says
+    replace (section 7, rule 1), which is what the setting stack builds. **Replace** costs
+    this: any client that sends a partial set erases the rest, so no screen may post fewer
+    settings than the person has, and the header cannot hold a one-setting theme form
+    (section 3); two tabs that save at once lose the earlier save whole (section 7, rule 1).
+    **Merge** costs this: a partial form is safe, so the header could post the theme alone;
+    removal is the empty value for that name, so a "Not set" option still clears one setting;
+    and a client can no longer clear a setting by leaving it out, so a client that means
+    "these are all my settings" must send an empty value for every name it does not set.
+    **Recommend:** merge. Every form this design draws sends every name it holds (a `<select>`
+    always submits its option, section 7, rule 1), so the empty value is already how a person
+    removes one value, and merge then removes the one way a partial client destroys data a
+    person never saw.
