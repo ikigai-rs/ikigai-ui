@@ -127,7 +127,8 @@ pub type Pairs = BTreeMap<String, String>;
 /// Check a Sink's body, all or nothing: at most [`MAX_BODY`] bytes (checked before it is
 /// parsed), `name value` lines ([`MEDIA_TYPE`], or no media type) or a form body ([`FORM`]),
 /// each name once and one a person sets ([`settable_names`]), each value admitted. An empty
-/// value states no preference for that name. A body with no pair is refused, never a clear.
+/// value states no preference for that name; a form field with no name (a submit button's) is
+/// no pair. A body with no pair is refused, never a clear.
 /// A refusal names the setting (or says the name is not one), never the value.
 pub fn parse_body(content: &[u8], content_type: Option<&str>) -> Result<Pairs, Error> {
     let refuse = |detail: String| Error::InvalidArgument {
@@ -157,9 +158,12 @@ pub fn parse_body(content: &[u8], content_type: Option<&str>) -> Result<Pairs, E
                 (n.to_string(), v.trim().to_string())
             })
             .collect(),
+        // A field with no name carries nothing: htmx sends the clicked submit button, which has
+        // none, as `=`.
         Some(FORM) => ikigai_fn::html::form_pairs(text.trim())
             .map_err(|_| refuse("not a form body".into()))?
             .into_iter()
+            .filter(|(n, _)| !n.is_empty())
             .map(|(n, v)| (n, v.trim().to_string()))
             .collect(),
         Some(_) => {

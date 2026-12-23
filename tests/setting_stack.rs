@@ -508,6 +508,13 @@ fn a_person_sets_only_what_is_theirs_to_set() {
     )
     .unwrap();
     assert_eq!(got.bytes, b"spacing wide\n");
+    // The clicked submit button, which has no name, as htmx sends it: no pair, never refused.
+    sink_form(&kernel, &alice, ALICE, "motion=reduce&spacing=&=").unwrap();
+    assert_eq!(value(&prefs, ALICE, "motion"), "reduce");
+    invalid(
+        sink_form(&kernel, &alice, ALICE, "="),
+        "a nameless field alone",
+    );
     // Every value empty: a set with no pair, so nothing is stored and Exists says so.
     sink_form(&kernel, &alice, ALICE, "spacing=").unwrap();
     assert!(issue(

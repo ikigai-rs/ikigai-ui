@@ -902,7 +902,7 @@ async fn the_preferences_page_saves_announces_and_shows_a_change() {
         addr,
         "POST",
         "/preference",
-        "motion=reduce&spacing=&profile=calm",
+        "motion=reduce&spacing=&profile=calm&=",
     )
     .await;
     assert!(saved.starts_with("HTTP/1.1 200"), "{saved}");
