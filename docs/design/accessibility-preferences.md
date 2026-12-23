@@ -613,8 +613,10 @@ the person's preference resource, `urn:iki:ui:preference:person:{p}`, and gives 
 the fixed behavior sentences the table maps the values to. The agent's host needs one
 capability for this, `urn:cap:ui:preference:read:person:{p}`, delegated by the person and
 attenuated to that scope alone (`src/context.rs:26` attenuates a capability to scopes); never
-the write capability. The resource is read whole, so the enactor itself ignores every name not
-in its table. It honors the values that mean something in speech or text:
+the write capability. Whether a person may delegate it at all is decision 26. The resource is
+read whole, so the read covers every setting the person stated (a cost of decision 12), and
+the enactor itself ignores every name not in its table. What the model's service still learns
+from the sentences is said in section 7, "What these rules cannot hide". It honors the values that mean something in speech or text:
 
 | Preference | What the agent does |
 |---|---|
