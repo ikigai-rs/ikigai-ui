@@ -127,6 +127,10 @@ moving a host does not rename the person's data. `{layer}` is the host's layer n
 | my takes | `urn:iki:desk:take:host:{h}` | composition | receipts whose taker is the caller's principal, held leases first | never |
 | a draft | `urn:iki:desk:draft:host:{h}:layer:{layer}:id:{d}` | **ATOM** | an unsent entry or offer: its field values and its `idempotency-key` | **sealed** (age, key in the keystore), section 9 |
 | a question | `urn:iki:desk:question:id:{q}` | **ATOM** | what an agent asks its person, and the answer (section 11) | memory only |
+| a join | `urn:iki:desk:join:host:{h}` | Sink edge | posts one `onb:JoinRequest` to the host's lobby | no |
+| an enrollment | `urn:iki:desk:enroll:host:{h}` | Sink edge, and Source of its state (waiting, approved, refused) | posts one `onb:EnrollmentRequest`; polls the grants layer (decision 9) | no |
+| a send | `urn:iki:desk:send:host:{h}:layer:{layer}` | Sink edge | sends one draft (`draft={d}`) to the host's `say` or `tuples` | no |
+| an agent | `urn:iki:desk:agent:id:{a}` | **ATOM** | an agent's name, its attenuated Desk capability, and when the person granted it | config home, plain (scopes only) |
 | a loopback session | `urn:iki:desk:session:id:{s}` | **ATOM** | one browser session on the loopback HTML face (section 10, `## Tokens`) | memory only, hashed |
 | arrangements | `urn:iki:ui:config` and `urn:iki:ui:config:name:{c}` | composition / data | ui-config §1 (`ui-config.md:30-45`) | shipped in the binary |
 | an arrangement's screen | `urn:iki:ui:config:name:{c}:screen:name:{s}` | composition | ui-config §1 | shipped |
@@ -146,8 +150,7 @@ person sees is composed from those and from the host's names.
 
 One kernel in the process, as the reader has (`apps/reader/src/main.rs:40-47`), in this order:
 
-1. **The trusted path's space**: sign-in to the keystore, consent, the fingerprint screen and
-   the question answer form. It is sealed: no arrangement may name or replace these screens
+1. **The trusted path's space**: the keystore's unlock, consent to a join, the fingerprint screen, the invite id and pairing code form, the passphrase field, the changed-server-certificate question, the reader-identity import, and the answer form for an agent's question. It is sealed: no arrangement may name or replace these screens
    (`ui-config.md:62-64`).
 2. **One door space per host**, `urn:iki:desk:*:host:{h}:*`. It answers only names keyed by its
    own `{h}` and reaches only its own host's door. Two hosts never share a space, a cache key or
@@ -173,18 +176,25 @@ narrower one decides. Desk's scopes:
 | remove a host | `urn:iki:desk:host:id:{h}` Delete | `urn:cap:desk:host:write` + presence | none | NotFound |
 | make an identity | `urn:iki:desk:identity:host:{h}` Sink | `urn:cap:desk:identity:write` (person only, trusted path) | none | Conflict (one exists) |
 | read a layer, entry, page | `…:layer:…`, `…:entry:…` Source | `urn:cap:desk:read:host:{h}:layer:{layer}` | `urn:cap:layer:read:{layer}` | Denied, NotFound |
-| write an entry | `urn:iki:desk:draft:…` Sink `send=true` | `urn:cap:desk:say:host:{h}:layer:{layer}` | `urn:cap:layer:say:{layer}` (and a feed's publisher) | Denied, InvalidArgument (`content`), InvalidArgument (`idempotency-key`, the same key with other content) |
+| write an entry | `urn:iki:desk:send:host:{h}:layer:{layer}` Sink `draft={d}` (its own edge, so the capability it declares is fixed: one verb on one name cannot declare `say` or `draft:write` by an argument) | `urn:cap:desk:say:host:{h}:layer:{layer}` | `urn:cap:layer:say:{layer}` (and a feed's publisher) | Denied, InvalidArgument (`content`), InvalidArgument (`idempotency-key`, the same key with other content) |
 | save a draft | `urn:iki:desk:draft:…` Sink | `urn:cap:desk:draft:write:host:{h}` | none | InvalidArgument |
 | drop an offer | `urn:iki:desk:offer:…` Sink | `urn:cap:desk:out:host:{h}:layer:{layer}` | `urn:cap:layer:out:{layer}` | Denied, InvalidArgument, Conflict (subject used) |
 | take an offer | `urn:iki:desk:offer:…` Delete `lease=` | `urn:cap:desk:take:host:{h}:layer:{layer}` | `urn:cap:layer:take:{layer}` | Conflict (taken, naming who), Denied (addressed to another), InvalidArgument (`lease`) |
 | settle, renew | `urn:iki:desk:receipt:…` Sink | `urn:cap:desk:take:host:{h}:layer:{layer}` | taker only | Conflict (lapsed, or another result) |
 | follow | `urn:iki:desk:feed:host:{h}` Source | `urn:cap:desk:read:host:{h}:layer:*` | `urn:cap:layer:feed:{each}` | Conflict (epoch), Denied |
-| open join | `urn:iki:desk:host:id:{h}:join` Sink | `urn:cap:desk:join` (person only) | lobby `say` | Denied (in the host's words), Unavailable (rate) |
-| enroll by invite | `urn:iki:desk:host:id:{h}:enroll` Sink | `urn:cap:desk:enroll` (person only) | lobby `say` | InvalidArgument, Unavailable |
+| open join | `urn:iki:desk:join:host:{h}` Sink | `urn:cap:desk:join` (person only) | lobby `say` | Denied (in the host's words), Unavailable (rate) |
+| enroll by invite | `urn:iki:desk:enroll:host:{h}` Sink; its state by Source under `urn:cap:desk:enroll` | `urn:cap:desk:enroll` (person only) | lobby `say` | InvalidArgument, Unavailable |
 | mark read | `urn:iki:desk:unread:…` Sink | `urn:cap:desk:unread:write:host:{h}` | none | — |
 | ask the person | `urn:iki:desk:question` Sink | `urn:cap:desk:ask` (an agent's) | none | InvalidArgument (too long) |
 | answer a question | `urn:iki:desk:question:id:{q}` Sink | person only, trusted path | none | NotFound, Conflict (answered) |
-| set a preference | `urn:iki:ui:preference:person:local:name:{s}` Sink | `urn:cap:desk:preference:write` (person only) | none | InvalidArgument |
+| set a preference | the preference resource, `{p}` per decision 7 | the person acting as `{p}`, as the preference resource rules (not a separate Desk scope; PR 120's open design) | none | InvalidArgument |
+| read a draft | `urn:iki:desk:draft:host:{h}:…` Source | `urn:cap:desk:draft:read:host:{h}` (person only by default, section 11) | none | NotFound |
+| read unread state | `urn:iki:desk:unread:host:{h}:…` Source | `urn:cap:desk:unread:read:host:{h}` | none | NotFound |
+| read a cursor | `urn:iki:desk:cursor:host:{h}` Source | `urn:cap:desk:cursor:read:host:{h}` (Desk's own feed task; never an agent's) | none | NotFound |
+| read a question | `urn:iki:desk:question:id:{q}` Source | `urn:cap:desk:question:read:id:{q}`, held by the agent that asked and by the person | none | NotFound; a sensitive answer reads as "answered" only |
+| read an identity | `urn:iki:desk:identity:host:{h}` Source | `urn:cap:desk:identity:read:host:{h}` (certificate and fingerprint; the key is never readable) | none | NotFound |
+| read a host's grant | `urn:iki:desk:grant:host:{h}` Source | `urn:cap:desk:grant:read:host:{h}` | `urn:layers:me` as the host allows | Denied, Unavailable |
+| grant an agent | `urn:iki:desk:agent` Sink | `urn:cap:desk:agent:write` (person only, trusted path) | none | InvalidArgument (a scope the person lacks) |
 
 The person's capability holds every `urn:cap:desk:*` scope for the hosts they added. An agent's
 is an attenuation of it (section 11). `urn:cap:desk:identity:*`, `urn:cap:desk:host:write`,
@@ -256,15 +266,15 @@ is refused; what is stored; and the loopback HTML face's availability.
 ## 4. Flows
 
 A flow is ordered steps, each with a gate. The current step is computed (`ui-config.md:115-117`).
-Only the fingerprint screen and the question form are Desk's trusted path. A flow says where
-they fall, and draws neither.
+Desk's trusted path is the set named in section 2.3: the keystore's unlock, consent to a join, the fingerprint screen, the invite id and pairing code form, the passphrase field, the changed-server-certificate question, the reader-identity import, and the answer form for an agent's question. Steps 4.1.2, 4.1.5, 4.2.2 and 4.3.3 below
+are trusted-path steps. A flow says where they fall, and draws none of them.
 
 ### 4.1 First run, with no identity
 
 | Step | Gate (met when) | Absent before the gate is met |
 |---|---|---|
 | 1. Welcome | none | every host screen; the window shows only this flow |
-| 2. Unlock the keystore (trusted path) | ikigai-secret answers a read of `desk.unlock` (Touch ID on macOS, the age-file store's identity elsewhere) | identity creation |
+| 2. Unlock the keystore (trusted path) | ikigai-secret's presence gate `urn:secret:unlock` is passed (Touch ID on macOS), or, for the age-file store, its identity is unlocked with the person's passphrase. This is a gate, not a read of any item | identity creation |
 | 3. Add a host: the person gives an address or a descriptor URL, **or**, for a host with no descriptor, its door URL, its `server.crt` file and the operator's SHA-256 pin (section 4.5) | Desk fetched `/.well-known/ikigai/layers.json` over HTTPS and it parses within its bounds (`lib.rs:64-93`, plus `door` and `server_cert`, section 5.1), or the given `server.crt`'s DER SHA-256 equals the pin | the host's name in any list; no request to the door yet |
 | 4. Make this host's identity | `urn:iki:desk:identity:host:{h}` exists | any door connection |
 | 5. Show the fingerprint (trusted path) | the person pressed "I have it" | the next step |
@@ -852,6 +862,16 @@ their own. A person and an agent holding the same grant see the same model.
   `urn:cap:desk:read:host:{h}:layer:talk` and `urn:cap:desk:say:host:{h}:layer:talk` sees that
   one layer, reads it and writes to it. Every other layer, host, draft and preference is absent
   from its model, not refused at the face.
+- **Its door.** An agent reaches Desk through Desk's agent door: the tool list is served over
+  standard input and output to an agent process **Desk itself starts** for the person (the MCP
+  stdio transport), never over a listening socket. Its proof is the pipe: only the process Desk
+  spawned holds it, so the credential is bound to its holder and nothing is a bearer token. The
+  agent's grant is stored in its own atom, `urn:iki:desk:agent:id:{a}` (section 2.2), as a list
+  of Desk scopes the person chose on the trusted path, and is checked by Desk's kernel on each
+  call. An agent that should run without Desk is an actor of its own with its own certificate
+  (section 4.5; decision 12).
+- **Drafts.** An agent does **not** read the person's drafts unless the person grants
+  `urn:cap:desk:draft:read:host:{h}` to it; it reads its own drafts, the ones it made.
 - **What it can never do:** make or use an identity, add or remove a host, join, enroll,
   change a preference, answer a question, or read a launch token or session secret (section 2.4).
 - **Attribution.** A write an agent makes goes out under the person's certificate, so the host
