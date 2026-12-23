@@ -63,7 +63,7 @@ granted.
 | `Descriptor` reads `join` and `public_layers` and drops the rest | `lib.rs:47-94` | **Changes.** Desk also reads `door` and `server_cert.sha256` (README:662-667), because it must connect and pin the server's certificate. |
 | `Door` trait, one method | `lib.rs:189-194` | **Kept.** It is the seam the README's participant uses too (README:1182-1184). |
 | `LocalDoor` only (a host in the process) | `lib.rs:196-247`, `main.rs:1-2` | **Kept for tests.** **New:** a QUIC door over `ikigai_quic::connect` (ikigai-quic 0.8.1 `src/lib.rs:1462`). |
-| Entries read whole and sorted in memory | `lib.rs:353-388` | **Changes.** Paged with `after=` and `limit=` (README:84-94, 918-926), and refetched on feed events (section 7). |
+| Entries read whole and sorted in memory | `lib.rs:353-388` | **Changes.** Paged with `after=` and `limit=` (README:84-94, 918-926), the newest first screen read with `last=N` on a 0.14 host, every page followed past `layers:continueAfter` (section 7.1), and refetched on feed events (section 7). |
 | Markdown read into text kinds, raw HTML dropped, `https:` links only | `lib.rs:408-506` | **Kept as is.** It already keeps a host's markup out of the faces. |
 | Entry text in memory only | `lib.rs:17-18`; pinned by `tests/privacy.rs` | **Kept**, and extended to drafts and caches (section 9). |
 | The app's own kernel capability is `Capability::root()` | `lib.rs:699-702` (its doc comment says "attenuated to nothing it writes"; the code does not do that) | **Changes.** A person's capability and an agent's are named and narrowed (section 2.4). |
@@ -84,7 +84,7 @@ table names each one, the verb Desk uses, the host's capability, and where the R
 | `urn:layer:{layer}:shapes` | Source | closed SHACL shapes: the entry form (section 6) | `read` | 44, 240-246 |
 | `urn:layer:{layer}:context` | Source | the egress context: the JSON keys of an entry | `read` | 47 |
 | `urn:layer:{layer}:scheme` | Source | a feed's concepts, for its filter | `read` | 46, 908-910 |
-| `urn:layer:{layer}:entries` | Source | a page of entries, `after=` `limit=` `concept=` | `read` | 49, 918-926 |
+| `urn:layer:{layer}:entries` | Source | a page of entries, `after=` `limit=` `concept=`; on 0.14, `last=N` (alone) and a byte budget whose cut page names `layers:continueAfter` (section 7.1) | `read` | 49, 918-926; README 0.14.1:49, 96-168 |
 | `urn:layer:{layer}:entry-metadata` | Source | counts and navigation without text | `urn:cap:layer:read-metadata:{layer}` | 50, 84-94 |
 | `urn:layer:{layer}:entry:{id}` | Source | one entry (never changes) | `read` | 51 |
 | `urn:layer:{layer}:say` | Sink | write one entry, with `idempotency-key=` | `urn:cap:layer:say:{layer}` | 48, 669-720 |
@@ -173,7 +173,7 @@ narrower one decides. Desk's scopes:
 | remove a host | `urn:iki:desk:host:id:{h}` Delete | `urn:cap:desk:host:write` + presence | none | NotFound |
 | make an identity | `urn:iki:desk:identity:host:{h}` Sink | `urn:cap:desk:identity:write` (person only, trusted path) | none | Conflict (one exists) |
 | read a layer, entry, page | `…:layer:…`, `…:entry:…` Source | `urn:cap:desk:read:host:{h}:layer:{layer}` | `urn:cap:layer:read:{layer}` | Denied, NotFound |
-| write an entry | `urn:iki:desk:draft:…` Sink `send=true` | `urn:cap:desk:say:host:{h}:layer:{layer}` | `urn:cap:layer:say:{layer}` (and a feed's publisher) | Denied, InvalidArgument (`content`), Conflict (`idempotency-key`) |
+| write an entry | `urn:iki:desk:draft:…` Sink `send=true` | `urn:cap:desk:say:host:{h}:layer:{layer}` | `urn:cap:layer:say:{layer}` (and a feed's publisher) | Denied, InvalidArgument (`content`), InvalidArgument (`idempotency-key`, the same key with other content) |
 | save a draft | `urn:iki:desk:draft:…` Sink | `urn:cap:desk:draft:write:host:{h}` | none | InvalidArgument |
 | drop an offer | `urn:iki:desk:offer:…` Sink | `urn:cap:desk:out:host:{h}:layer:{layer}` | `urn:cap:layer:out:{layer}` | Denied, InvalidArgument, Conflict (subject used) |
 | take an offer | `urn:iki:desk:offer:…` Delete `lease=` | `urn:cap:desk:take:host:{h}:layer:{layer}` | `urn:cap:layer:take:{layer}` | Conflict (taken, naming who), Denied (addressed to another), InvalidArgument (`lease`) |
@@ -205,7 +205,7 @@ host's frame, never as a refusal.
 | An entry id that is not there | NotFound | host | "This entry is not on {host label}." |
 | A `say` the shapes refuse | InvalidArgument (`content`) | host (README:186-194) | the form's note; field notes from Desk's own pre-check (section 6.2) |
 | A `say` on a feed by a non-publisher | Denied | host (README:896-897) | the write form is absent; this refusal is shown only if the grant changed while the form was open |
-| The same idempotency key with different content | Conflict (`idempotency-key`) | host (README:707-710) | "This draft was already sent with different text. Start a new entry." |
+| The same idempotency key with different content (or another `as=`) | InvalidArgument (`idempotency-key`), not Conflict | host (README 0.14.1:792-806, "A say sent again under a token") | "This draft was already sent with different text. Start a new entry." |
 | A take another person won | Conflict, naming the winner | host (README:774) | "{winner} took this first." |
 | A take addressed to someone else | Denied | host (README:132, 1210) | the Take button is absent; the refusal only if the address changed |
 | A `lease=` past `lease_max`, or none where required | InvalidArgument (`lease`) | host (README:810-819) | beside the lease choice |
@@ -478,8 +478,13 @@ answer.
 - **An offer** shows its title, the dropper (as the host stamped it, `prov:wasAttributedTo`),
   when, and whom it is addressed to. "Take" is present only if the caller holds `take` and the
   offer is not addressed to someone else (README:132).
-- **A take with a lease** shows a `choice` of durations up to the layer's `lease_max`, which the
-  definition publishes. Where `lease_required` is set, the choice has no "no lease" option.
+- **A take with a lease.** The definition does **not** publish `lease_max`: its JSON face holds
+  `layer`, `label`, `model`, `kind`, `entry_max`, `types`, `feed` and `public` (README
+  0.14.1:1051). The lease is the `lease` input of the tuples Delete contract (README 0.14.1:56,
+  909-914), so Desk reads it from the endpoint's own contract (`Meta` of `urn:layer:{layer}:tuples`)
+  and offers a `choice` of durations. When the contract does not say the bound, Desk offers short
+  durations and shows the host's InvalidArgument (`lease`) beside the choice if one is too long.
+  Whether a lease is required is learned the same way, or from that refusal.
 - **A held lease** shows its end as a time in words ("until 14:30, 25 minutes from now"),
   computed from `layers:leaseUntil` when the screen is composed. It is never a ticking counter
   that a screen reader would hear. "Renew" and "Done" are buttons. "Done" asks for a result IRI
@@ -496,8 +501,9 @@ answer.
 - **One wait per host.** Desk holds one `Source urn:layers:feed after={cursors} epoch={e}
   wait=60` per host (README:59, 727-745). It is a long poll the host answers on an event, which
   the README calls "nobody polls" (README:33-34). When it answers, the next wait starts at once.
-- **What is refetched.** An event names its layer, `kind` (`say`, `out`, `taken`, `returned`,
-  `sweep`) and IRI, but not the entry's type (README:722-725). Desk cuts the thread of the page
+- **What is refetched.** An event names its layer, `kind` and IRI, but not the entry's type
+  (README:722-725). On 0.14.1 the kinds are `say`, `out`, `taken` and `sweep`; a `sweep` names a
+  retention batch and the layer, not an entry (README 0.14.1:817-820). Desk cuts the thread of the page
   of entries (or the tuple list) for that layer, and of the unread count. It does not fetch the
   entry itself until a screen shows it. A `taken` or `returned` event cuts that tuple's offer and
   my takes.
@@ -514,9 +520,45 @@ answer.
   outside this item (section 13, item 9). Until it is made, the native face does not reload a
   screen while a control in it has focus. It says "New entries; press F5 to show them" in its
   status line instead.
+- **What no event announces.** No feed event says that a layer's definition, shapes or scheme
+  changed, or that the caller's grant changed (README 0.14.1:817-820 lists every kind). So:
+  - *A changed grant* reaches Desk as a Denied on a read, a write or the wait, or as a different
+    `urn:layers:me` at the next connection. Desk then drops its cached grant, rereads
+    `urn:layers:me`, and recomposes. A layer that left the grant leaves every list; an open
+    screen on it keeps its place and frame and its content becomes "You no longer have access to
+    this layer on {host label}." said once in the status region. A layer that joined the grant
+    appears in navigation at the next reread. Desk rereads `urn:layers:me` at every reconnect
+    and at most every 15 minutes while the window is open (decision 17).
+  - *A changed definition or shapes* reaches Desk as an InvalidArgument on a write that its own
+    pre-check passed (section 6.2), or at a reconnect. Desk then rereads the definition, shapes,
+    context and scheme, regenerates the form keeping every field value whose name is still in
+    the shape, and says "This layer's form changed; check your entry before sending." It never
+    sends again on its own.
+- **A layer held with `read` but not `feed`.** The wait may name only layers the grant holds
+  `feed` on (`urn:cap:layer:feed:{each}`, README 0.14.1:58-59), so Desk leaves such a layer out
+  of the wait. Its screen says "Not live: new entries show when you refresh", has a "Refresh"
+  button (and the reload key, section 16), and refetches when opened. It is never polled.
+- **A channel with no `kind`.** `kind` is optional and the JSON face gives `null` (README
+  0.14.1:214-219, 1051). Navigation groups such layers under "Other layers", after the kinds it
+  knows, ordered by label. Nothing is inferred from the model or the shapes, as the host
+  requires.
 - **Focus never moves** on either face because of an update. New entries are announced only when
   the person turns on the setting `announce-new` (default off), because D13 says live views
   say nothing (README.md:667-671).
+
+### 7.1 Reading pages from a 0.13 or a 0.14 host
+
+- **Forward pages.** Desk pages with `after=` and `limit=`. It never takes a page shorter than
+  `limit=` as the end of the layer: when an answer carries `layers:continueAfter` (Turtle triple,
+  JSON-LD node or Atom comment), Desk reads on with `after=` that value and the same filters. Only
+  an answer with fewer entries than `limit=` **and** no `layers:continueAfter` is the end (README
+  0.14.1:109-156). A page refused as `over-budget` names one entry larger than the budget: Desk
+  reads that entry alone at its IRI and continues with `after=` its sequence number.
+- **The newest first.** A layer's screen opens on its newest entries with `last=N` alone (never
+  with `after=` or `limit=`, which is InvalidArgument; README 0.14.1:98-102). A 0.13 host ignores
+  `last=` and answers from the start (README 0.14.1:164-168), so Desk checks that the entries
+  endpoint's `Meta` declares `last=` before relying on it, and otherwise reads
+  `entry-metadata` to find the newest `seq` and pages back from there.
 
 ## 8. Authentication
 
@@ -762,10 +804,10 @@ Every place the decided principles were unclear, missing or awkward here:
 
 | Resource | Cacheable | Until |
 |---|---|---|
-| A layer's definition, shapes, context, scheme | yes, in memory | a feed event of kind other than `say`/`out`/`taken`, or a reconnect |
+| A layer's definition, shapes, context, scheme | yes, in memory | a reconnect, a write the host refuses as InvalidArgument after Desk's pre-check passed, or the person's reload (no feed event announces a change, section 7) |
 | A page of entries | yes, in memory | the layer's next `say` event |
 | One entry | yes, in memory | never changes (README:51); dropped on window close |
-| A host's grant | yes, in memory | a reconnect, or any Denied from that host |
+| A host's grant | yes, in memory | a reconnect, any Denied from that host, or the periodic reread of `urn:layers:me` (section 7) |
 | Pending tuples and receipts | yes, in memory | the host's own rule: the earliest held lease's `until`, or a write's cut (README:864-872); not on a layer with `retain` |
 | Arrangements, screens, flows | yes | the binary's build; a supplied one, its file (`ui-config.md:149-150`) |
 | Settings and preferences | yes | a write to the preference atom |
