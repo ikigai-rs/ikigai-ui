@@ -49,9 +49,9 @@ Each line below was read at `origin/main` 823e965.
 | The theme choice is kept in this browser's `localStorage`, and it DOES reach the server: with no script the chooser's GET form submits `theme=`, and `theme=` in a URL wins over the kept choice and is remembered. | `ACCESSIBILITY.md:64-66`, `README.md:137-139`, `assets/shell.js:9`, `assets/shell.js:131-134` (read on the server by `src/lib.rs:1670-1678`) |
 | The theme chooser's refusal repeats the requested name, theme included: "{name}: not a theme". | `src/lib.rs:459-463`, `src/lib.rs:546-549` |
 | The native face writes: `Worker::submit` issues a form's Sink under the host's capability. | `gpui/src/worker.rs:165-190` |
-| The native face reads no session and has no write lapse. | `grep -rn "session\|lapse\|expires" gpui/src` matches only a comment about a display session (`gpui/src/native.rs:88`) and a test's `elapsed()` (`gpui/src/native.rs:1913`) |
-| The native face subscribes to nothing. Its only timer is a 16 ms poll of pending work. | `grep -rn "EventSource\|subscribe" gpui/src` matches nothing; `gpui/src/native.rs:203-205` |
-| The scene renderer has no timer-driven animation. | `grep -n "setTimeout\|setInterval\|requestAnimationFrame" assets/scene-renderer.js` matches nothing |
+| The native face reads no session and has no write lapse. | Search A (below) matches only a comment about a display session (`gpui/src/native.rs:88`) and a test's `elapsed()` (`gpui/src/native.rs:1913`) |
+| The native face subscribes to nothing. Its only timer is a 16 ms poll of pending work. | Search B (below) matches nothing; `gpui/src/native.rs:203-205` |
+| The scene renderer has no timer-driven animation. | Search C (below) matches nothing |
 | The native face fetches no map tiles. | `grep -rln tile gpui/` matches nothing |
 | A workspace page can maximize one pane (`maximize={key}`); the native face has no workspace. | `src/workspace.rs:16`, `src/workspace.rs:775-779` |
 | `#status` sentences are single strings: `status(text, …)` writes the one text it is given, with no short or long form. | `assets/shell.js:173-183` |
@@ -69,11 +69,22 @@ Each line below was read at `origin/main` 823e965.
 | A person's preference has a name, `urn:iki:ui:preference:person:{p}:name:{setting}`, stored as an atom and written by a Sink. A profile is `urn:iki:ui:profile:name:{profile}`. | `docs/design/ui-config.md` section 1 |
 | No node kind carries audio or video. | `assets/kind/` holds 16 kinds: button, choice, field, form, group, heading, image, link, list, nav, option, scene, status, table, text, visual |
 
+The searches the table names, run at the same commit from the repository root:
+
+```sh
+# A: the native face and sessions
+grep -rn "session\|lapse\|expires" gpui/src
+# B: the native face and push
+grep -rn "EventSource\|subscribe" gpui/src
+# C: timers in the scene renderer
+grep -n "setTimeout\|setInterval\|requestAnimationFrame" assets/scene-renderer.js
+```
+
 ## 2. Survey
 
 | Source | What it says | What this design takes |
 |---|---|---|
-| ISO/IEC 24751 (AccessForAll), "Individualized adaptability and accessibility in e-learning, education and training": Part 1 is the framework, Part 2 the "personal needs and preferences" (PNP) statement, Part 3 the resource description. Catalog entry for Part 1: <https://www.iso.org/standard/41521.html>. This review could not fetch it (the site refused automated access), so the edition and any revision are **not verified**. Two later standards exist and were not read for this review, since iso.org refused those fetches too: ISO/IEC 24751-4:2023, Part 4, the "Access for all" framework and registry server API (<https://www.iso.org/standard/82901.html>), and ISO/IEC 4932:2025, "Access for All metadata for accessibility core properties" (<https://www.iso.org/standard/80519.html>). 4932 is the one to read first (decisions 11 and 17). | A person states needs and preferences, separately from any one resource. Resources describe what they can adapt. A matcher pairs the two. | Preferences describe the PERSON, never the host. Each value is named apart from how a face honors it, and a face says which values it can honor: the descriptor's `capabilities`. |
+| ISO/IEC 24751 (AccessForAll), "Individualized adaptability and accessibility in e-learning, education and training": Part 1 is the framework, Part 2 the "personal needs and preferences" (PNP) statement, Part 3 the resource description. Catalog entry for Part 1: <https://www.iso.org/standard/41521.html>. The catalog page refused automated access when this document was written, so the edition and any revision are **not verified**. Two later standards exist and have not been read for this document, since iso.org refused those fetches too: ISO/IEC 24751-4:2023, Part 4, the "Access for all" framework and registry server API (<https://www.iso.org/standard/82901.html>), and ISO/IEC 4932:2025, "Access for All metadata for accessibility core properties" (<https://www.iso.org/standard/80519.html>). 4932 is the one to read first (decisions 11 and 17). | A person states needs and preferences, separately from any one resource. Resources describe what they can adapt. A matcher pairs the two. | Preferences describe the PERSON, never the host. Each value is named apart from how a face honors it, and a face says which values it can honor: the descriptor's `capabilities`. |
 | GPII, the Global Public Inclusive Infrastructure: <https://github.com/GPII/universal> ("Cross platform, core components of the GPII personalization infrastructure"). Its common preference terms, each under `http://registry.gpii.net/common/`, are in <https://github.com/GPII/universal/blob/master/testData/ontologies/flat.json5>; among them `fontSize`, `lineSpace`, `characterSpace`, `wordSpace`, `contrast`, `highContrast/enabled`, `highContrastTheme`, `invertColours`, `magnification`, `cursorSize`, `captions/enabled`, `audioDescription/enabled`, `language`, `speechRate`, `punctuationVerbosity`, `keyEcho`, `wordEcho`, `stickyKeys`, `slowKeys/enabled`, `debounce/enabled`, `onScreenKeyboard/enabled`, `simplifiedUi/enabled`, `tableOfContents` and `syllabification/enabled`. | A cloud or local preference set follows a person to any device, and per-platform "settings handlers" apply it. | A profile is portable (section 6), and each face is a settings handler for the values it can honor. |
 | Morphic, from Raising the Floor: <https://morphic.org/features>, a toolbar. Its features include Text size, Magnifier, Read Selected, Contrast, Color Vision Filter, Dark Mode, and Save and Apply Setup. | One-click changes to system settings (text size, contrast, magnifier, Read Selected) that can be carried between computers. | Changing a preference must be one visible control, close at hand, never buried. |
 | Fluid Project, Infusion Preferences Framework: <https://docs.fluidproject.org/infusion/development/PreferencesFramework.html>. Its primary schema names, for example, `fluid.prefs.lineSpace` (default 1, range 0.7 to 2), `fluid.prefs.textFont` (an enum that includes `open-dyslexic`) and `fluid.prefs.tableOfContents`. | Each preference has a schema with a type, a default and bounds. A panel lets a person change it, and an enactor applies it to the page. Preferences persist in the browser or a store. | A closed list of values and a default per preference (section 4), plus a split between the panel (a form) and the enactor (each face). |
@@ -81,7 +92,7 @@ Each line below was read at `origin/main` 823e965.
 | WAI-Adapt Explainer (W3C Group Draft Note, 3 January 2023): <https://www.w3.org/TR/adapt/>. WAI-Adapt: Symbols Module (Candidate Recommendation Snapshot, 5 January 2023): <https://www.w3.org/TR/adapt-symbols/>, the `adapt-symbol` attribute with values from the AAC symbols registry. | Authors mark up meaning so that a person's tools can simplify, add symbols or adapt. | The `symbols` preference (section 4.6) is honored through `adapt-symbol`-style concept identifiers held as data. It waits on authored data. |
 | "Making Content Usable for People with Cognitive and Learning Disabilities" (W3C Working Group Note, 29 April 2021): <https://www.w3.org/TR/coga-usable/>. Its objectives: 1 understand what things are, 2 find what they need, 3 clear content, 4 avoid mistakes, 5 help users focus, 6 processes that do not rely on memory, 7 help and support, 8 adaptation and personalization. | Patterns for people with cognitive and learning disabilities. | Section 4.6 (cognitive), 4.7 (attention) and the simplified and focus arrangements. |
 | WCAG 2.2 (W3C Recommendation, 12 December 2024): <https://www.w3.org/TR/WCAG22/>. SC 1.4.4 Resize Text, 1.4.10 Reflow, 1.4.12 Text Spacing, 2.2.1 Timing Adjustable, 2.2.2 Pause, Stop, Hide, 2.3.1 Three Flashes or Below Threshold, 2.3.3 Animation from Interactions (AAA), 2.5.3 Label in Name, 2.5.7 Dragging Movements, 2.5.8 Target Size (Minimum), 3.3.4 Error Prevention (Legal, Financial, Data), 3.3.7 Redundant Entry. | The floor. | A preference never lowers the floor. It can only go beyond it, for example 44px targets or AAA motion. |
-| Platforms. **Android:** `Settings.Global.ANIMATOR_DURATION_SCALE` (a float, default 1.0; 0 ends animations at once), <https://developer.android.com/reference/android/provider/Settings.Global#ANIMATOR_DURATION_SCALE>, and `Configuration.fontScale` (scaling is now nonlinear). **Windows:** `SystemParametersInfo` with `SPI_GETHIGHCONTRAST` (the `HCF_HIGHCONTRASTON` flag) and `SPI_GETCLIENTAREAANIMATION`, both in the Accessibility parameters of <https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow>; the flag is described at <https://learn.microsoft.com/en-us/windows/win32/winauto/high-contrast-parameter>. **GTK 4:** `gtk-interface-contrast` (since 4.20), `gtk-interface-reduced-motion` (since 4.22), `gtk-interface-color-scheme` (since 4.20) and `gtk-enable-animations`, <https://docs.gtk.org/gtk4/class.Settings.html>. **Apple** (UIKit `UIAccessibility`, <https://developer.apple.com/documentation/uikit/uiaccessibility>): Reduce Motion, Increase Contrast, Differentiate Without Color, Reduce Transparency, Bold Text, Larger Text (Dynamic Type), VoiceOver, Switch Control and Voice Control. The page did not render for this review, so the Apple API names are **not verified**. | Every major platform exposes motion, contrast, color scheme and text size. Most also expose transparency and color-independence. | These are what a person has already set once. The HTML face inherits several through section 5. The native face inherits light or dark only (`ACCESSIBILITY.md:270-275`). |
+| Platforms. **Android:** `Settings.Global.ANIMATOR_DURATION_SCALE` (a float, default 1.0; 0 ends animations at once), <https://developer.android.com/reference/android/provider/Settings.Global#ANIMATOR_DURATION_SCALE>, and `Configuration.fontScale` (scaling is now nonlinear). **Windows:** `SystemParametersInfo` with `SPI_GETHIGHCONTRAST` (the `HCF_HIGHCONTRASTON` flag) and `SPI_GETCLIENTAREAANIMATION`, both in the Accessibility parameters of <https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow>; the flag is described at <https://learn.microsoft.com/en-us/windows/win32/winauto/high-contrast-parameter>. **GTK 4:** `gtk-interface-contrast` (since 4.20), `gtk-interface-reduced-motion` (since 4.22), `gtk-interface-color-scheme` (since 4.20) and `gtk-enable-animations`, <https://docs.gtk.org/gtk4/class.Settings.html>. **Apple** (UIKit `UIAccessibility`, <https://developer.apple.com/documentation/uikit/uiaccessibility>): Reduce Motion, Increase Contrast, Differentiate Without Color, Reduce Transparency, Bold Text, Larger Text (Dynamic Type), VoiceOver, Switch Control and Voice Control. The page did not render when this document was written, so the Apple API names are **not verified**. | Every major platform exposes motion, contrast, color scheme and text size. Most also expose transparency and color-independence. | These are what a person has already set once. The HTML face inherits several through section 5. The native face inherits light or dark only (`ACCESSIBILITY.md:270-275`). |
 | User Preference Media Features Client Hints, for example `Sec-CH-Prefers-Reduced-Motion` (experimental): <https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-CH-Prefers-Reduced-Motion>. | A browser can send the preference to the server in a header. | **Not used.** It discloses a preference to the server on request (section 7). `auto` is resolved in the browser instead. |
 
 ## 3. The model
@@ -145,8 +156,9 @@ element.
 
 **The stack.** A value resolves through the five layers in `docs/design/ui-config.md`
 section 2. A person's preference is the fourth layer, so a value they set once holds on every
-screen of every arrangement. For most settings a point-of-use value (the fifth layer) wins
-over it, and a host may pin a setting. **A pin or a point-of-use value never overrides a
+screen of every arrangement. For 5 of the 19 settings this design names (`target`, `viewer`,
+`locale`, `density` and `config`, listed below) a point-of-use value (the fifth layer) wins
+over it, and a host may pin them; the other 14 are the accessibility values. **A pin or a point-of-use value never overrides a
 person's accessibility value** (decision 16, decided 2026-12-23): for an accessibility value,
 a pin or a point-of-use value fills it only where the person has stated none, and the stack
 skips both when the fourth layer holds a value. "Stated" means the person's stored resource
@@ -193,7 +205,12 @@ changing arrangement changes one setting (`ui-config.md` section 8).
    (`src/target.rs:858`), and stops taking `theme` as a request argument. Section 7 says why
    a value must not be an argument or a name segment.
 2. **The shell writes attributes from what it read.** The shell writes each value as a
-   `data-ui-{name}` attribute on `<html>` (and `data-theme` for a theme the person stated; a theme from any other layer is written so that `prefers-contrast: more` and `forced-colors` still win over it, decision 3), filled from the values the
+   `data-ui-{name}` attribute on `<html>`, and `data-theme` for a theme the person stated.
+   When the person stated no theme, `data-theme="auto"` stays the default attribute, exactly
+   as `assets/shell.html:2` writes it today for a page with no `theme=`, so the default page
+   is unchanged byte for byte (section 9); a theme from any other layer is written beside it,
+   as `data-ui-theme`, so that `prefers-contrast: more` and `forced-colors` still win over it
+   (decision 3). The attributes are filled from the values the
    page endpoint read, never from a segment of a requested name. The chooser is spliced under
    a name with no value in it, and renders the value it reads from the stack. The token
    stylesheet holds the rules, CSS only, so the page honors the value with no script.
@@ -255,7 +272,7 @@ Blocked.
 | Preference | Need | Kind | Values | HTML | GPUI | Test |
 |---|---|---|---|---|---|---|
 | `target-size` | "My hand shakes; I hit the wrong thing." Also one hand, or a phone held in a moving vehicle (4.10). | V | **`24`**, `44` (CSS px, minimum per target, with spacing) | Can. Today, 24 (`assets/tokens.template.css:48-50`, `assets/base.css:190-193`), widened for a coarse pointer (`assets/base.css:215`). | Can: radios are `min_h(px(24.))` (`gpui/src/native.rs:873`). Not built for other kinds. | A browser probe that every focusable element's box is at least the value, or spaced so (SC 2.5.8's rule), at each value. GPUI: a scene snapshot of hit boxes. |
-| `timing` | "I need more time; I'm slow to type" or "I switch away and come back." | V | **`floor`**, `early` (`floor`: the warning the floor requires, below; `early`: warn five minutes ahead as well, and again at the floor's warning) | Can: the shell holds the deadline (`assets/shell.js:694-707`, `800-827`). Today it only disables. | Cannot: the native face reads no session (`grep -rn "session\|lapse" gpui/src`, section 1), so it has no lapse to warn of. | A shell test with a fake clock: at each value, a `#status` sentence and a "Keep writing" control before the deadline, none earlier than the value says, focus unmoved, and ten renewals accepted. |
+| `timing` | "I need more time; I'm slow to type" or "I switch away and come back." | V | **`floor`**, `early` (`floor`: the warning the floor requires, below; `early`: warn five minutes ahead as well, and again at the floor's warning) | Can: the shell holds the deadline (`assets/shell.js:694-707`, `800-827`). Today it only disables. | Cannot: the native face reads no session (section 1, search A), so it has no lapse to warn of. | A shell test with a fake clock: at each value, a `#status` sentence and a "Keep writing" control before the deadline, none earlier than the value says, focus unmoved, and ten renewals accepted. |
 | Drag | "I can't drag." | — | No preference: every drag has a form (`assets/shell.js:59-65`, SC 2.5.7). It is the floor for every arrangement. | Today. | GPUI has no workspace. | Existing shell checks. |
 | Switch and dwell | "I use one switch" or "I select by holding still." | — | No preference. They need the keyboard floor, no hover-only action (the `hover` capability, `assets/target/html.json:5`, never carries meaning alone), `target-size=44` and `timing=early`. | — | — | Switch access: Blocked (`ACCESSIBILITY.md:253`). Dwell: Blocked. |
 
@@ -325,7 +342,7 @@ Blocked, since voice control reads the accessibility tree it lacks.
 | Preference | Need | Kind | Values | HTML | GPUI | Test |
 |---|---|---|---|---|---|---|
 | arrangement `focus` | "Only the thing I'm doing, nothing else." (COGA objective 5) | S | `config` = **host default**, `focus` | Can once ui-configs are built: one pane, maximized (a workspace already has `maximize={key}`, `src/workspace.rs:775-779`). | Can. | Its screens are checked in every profile's column (section 9). |
-| `live-updates` | "Numbers changing and badges appearing pull me away." (SC 2.2.2 Pause, Stop, Hide, Level A, <https://www.w3.org/TR/WCAG22/#pause-stop-hide>: auto-updating information that starts automatically and is shown beside other content needs a mechanism to pause, stop or hide it, or to control how often it updates, unless the updating is essential. No such control exists today: `grep -rni pause src assets gpui/src` matches nothing. This preference is not that mechanism, because it is set on another screen and not at the view that updates; the missing per-view control is a defect against the floor, to refer (decision 21). This preference makes the choice hold everywhere once the floor's control exists.) | V | **`live`**, `on-request` | Can: at `on-request` the shell opens no push stream (`assets/shell.js:34-41`), so it cannot know that anything changed. Each live view shows a "Refresh" button instead, and nothing says "updated". Badges: today they are quiet only in that they are never SPOKEN (`assets/shell.js:25-27`); they still appear and poll. At `on-request` the shell starts no poll inside `[data-ui-quiet]`, and a badge shows the value it loaded with until the person presses Refresh. | Not needed today: the native face subscribes to nothing (`grep -rn "EventSource\|subscribe" gpui/src` matches nothing). Its screens load once. | Shell test: no EventSource opened and no poll request at `on-request`, and one Refresh control per live view. |
+| `live-updates` | "Numbers changing and badges appearing pull me away." (SC 2.2.2 Pause, Stop, Hide, Level A, <https://www.w3.org/TR/WCAG22/#pause-stop-hide>: auto-updating information that starts automatically and is shown beside other content needs a mechanism to pause, stop or hide it, or to control how often it updates, unless the updating is essential. No such control exists today: `grep -rni pause src assets gpui/src` matches nothing. This preference is not that mechanism, because it is set on another screen and not at the view that updates; the missing per-view control is a defect against the floor, to refer (decision 21). This preference makes the choice hold everywhere once the floor's control exists.) | V | **`live`**, `on-request` | Can: at `on-request` the shell opens no push stream (`assets/shell.js:34-41`), so it cannot know that anything changed. Each live view shows a "Refresh" button instead, and nothing says "updated". Badges: today they are quiet only in that they are never SPOKEN (`assets/shell.js:25-27`); they still appear and poll. At `on-request` the shell starts no poll inside `[data-ui-quiet]`, and a badge shows the value it loaded with until the person presses Refresh. | Not needed today: the native face subscribes to nothing (section 1, search B, matches nothing). Its screens load once. | Shell test: no EventSource opened and no poll request at `on-request`, and one Refresh control per live view. |
 
 ### 4.8 Vestibular and seizure
 
@@ -456,7 +473,7 @@ not offer: symbols"), naming the setting to the person and to no log: decision 1
 value cannot carry authority (`src/setting.rs:65-67` bounds it to short text). Decision 18.
 
 **No fetch.** The host reads a profile only from a file the person uploads. It never fetches
-one from a URL, which the earlier draft allowed: a fetch by the host is a request the person's
+one from a URL: a fetch by the host is a request the person's
 host makes on their behalf, and a door log on the far side would see it.
 
 **Works signed out**: with no person, the browser keeps the values in `localStorage` as it
@@ -473,7 +490,7 @@ its Privacy Considerations section warns that user-preference features add finge
 surface (<https://www.w3.org/TR/mediaqueries-5/#privacy>). Each rule below says how it is
 held. What no rule here can hide is said plainly at the end.
 
-1. **Only its person reads or writes it, through one capability.** A person's preferences are
+1. **Only its person reads or writes it, through two capabilities, one to read and one to write.** A person's preferences are
    one resource, `urn:iki:ui:preference:person:{p}`, written by Sink with every
    `(setting, value)` pair in the body (decision 12, decided 2026-12-23). `{p}` is the
    person's opaque key, never an email address or a display name. Reading and writing need
@@ -568,8 +585,9 @@ held. What no rule here can hide is said plainly at the end.
 4. **No value and no setting name in a log line, and the line is still per person.** A trace
    or door line for a write carries the target `urn:iki:ui:preference:person:{p}` and the
    outcome, never the body. One target per person, with the pairs in the body, means no line
-   names WHICH setting a person changed (decision 12). An error about a person's preference
-   names neither the setting nor the value: "Your preferences could not be saved."
+   names WHICH setting a person changed (decision 12). A refusal has two audiences, and rule 5
+   says what each gets: the person is told which setting is in error; no log, trace or door
+   line carries that sentence or the setting's name.
    **The door line is per person by design.** ikigai-log's shared door line has
    `principal=`, `bytes=` and `q=`, the served arguments as `name=value` pairs (ikigai-log
    0.16.0 README, "One door line: who did what", lines 749-773). So the log shows, per
@@ -577,8 +595,15 @@ held. What no rule here can hide is said plainly at the end.
    This design does not ask to change that line. It holds rules 2 and 3 so that `q=` and the
    subject never carry a value, and it says under "cannot hide" what `bytes=` and the list
    of requests still show.
-5. **Refusals repeat nothing.** A refusal never repeats a value or a setting name from a
-   person's preferences. Today's chooser breaks this: its refusal repeats the requested name,
+5. **A refusal identifies the setting to the person, and to nobody else.** WCAG 2.2 SC 3.3.1
+   Error Identification (Level A, <https://www.w3.org/TR/WCAG22/#error-identification>) asks
+   that the item in error is identified and described to the person in text. So the answer
+   shown to the PERSON names the setting in error, in words, and never repeats the refused
+   value: "Text size: that is not one of its choices." No log line, trace line or door line
+   carries that sentence or the setting's name; a line holds the target and the outcome
+   only (rule 4). The log-capture test of section 10 shows the second half: it sends a
+   refused write and finds the setting's name in no captured line. Today's chooser breaks
+   the rule that a value is never repeated: its refusal repeats the requested name,
    theme segment included (`src/lib.rs:459-463`, `src/lib.rs:546-549`). It ends when the theme
    leaves the name (rule 3).
 6. **Cache: one screen space per person, whose settings READ the stored preference.** A
@@ -594,6 +619,13 @@ held. What no rule here can hide is said plainly at the end.
    that read it, and the same space then answers the new value. The doors are the same on
    every request, so the name's claim holds. (The setting-stack work builds the same shape per
    atom: PR 120 at 40edf64, `src/preference.rs:164-186`, `Preferences::space`.)
+   **Request-level values** are never bound in the person's named space: a host puts a
+   request's explicit values in a second, UNNAMED space ahead of it, so a value given once is
+   never served to a later request without it (PR 120 at 40edf64, `Preferences::space`, says
+   the same). **A caller who is not acting as the person** (another person handed this space
+   by mistake) is answered the host's base values, never the person's. **Meta** on a setting
+   in a person's space says whether the host pinned it and where a pin's value comes from (the
+   host or the library default); it never states a person's value.
    **The costs.** Two people with the same values never share a cached answer. Little is lost:
    within a space every answer is already keyed on the caller's capability fingerprint
    (`src/setting.rs:13-16`), so signed-in people rarely share entries today. And because there
@@ -737,7 +769,10 @@ and the exported file's bytes contain no person key.
 With them come the privacy rules (section 7) as tests: a log-capture test that sets every
 first-set preference to a non-default value, renders, writes, refuses and exports, and finds
 in the captured trace and door lines no preference VALUE and no setting NAME of the person's
-(only the target `urn:iki:ui:preference:person:{p}`); and a test that no requested name or
+(only the target `urn:iki:ui:preference:person:{p}`). Its refused write (a value outside
+`text-scale`'s list) checks both halves of rule 5: the answer to the person names the setting
+in words and not the refused value, and no captured line holds that sentence or the name
+`text-scale`. And a test that no requested name or
 URL the page makes carries a value.
 
 **Then, in order:** `target-size`; `spacing`; `focus-emphasis`; `data`; `timing=early` (after the floor's warning, decision 15); `confirm`;
@@ -757,7 +792,7 @@ today and what moving either way would cost.
 |---|---|---|---|---|---|
 | Where a preference is stored | Section 1, line 39: an ATOM per setting, `urn:iki:ui:preference:person:{p}:name:{setting}`, written by Sink. PR 120 builds it (`src/preference.rs:6`, `33-34`). | One resource per person, `urn:iki:ui:preference:person:{p}`, the pairs in the Sink body (section 7, rule 1). | A write's name does not reveal which setting was set; no trace or door line names it. | 12 | Decided for this design; the note and the setting stack change to match |
 | Contrast | Section 7, line 130: contrast is among the needs that are values. PR 120 has a `contrast` setting, `auto`, `more`, `standard` (`src/setting.rs:55-61`), and its `low-vision` profile sets `contrast more`. | No `contrast` setting; contrast is asked for through `theme=high-contrast`, and `prefers-contrast: more` selects it whenever the theme is not the person's own (section 3, decision 3). | Two settings for one look would need a rule between them, and the theme already exists and is served on every host. | 3 | Decided for this design; the note and the setting stack change to match |
-| Pins | Section 2, line 58: "A host can pin a setting." PR 120's pin ignores every source after the host's, the person's included (`src/setting.rs:272-274`, `326-343`). | A pin or a point-of-use value never overrides a person's accessibility value; it fills it only where the person stated none. The list of accessibility values is closed (section 3). | A person who chose the high-contrast theme, or reduced motion, must not lose it to a host's branding or a screen's default. | 16 (the list: 20) | Decided for this design; the note and the setting stack change to match |
+| Pins | Section 2, line 58: "A host can pin a setting." PR 120's pin ignores every source after the host's, the person's included (`src/setting.rs:272-274`, `326-343`). | A pin or a point-of-use value never overrides a person's accessibility value; it fills it only where the person stated none. The list of accessibility values is closed (section 3). For the point-of-use value this also departs from "The last present wins" (`docs/design/ui-config.md:57-58`): for an accessibility value the person stated, a request's value is present and still does not win. | A person who chose the high-contrast theme, or reduced motion, must not lose it to a host's branding or a screen's default. | 16 (the list: 20) | Decided for this design; the note and the setting stack change to match |
 | How a person's space is named and cached | Section 1, line 39: the preference lives "in the personal space"; the note names no space and gives no cache rule. PR 120 names a person's space by an id alone, never a value, and each setting reads the person's preferences when asked and hangs from their atoms (`src/preference.rs:164-186`). | No value and no digest of values in a space's name. The space is `urn:iki:ui:screen-space:person:{p}`, and each setting name in it is an endpoint that reads the stored preference, so a write cuts what read it (section 7, rule 6). It hangs from the one resource, not per atom. | ikigai-core keys the cache on a corridor's name; a digest of closed-list values can be enumerated. PR 120's shape already holds; only the dependency moves to the one resource (decision 12). | 14 | Decided for this design; the note and the setting stack change to match |
 | Value lists for `motion`, `spacing`, `target-size` | Section 7, line 130 names the needs and gives no values. PR 120: `motion` = `auto`, `reduce`, `full`; `spacing` = `normal`, `wide`; `target-size` = `standard`, `large` (`src/setting.rs:55-61`). | `motion` = `auto`, `reduce`; `spacing` = `standard`, `wide`; `target-size` = `24`, `44` (section 4). | A value a probe can test directly (`44` CSS px), and no value nobody has asked for (`full`). | 23 | Open. Moving PR 120: change three constants, its profile files and its tests, which is small while no face reads them. Moving this design: rename values in sections 4.1, 4.4 and 4.8. |
 | A profile name never describes a condition | Section 1, line 40: a profile is "a named set of setting values"; no rule on names. PR 120 ships `low-vision` and `calm` (`assets/profile/`). | A profile's name describes its settings, never a condition (section 3). | Choosing a profile named for a condition is a disclosure to anyone who sees the choice. | 24 | Open. Moving PR 120: rename one file and the tests that name it. Moving this design: drop the rule from section 3. |
@@ -788,8 +823,10 @@ The `src/` lines in the PR 120 cells are at 40edf64 on its branch, not on main.
    a pin takes it away. **What `prefers-contrast: more` selects:** the high-contrast tokens
    (`assets/tokens.template.css:22-27`) whenever the theme is not the person's own choice:
    at `auto`, as today, and also under a theme a host, operator, config or pin chose. The
-   shell writes such a theme so the stylesheet's `prefers-contrast: more` and
-   `forced-colors` rules still win over it, and writes `data-theme`, which overrides them
+   shell writes such a theme as `data-ui-theme` beside the default `data-theme="auto"`,
+   which stays as today's attribute (`assets/shell.html:2`), so the stylesheet's
+   `prefers-contrast: more` and `forced-colors` rules still win over it; it writes any other
+   `data-theme` value, which overrides them
    (`assets/tokens.template.css:3-42`), only for a theme the person stated. A person who
    chose `light` or `dark` keeps it whatever the device says, since they chose it.
 4. **`density`.** It exists with a default and nothing reads it. **Recommend:** keep it for
@@ -814,7 +851,7 @@ The `src/` lines in the PR 120 cells are at 40edf64 on its branch, not on main.
 11. **Interoperable vocabulary.** **Recommend:** map to ISO/IEC 24751-2 and GPII terms only
     after someone reads ISO/IEC 4932:2025, "Access for All metadata for accessibility core
     properties" (<https://www.iso.org/standard/80519.html>), the one to read, and the current
-    edition of 24751; this review could fetch neither.
+    edition of 24751; neither could be fetched when this document was written.
 12. **One write target per person.** `docs/design/ui-config.md` section 1 names a preference
     per setting, `urn:iki:ui:preference:person:{p}:name:{setting}`, so every trace and door
     line names the setting changed. **Decided (2026-12-23):** one resource per person,
