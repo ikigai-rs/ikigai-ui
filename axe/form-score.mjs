@@ -10,11 +10,18 @@
 // 1. A node-level axe pass rate over the study's 26 form rules: each node axe reports gets one
 //    outcome, violation > incomplete > pass, and the rate is passes / (passes + violations +
 //    incomplete). Incomplete results count in the denominator. A rule the installed axe does
-//    not have is dropped and named.
+//    not have is dropped and named: 21 of the 26 ids exist in axe-core 4.13.0 (and in 4.11.4,
+//    which the study repository locks). The `#main` wrapper node is not counted, as the study
+//    drops its `#root`.
 // 2. A normalized schema score: checks scored 0 (absent or wrong), 1 (attempted, incomplete)
-//    or 2 (correct), summed and divided by twice the number of checks that apply. The checks are
-//    the study's, reduced to what can be read from rendered HTML without its per-component
-//    specification (which says, for example, that a description is expected): see CHECKS.
+//    or 2 (correct), summed and divided by twice the number of checks scored. This part is a
+//    REDUCED ADAPTATION, not the study's scorer: 13 of the study's 24 checks, applicability
+//    read from the HTML, pooled per page over every control. The study scores one component
+//    per output against a fixed per-component list, counts a check that does not apply as 2,
+//    then averages. Here ERROR_ASSOCIATED and DESCRIPTION_ASSOCIATION cannot score 0: they are
+//    scored only where the markup already references an error or a description.
+//
+// A page with no form control (only the page-level checks) is skipped and named, not scored.
 //
 // It is a MEASUREMENT, not a gate: it prints the numbers, every failing node and every incomplete
 // result, and exits 0 whatever they are. It exits 1 only when it measured nothing (no pages, or
@@ -110,19 +117,14 @@ function schema() {
     const purpose = `${el.getAttribute("name") || ""} ${labels.map(text).join(" ")}`;
     for (const [re, want] of PURPOSE) {
       if (re.test(purpose)) {
-        check(el, "INPUT_TYPE_MATCHES_PURPOSE", type === want ? 2 : 0,
+        check(el, "INPUT_TYPE_MATCHES_PURPOSE", type === want ? 2 : type === "text" || type === "" ? 1 : 0,
           type === want ? "" : `asks for ${want}, is ${tag}${type ? `[type=${type}]` : ""}`);
         break;
       }
     }
     // An `input` whose type the browser does not know falls back to text.
-    if (tag === "input" && type && el.type !== type) {
-      check(el, "NAME_ROLE_VALUE_NATIVE", 0, `type="${type}" is not an input type; the browser draws text`);
-    }
-    // REQUIRED_STATE, where the control says it is required.
-    if (el.getAttribute("aria-required") === "true" || el.required) {
-      check(el, "REQUIRED_STATE", el.required || el.getAttribute("aria-required") === "true" ? 2 : 0, "");
-    }
+    const unknown = tag === "input" && type && el.type !== type;
+    check(el, "NAME_ROLE_VALUE_NATIVE", unknown ? 0 : el.hasAttribute("role") ? 1 : 2, unknown ? `type="${type}" is not an input type; the browser draws text` : "role override on a native control");
     describe(el);
     errors(el);
   }
@@ -172,8 +174,8 @@ for (const path of list) {
   // A rule this axe lacks is dropped and named, as the study's runner does.
   const result = await new AxeBuilder({ page })
     .include("main")
-    .withRules(RULES)
     .options({ resultTypes: ["violations", "incomplete", "passes", "inapplicable"] })
+    .withRules(RULES)
     .analyze()
     .catch(async (e) => {
       // An unknown rule id throws; drop the ones this axe lacks and run again.
@@ -182,8 +184,8 @@ for (const path of list) {
       if (dropped.length === 0) throw e;
       return new AxeBuilder({ page })
         .include("main")
-        .withRules(RULES.filter((r) => have.includes(r)))
         .options({ resultTypes: ["violations", "incomplete", "passes", "inapplicable"] })
+        .withRules(RULES.filter((r) => have.includes(r)))
         .analyze();
     });
   version = result.testEngine.version;
@@ -194,6 +196,7 @@ for (const path of list) {
     for (const r of rules) {
       for (const n of r.nodes) {
         const key = n.target.join(" ");
+        if (key === "#main") continue; // the wrapper, as the study drops its #root
         const prev = nodes.get(key);
         const entry = prev || { outcome: kind, rules: [] };
         if (RANK[kind] > RANK[entry.outcome]) entry.outcome = kind;
@@ -213,6 +216,7 @@ for (const path of list) {
     }
   }
   const checks = await page.evaluate(schema);
+  if (!checks.some((c) => c.node !== "main")) { console.log(`SKIP ${path}: no form control; not scored`); await context.close(); continue; }
   let raw = 0;
   for (const c of checks) {
     raw += c.score;

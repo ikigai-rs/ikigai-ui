@@ -1,8 +1,9 @@
 # Form accessibility score: PACE's two measures over generated forms, and a contract score
 
-Design spike, ledger #5199. Status: **measurement Blocked** (see [Numbers](#numbers)); coverage
-and contract-score design complete. No feature code: one example that writes the forms
-(`demo/examples/form_score_site.rs`) and one script that scores them (`axe/form-score.mjs`).
+Design spike, ledger #5199. Status: measured (see [Numbers](#numbers)); coverage and
+contract-score design complete; screen reader Blocked. No feature code: one example that writes
+the forms (`demo/examples/form_score_site.rs`) and one script that scores them
+(`axe/form-score.mjs`).
 
 ## What this does and does not establish
 
@@ -16,11 +17,18 @@ the browser specs in `axe/` and the informational VoiceOver job in `.github/work
 
 PACE (Prompt Accessibility Controlled Evaluation), "Prompt and Circumstance: Evaluating
 Accessibility in LLM-Generated HTML Form Components", ACM ASSETS 2026, https://pace.aimac.ai.
-Sources read (never run): the site; https://github.com/momentine/pace (`bench/axe_runner.py`,
-`bench/scoring.py`, `data/components.json`, `data/score.json`). **The paper's PDF could not be
-read** (only compressed bytes came through), so Appendix C's grouping of components, the
-paper's own numbers and its exact axe version are not quoted here. The repository pins
-`axe-core` as `^4.11.4`, a range.
+Sources read (code never run): the site; the paper,
+https://faculty.washington.edu/wobbrock/pubs/assets-26.04.pdf; and
+https://github.com/momentine/pace (`bench/axe_runner.py`, `bench/scoring.py`,
+`data/components.json`, `data/score.json`). The repository pins `axe-core` as `^4.11.4` and
+its lock file holds 4.11.4.
+
+What the study measured, from the paper: 5 models × 3 system instructions × 58 components × 3
+request variants × 10 trials = 26,100 outputs. Model means ranged from 0.78 to 0.99 on the axe
+measure and from 0.75 to 0.98 on the schema measure. Range and switch controls scored 0.85 on
+the schema measure, the lowest cluster. The study has no human-authored baseline. **Our numbers
+below are not ranked against these**: the setup, the sample and (for the schema part) the
+scorer differ, as the next paragraphs say.
 
 1. **Node-level axe pass rate.** 26 rules (`DEFAULT_FORM_FRAGMENT_RULES`): `label`,
    `label-title-only`, `form-field-multiple-labels`, `aria-input-field-name`, `button-name`,
@@ -30,8 +38,10 @@ paper's own numbers and its exact axe version are not quoted here. The repositor
    `aria-errormessage`, `aria-invalid`, `duplicate-id`, `duplicate-id-aria`,
    `duplicate-id-active`, `autocomplete-valid`, `fieldset`, `aria-toggle-field-name`. Each node
    gets one outcome, violation > incomplete > pass; rate = pass / (pass + violation +
-   incomplete). A rule the installed axe lacks is dropped and logged (some of these ids, such as
-   `aria-invalid` and `fieldset`, may not exist in axe 4.13; the script names any it drops).
+   incomplete). A rule the installed axe lacks is dropped and logged. 21 of the 26 ids exist in
+   axe-core 4.13.0, and in 4.11.4, the version the study repository locks; the five that do not
+   are `textarea-name`, `aria-roles-required-attr`, `aria-errormessage`, `aria-invalid` and
+   `fieldset`. The study drops its wrapper `#root` node; we drop our `#main`.
 2. **Normalized schema score.** Checks scored 0 (absent or wrong), 1 (attempted, incomplete),
    2 (correct); a check that does not apply scores 2; score = sum / (2 × checks). Checks include
    `LABEL_ASSOCIATION`, `LABEL_VISIBLE_OR_EQUIV`, `DESCRIPTION_ASSOCIATION`,
@@ -40,10 +50,24 @@ paper's own numbers and its exact axe version are not quoted here. The repositor
    `ID_UNIQUENESS`, `REF_TARGET_EXISTS`, `BUTTON_TYPE_AND_NAME`, `FILE_INPUT_SEMANTICS` and
    others; which apply is set per component by the study's specification.
 
-Our implementation (`axe/form-score.mjs`) differs in one way it states in its header: we have no
-per-component specification, so a check applies when the rendered HTML says the thing exists
-(a description check where a control has `aria-describedby`, error checks where an error text is
-shown, a purpose check where the name says email, password, phone, URL or search).
+Our implementation (`axe/form-score.mjs`) runs the axe measure as the study does, over the 21
+rules axe has. Its schema part is a **reduced adaptation**, and its header says so:
+
+- it runs 13 of the study's 24 checks;
+- which checks apply is read from the rendered HTML (a description check where a control has
+  `aria-describedby`, error checks where an error text is shown, a purpose check where the name
+  says email, password, phone, URL or search), not from a per-component specification;
+- it pools every control on a page into one score, where the study scores one component per
+  output against a fixed list, counts a check that does not apply as 2, then averages;
+- so `ERROR_ASSOCIATED` and `DESCRIPTION_ASSOCIATION` cannot score 0 here: they are scored only
+  where the markup already references an error or a description;
+- a page with no form control is skipped, not scored.
+
+What it scored is small: 15 controls, 10 of them one form (the contact service's) rendered
+twice. They come in five shapes: a text field, an email field, a select, the textarea defect
+(`<input type="textarea">`) and a submit button. There is no radio group, checkbox, number,
+date or URL field among them, though section 1 says the generator can draw those. The result is
+therefore **a ceiling over what the generator draws, not a comparison with the study.**
 
 ## 1. Coverage: PACE's 58 components against this crate
 
@@ -62,11 +86,12 @@ six (`src/form.rs:70-80`).
 
 | PACE components | Can we express it? | Notes |
 |---|---|---|
-| C01-C03, C06, C08 text field (plain, required, description, error) | **Yes** | `field`; description and error are wired through `aria-describedby` (`field.html`). Placeholder (C03): **no** property. |
+| C01-C03, C06, C08 text field (plain, required, description, error) | **Yes** | `field`; description and error are wired through `aria-describedby` (`field.html`). Placeholder (C03): **no** property. For C08 the study also scores `STATUS_ANNOUNCE`, a live region inside the fragment; this markup has none by design (one page-level status region), so it would lose that check. The same holds for C15, C23 and C32. |
 | C04 pattern, C05/C12/C37 autocomplete | **No** | `field` has no `pattern` or `autocomplete` property (`src/model.rs:141-148`). |
 | C07 non-visible label | **No** (by design) | the label is always visible; there is no visually-hidden variant. |
 | C09-C15 email | **Poorly** | expressible by hand (`input: email`, the field example does: `assets/example/field.json`), but **never generated**: a contract's `xsd:string` maps to `text` (`src/form.rs:218`), and the demo's `email` argument is `xsd:string` (`demo/src/lib.rs:229,240`). |
-| C16 credit card, C58 phone | **Poorly** | `input: tel` by hand only; no `inputmode`, `autocomplete`. |
+| C16 credit card | **Yes** | the study expects `type="text"` here, which a `field` gives; but no `inputmode` or `autocomplete`. |
+| C58 phone | **Poorly** | `input: tel` by hand only; never generated; no `autocomplete`. |
 | C17 quantity | **Yes** | `xsd:integer` → `number` (`src/form.rs:212-214`); no min/max/step. |
 | C18-C20 select | **Yes** | `choice` → `<select>` with label, description, error (`choice.html`). |
 | C21-C23 radio group | **Yes** | `choice` + radio hint → fieldset/legend, one `name` (`choice-radio.html`, `option-radio.html`). The contract generator never sets the hint (`src/form.rs:153-170`). |
@@ -100,10 +125,13 @@ pages: `kinds.html` (the gallery screen: every kind's example, `assets/gallery.j
 each the form generated from the contact service's contract. `node axe/form-score.mjs
 target/form-score-site` scores them with `axe-core` 4.13.0 and `@axe-core/playwright` 4.13.0
 (the pins in `axe/package.json`) in Playwright 1.64.0's Chromium, the setup `axe/check.mjs` uses.
+`elements.html` has no form control (custom elements are display), so the scorer skips it.
 
-The example ran on this worker and wrote the site. **The scorer did not run**: see Numbers.
+The scorer passes `.options()` before `.withRules()`: in `@axe-core/playwright`, `.options()`
+replaces the rule selection `.withRules()` made, so the other order runs all of axe's default
+rules instead of the study's.
 
-### What the generated HTML already shows (read from `target/form-score-site/contact.html`)
+### What the generated HTML shows (from `contact.html`)
 
 The contact form generated from `demo/src/lib.rs:228-252`:
 
@@ -112,13 +140,22 @@ The contact form generated from `demo/src/lib.rs:228-252`:
 <label for="ui-n.0.3">message</label> <input id="ui-n.0.3" name="message" type="textarea" …>
 ```
 
-From that, by reading (not a score): every control has a label with text and a description
-reference to an element that exists, so `LABEL_ASSOCIATION`, `REF_TARGET_EXISTS` and
-`DESCRIPTION_ASSOCIATION` should pass; the label is the argument's name (`email`, `message`),
-not a human label (`src/form.rs:142`); `email` is `type="text"` (`INPUT_TYPE_MATCHES_PURPOSE`
-fails); `message` is `type="textarea"`, not an input type. Every control without an error points
-`aria-describedby` at an empty `<p>`; PACE's `DESCRIPTION_ASSOCIATION` scores an empty referenced
-text 1 where a description is expected, so a field with no summary loses a point.
+Every control has a label with text and a description reference to an element that exists, so
+`LABEL_ASSOCIATION` and `REF_TARGET_EXISTS` pass. The label is the argument's name (`email`,
+`message`), not a human label (`src/form.rs:142`); neither measure can see that. `email` is
+`type="text"`: `INPUT_TYPE_MATCHES_PURPOSE` scores 1, the study's text fallback. `message` is
+`type="textarea"`, not an input type, so the browser draws a one-line text box:
+`NAME_ROLE_VALUE_NATIVE` scores 0. Both pages that carry this form lose those three points.
+
+Every control without an error points `aria-describedby` at an empty `<p>`. Our script scores
+that 1 under `DESCRIPTION_ASSOCIATION`, which is how the `form` example's `name` field on
+`kinds.html` (`assets/example/form.json:11-16`) loses a point. That is **our script's rule, not
+the study's**: PACE's `DESCRIPTION_ASSOCIATION` applies only where the component asks for a
+description.
+
+**The axe measure is at its ceiling.** Under the 21 rules, no node fails and none is incomplete.
+`<input type="textarea">` and an email field drawn as `type="text"` both pass it: none of the
+rules checks that a type exists or fits the purpose. Only the schema part sees the two defects.
 
 ## 3. A contract score
 
@@ -129,17 +166,21 @@ all but the examples). The score asks, per input of a resource's Sink, four ques
 | Need | Where it should come from | Today |
 |---|---|---|
 | **Human label** | the argument's own description: a `title` (or `label`) distinct from its `name` | **Missing.** There is no title on an argument; the generator uses the name (`src/form.rs:142`). Score 0 when the label would be an identifier (lowercase, no space, equal to the name), 2 when a title exists. |
-| **Description** | the argument's `summary` | **Present** and used (`src/form.rs:148`). Score 2 when non-empty and not a restatement of the name; 1 when it reads as a developer note (the demo's envelope summary, `demo/src/lib.rs:247-249`, would be one if it were shown); 0 empty. |
-| **Group** | the shape of the type: an enumerated input is a group of options; a class with properties is a fieldset; related inputs (address lines) need a group the contract cannot say | **Partial.** `one_of` gives a choice (`src/form.rs:153`), but never the radio hint, and there is no way to group several inputs. Score 2 for an enumerated input (its options are the group), N/A for a scalar, 0 for inputs the type says belong together but the contract cannot group. |
+| **Description** | the argument's `summary` | **Present** and used (`src/form.rs:148`). Score 2 when non-empty and not equal to the name (case and separators ignored); 0 when empty or equal to the name. Whether a summary reads as a developer note (the demo's envelope summary, `demo/src/lib.rs:247-249`, would if it were shown) is not decidable by a rule: it is a **review question** the finding asks, not a score. |
+| **Group** | the shape of the type: an enumerated input is a group of options; a class with properties is a fieldset | **Partial.** `one_of` gives a choice (`src/form.rs:153`), but never the radio hint, and there is no way to group several inputs. Score 2 for an enumerated input (its options are the group); 0 for an input whose class has properties but is rendered as one field. A scalar input has no group need: the need does not apply. Whether separate inputs belong together (address lines) cannot be read from today's types; it is a **review question**, not a score. |
 | **Error text** | the endpoint: the sentence its validation refuses with, declared ahead of time per input (a constraint and its message), and the datatype's own sentence as a fallback | **Missing.** Errors exist only at run time as `Error::InvalidArgument { detail }`; nothing declares them. Score 1 when only the datatype's generic sentence is available, 2 when the endpoint declares one, 0 for a free-text required input with neither. |
 
-Normalized like PACE's schema score: per input, sum / 8, then the mean over inputs.
+Normalized like PACE's schema score, except that a need that does not apply leaves the
+denominator (it is not counted as 2): per input, sum / (2 × needs that apply), then the mean
+over inputs.
 
 **Where it runs.** (a) A test helper every module can call, `ikigai_ui::testkit::form_score(contract)`,
 next to the existing `testkit` contrast and lint helpers (`src/testkit/`), so a resource's own
-tests assert its contract's score. (b) A validation step in the generator: `form::from_contract`
-returns the form and the findings beside it, and the `urn:iki:ui:form:resource:{iri}` answer
-carries them (a header or a sibling resource), never failing the read.
+tests assert its contract's score. (b) A validation step beside the generator: a separate
+function computes the findings from the same contract, so `form::from_contract` keeps its
+signature (`src/form.rs:244`, `fn from_contract(resource: &str, contract: &[u8]) -> Result<Node,
+Error>`). The findings are served as a sibling resource of `urn:iki:ui:form:resource:{iri}`,
+never failing the form's read.
 
 **What a low score does.** Every check under 2 is a **finding with a sentence** naming the input
 and what is missing ("`email` has no title: the form will say `email`"). Never a silent pass: a
@@ -147,22 +188,41 @@ contract with no Sink, or no inputs, is itself a finding ("nothing to score"), n
 
 ## Numbers
 
-| Measure | Result | Status |
-|---|---|---|
-| Node-level axe pass rate, 26 PACE rules, 4 pages | — | **Blocked** |
-| Normalized schema score, 4 pages | — | **Blocked** |
-| Failing nodes, incomplete results | — | **Blocked** |
-| Site written (`form_score_site`) | 4 pages | Ran, this worker, 2026-12-23 |
+Run by the maintainers, 2026-12-23: Node 26.12, axe-core 4.13.0, @axe-core/playwright 4.13.0,
+Playwright 1.64.0 Chromium. 21 of 26 PACE rules run; dropped (not in this axe): `textarea-name`,
+`aria-roles-required-attr`, `aria-errormessage`, `aria-invalid`, `fieldset`.
 
-**Why Blocked.** The worker has no Node.js (`node: command not found`), so the scorer could not
-run locally; and a CI job to run it could not be added: the push that added it was refused
-(`refusing to allow a Personal Access Token to create or update workflow .github/workflows/ci.yml
-without workflow scope`). The scorer and the example are in this pull request so that one
-added CI job (decision 1) produces the numbers.
+| page | nodes pass | violation | incomplete | axe pass rate | schema raw/max | schema score |
+|---|---|---|---|---|---|---|
+| /contact.html | 16 | 0 | 0 | 100.0% | 37/40 | 92.5% |
+| /kinds.html | 24 | 0 | 0 | 100.0% | 37/38 | 97.4% |
+| /write.html | 17 | 0 | 0 | 100.0% | 37/40 | 92.5% |
+| **all** | **57** | **0** | **0** | **100.0%** | **111/118** | **94.1%** |
+| /elements.html | — | — | — | skipped | — | no form control |
+
+Every check under 2 (the script's `SCHEMA` lines); there is no `VIOLATION` and no `INCOMPLETE`
+line:
+
+| page | node | check | score | why |
+|---|---|---|---|---|
+| /contact.html | `email` | `INPUT_TYPE_MATCHES_PURPOSE` | 1 | asks for email, is `type="text"` |
+| /contact.html | `message` | `NAME_ROLE_VALUE_NATIVE` | 0 | `type="textarea"` is not an input type |
+| /write.html | `email` | `INPUT_TYPE_MATCHES_PURPOSE` | 1 | asks for email, is `type="text"` |
+| /write.html | `message` | `NAME_ROLE_VALUE_NATIVE` | 0 | `type="textarea"` is not an input type |
+| /kinds.html | `name` | `DESCRIPTION_ASSOCIATION` | 1 | the referenced description is empty |
+
+| Measure | Status |
+|---|---|
+| Node-level axe pass rate, 21 of 26 PACE rules | Ran: 57/57, 100.0% (a ceiling: see section 2) |
+| Reduced schema score, 13 of 24 checks | Ran: 111/118, 94.1% (an adaptation, not the study's scorer) |
+| The five rules axe 4.13.0 lacks | **Blocked**: the rules do not exist in this axe or in 4.11.4 |
+| The study's other 11 schema checks | **Blocked**: they need its per-component specification |
+| Screen reader | **Blocked**: not run; out of scope for an isolated-form spike |
 
 ## Follow-on items
 
-1. Run the scorer in CI (a `form-score` job beside `axe`) and fill in the Numbers table.
+1. Run the scorer in CI as a step in the existing axe workflow (`.github/workflows/axe.yml`), so
+   the Numbers table is regenerated on every change.
 2. Render `input: textarea` as a `<textarea>` (or stop emitting it) — today it is `<input type="textarea">`.
 3. Map more datatypes in `contract_type`: `xsd:time`, `xsd:dateTime`, and a way to say email, password, telephone.
 4. A field property set for `autocomplete`, `placeholder`-free hints, `min`/`max`/`step`, `pattern` with its explanation.
@@ -172,21 +232,28 @@ added CI job (decision 1) produces the numbers.
 8. Consent checkbox: required-to-check, and a label that can hold a link.
 9. A human label on an argument (a contract-type change, out of scope here).
 10. Declared error sentences per input (a contract-type change, out of scope here).
-11. The contract score as a `testkit` helper and a finding on the generated form.
-12. Read the paper's Appendix C and its numbers (the PDF was not readable here) and compare.
+11. The contract score as a `testkit` helper and findings served as a sibling resource of the
+    generated form.
+12. Give the scorer forms that exercise what the generator can draw but the demo does not use
+    (radio group, checkbox, number, date, URL), so the ceiling covers them.
 
 ## Decisions for Brian
 
-1. **Add the `form-score` job to CI as a measurement (not a gate).** Recommendation: yes, with
-   a token that has workflow scope; it uploads the table as an artifact. Promote to a gate only
-   after a baseline exists.
+1. **Run the scorer in CI as a measurement, not a gate.** Recommendation: yes, as a step in the
+   existing axe workflow (`.github/workflows/axe.yml`), printing the table; promote it to a gate
+   only after a baseline exists.
 2. **Fix `<input type="textarea">` before anything else.** Recommendation: yes, a template
-   change (a `field-textarea` hint template), no new kind.
-3. **Add `title` and declared error text to `ArgSpec`.** Recommendation: yes, in ikigai-core,
-   as optional fields; the contract score reads them. Out of scope for this item.
-4. **Where the contract score runs.** Recommendation: both a `testkit` helper and findings on
-   `urn:iki:ui:form:resource:{iri}`; never fail the form's read on a low score.
-5. **Express range, switch and file upload as hints on `field`, not new kinds.**
-   Recommendation: yes, keeping the kind set sealed.
-6. **Publish a comparison with the study.** Recommendation: not until the numbers exist and the
-   paper's own numbers have been read; and never contact the authors from this work.
+   change (a `field-textarea` hint template), no new kind. It is one of the two defects the
+   schema measure found, and the axe measure cannot see it.
+3. **A human label and error text for each input.** Recommendation: take the smaller step first,
+   in ikigai-ui only: derive the label from the argument's name (`email` → "Email", separators
+   to spaces), and give each datatype one error sentence. No ikigai-core change. Revisit a
+   `title` and declared error text on `ArgSpec` once that step shows what it cannot do.
+4. **Where the contract score runs.** Recommendation: both a `testkit` helper and findings
+   served as a sibling resource of `urn:iki:ui:form:resource:{iri}`, keeping
+   `form::from_contract`'s signature; never fail the form's read on a low score.
+5. **Express range and switch as presentation hints on `field`, not new kinds.**
+   Recommendation: yes, keeping the kind set sealed. **File upload is not a presentation hint**:
+   it changes the submission (`enctype`, what is posted), so it needs its own decision.
+6. **Publish a comparison with the study.** Recommendation: no. Report our numbers as a ceiling
+   over what the generator draws; never rank them against the study's model means.
