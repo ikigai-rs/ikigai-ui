@@ -388,6 +388,13 @@ impl Stack {
     /// fixed stack. A stack that holds a person's preferences is
     /// [`crate::preference::Preferences::space`], whose settings read the person's current
     /// value when asked.
+    ///
+    /// Its answers are cacheable and keyed on the id, never on the stack: two spaces with one id
+    /// and different stacks SERVE EACH OTHER'S VALUES. So a value that changes per request (an
+    /// explicit value in the request) never goes into a stack a named space is built from: a
+    /// host injects request values as a second, UNNAMED space ahead of this one
+    /// ([`request_space`]), which the kernel fingerprints afresh each time it is built, so a
+    /// value given once is never served to a later request without it.
     pub fn space(&self, id: &str) -> Result<EndpointSpace, crate::ConfigError> {
         let me = self.clone();
         stack_space(
@@ -420,6 +427,40 @@ impl Stack {
     pub fn is_pinned(&self, name: &str) -> bool {
         self.pinned.contains(name)
     }
+}
+
+/// The explicit values of one request, as a space a host injects ahead of a stack's named
+/// space ([`Stack::space`], [`crate::preference::Preferences::space`]): UNNAMED, so the kernel
+/// fingerprints it afresh each time it is built and nothing computed through it is served to a
+/// request without it. A name `base` pins is not bound (a pin ignores the request), and a name
+/// that is not a setting, or a value it does not admit, is refused, naming the setting and never
+/// the value.
+pub fn request_space(
+    base: &Stack,
+    values: &[(&str, &str)],
+) -> Result<EndpointSpace, crate::ConfigError> {
+    let mut space = EndpointSpace::new();
+    let mut seen = Vec::new();
+    for (name, value) in values {
+        if !is_setting(name) {
+            return Err(invalid(format!("`{name}` is not a setting")));
+        }
+        if seen.contains(name) {
+            return Err(invalid(format!("`{name}` is set twice")));
+        }
+        if !admits(name, value) {
+            return Err(invalid(format!("`{name}`: not one of its values")));
+        }
+        seen.push(*name);
+        if base.is_pinned(name) {
+            continue;
+        }
+        space = space.bind(
+            Exact::new(format!("{PREFIX}{name}")),
+            constant("ui-setting-request", value.to_string()),
+        );
+    }
+    Ok(space)
 }
 
 /// How a stack space answers setting `name` for one invocation.

@@ -209,6 +209,8 @@ fn two_peoples_screens_never_share_a_cache_entry() {
     // Each person under their own capability, in their own space: never Alice's entry.
     assert!(!kernel.is_cached_in(&face(), &bob, &b));
     // Not even if a host wrongly handed Bob Alice's space: the capability keys the entry too.
+    // (That Bob then reads the base's values, never Alice's, is
+    // `another_persons_capability_in_a_persons_scope_gets_the_base`.)
     assert!(!kernel.is_cached_in(&face(), &bob, &a));
 }
 
@@ -859,4 +861,95 @@ fn a_refused_write_never_cuts_another_persons_cache() {
     // A write that stores is still cut.
     sink(&kernel, &alice, ALICE, "motion auto").unwrap();
     assert!(!kernel.is_cached_in(&face(), &alice, &scope));
+}
+
+/// A space is named by its id alone and answers cacheably, so two spaces with one id and
+/// different bases serve each other's values (said on `Stack::space` and `Preferences::space`).
+/// A host therefore injects a request's explicit values as a second, UNNAMED space ahead of the
+/// person's: a value given once is never served to a later request without it.
+#[test]
+fn request_values_ride_an_unnamed_space_and_are_never_served_to_a_later_request() {
+    let prefs = Preferences::new();
+    let kernel = host(&prefs);
+    let alice = person(ALICE);
+    sink(&kernel, &alice, ALICE, "spacing wide").unwrap();
+    let id = format!("urn:demo:space:screen:person:{ALICE}");
+    let base = Stack::new().pin("target-size").unwrap();
+    let read = |scope: Scope, name: &str| {
+        let r = req(Verb::Source, &format!("{}{name}", setting::PREFIX));
+        block_on(kernel.issue_in(r, &alice, scope)).unwrap().bytes
+    };
+    let person_scope = || prefs.scope(ALICE, &base, &id).unwrap();
+    let with_request = |values: &[(&str, &str)]| {
+        person_scope().with(Arc::new(setting::request_space(&base, values).unwrap()))
+    };
+    // Given in the request: the request's value wins over the person's (unpinned).
+    assert_eq!(
+        read(with_request(&[("spacing", "normal")]), "spacing"),
+        b"normal"
+    );
+    // The next request, without it, rebuilt as a host does per request: the person's value.
+    assert_eq!(read(person_scope(), "spacing"), b"wide");
+    // And again with it, then without: never the request's value.
+    assert_eq!(
+        read(with_request(&[("spacing", "normal")]), "spacing"),
+        b"normal"
+    );
+    assert_eq!(read(person_scope(), "spacing"), b"wide");
+    // A pin ignores the request: the request space does not bind it.
+    assert_eq!(
+        read(with_request(&[("target-size", "large")]), "target-size"),
+        b"standard"
+    );
+    // Refused, naming the setting and never the value.
+    let Err(err) = setting::request_space(&base, &[("motion", "sideways")]) else {
+        panic!("an out-of-list value is refused");
+    };
+    assert!(!err.to_string().contains("sideways"), "{err}");
+
+    // What the docs warn of: request values put into the BASE of a named space with the same id
+    // are served to a later request whose base has none. That is why they ride an unnamed space.
+    let wrong = Stack::new()
+        .set(Source::Request, "motion", "reduce")
+        .unwrap();
+    let first = prefs.scope(ALICE, &wrong, &id).unwrap();
+    assert_eq!(read(first, "motion"), b"reduce");
+    let later = prefs.scope(ALICE, &Stack::new(), &id).unwrap();
+    assert_eq!(
+        read(later, "motion"),
+        b"reduce",
+        "served from the first space's entry"
+    );
+}
+
+/// Bob's capability in Alice's scope (a host's mistake) reads the base stack, never Alice's
+/// values, and never her cache entry.
+#[test]
+fn another_persons_capability_in_a_persons_scope_gets_the_base() {
+    let prefs = Preferences::new();
+    let kernel = host(&prefs);
+    let (alice, bob) = (person(ALICE), person(BOB));
+    sink(&kernel, &alice, ALICE, "motion reduce\ntheme dark").unwrap();
+    let base = Stack::new().set(Source::Host, "theme", "light").unwrap();
+    let scope = prefs
+        .scope(
+            ALICE,
+            &base,
+            &format!("urn:demo:space:screen:person:{ALICE}"),
+        )
+        .unwrap();
+    let read = |cap: &Capability, name: &str| {
+        let r = req(Verb::Source, &format!("{}{name}", setting::PREFIX));
+        block_on(kernel.issue_in(r, cap, scope.clone()))
+            .unwrap()
+            .bytes
+    };
+    assert_eq!(read(&alice, "motion"), b"reduce");
+    assert_eq!(read(&alice, "theme"), b"dark");
+    // Bob, after Alice's answers are cached: the base's values.
+    assert_eq!(read(&bob, "motion"), b"auto");
+    assert_eq!(read(&bob, "theme"), b"light");
+    // Root acts as everyone, so it reads Alice's (the module doc says the host's root reads
+    // every preference).
+    assert_eq!(read(&Capability::root(), "motion"), b"reduce");
 }

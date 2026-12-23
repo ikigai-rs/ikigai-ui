@@ -254,6 +254,15 @@ impl Preferences {
     /// layered over `base` ([`Preferences::stack`]), and hangs its answer from the person's one
     /// preferences resource, so a Sink or Delete to it cuts every setting and every page that
     /// read one: the same scope then answers the new value.
+    ///
+    /// Only for `person`: a caller for whom [`ikigai_core::Capability::acts_as`] is false
+    /// (another person handed this space by mistake) gets `base`'s answer, never `person`'s.
+    ///
+    /// Its answers are cacheable and keyed on the id, never on `base`: two spaces with one id and
+    /// different bases SERVE EACH OTHER'S VALUES. So a host gives one id to one person and one
+    /// fixed base, and never puts a request's explicit values into `base`: it injects them as a
+    /// second, UNNAMED space ahead of this one ([`setting::request_space`]), so a value given
+    /// once is never served to a later request without it.
     pub fn space(
         &self,
         person: &str,
@@ -267,6 +276,9 @@ impl Preferences {
             id,
             base,
             Arc::new(move |inv: &Invocation<'_>, setting: &str| {
+                if !inv.capability.acts_as(&person) {
+                    return base_for.resolve(setting);
+                }
                 inv.depends_on(self::key(&person));
                 store.stack(&person, base_for.clone()).resolve(setting)
             }),
