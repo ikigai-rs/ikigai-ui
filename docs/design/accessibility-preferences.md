@@ -18,7 +18,7 @@ covers what ADAPTS for each person. Two decisions from 2026-12-22 frame it
 What follows: section 1 is what exists today, section 2 the survey, section 3 the model,
 section 4 one entry per need, section 5 browser defaults, section 6 the portable profile,
 section 7 privacy, section 8 agents, section 9 testing, section 10 the first set and its order,
-section 11 the decisions.
+section 11 where this design differs from the ui-config note, section 12 the decisions.
 
 ## 1. What exists today
 
@@ -137,13 +137,29 @@ element.
 **The stack.** A value resolves through the five layers in `docs/design/ui-config.md`
 section 2. A person's preference is the fourth layer, so a value they set once holds on every
 screen of every arrangement. For most settings a point-of-use value (the fifth layer) wins
-over it, and a host may pin a setting. **Accessibility settings refuse both over a person's
-own value:** for the settings in section 4, a pin or a point-of-use value fills the value only
-where the person has stated none, and the stack skips it when the fourth layer is present. A
-screen that needs, say, a dark scene sets it for people who chose nothing; it never undoes a
-person's `theme=high-contrast`. This changes the order `ui-config.md` section 2 gives for these
-settings only (decision 16). The browser's own overrides stay out of reach of all five layers:
-`forced-colors` wins over every theme.
+over it, and a host may pin a setting. **A pin or a point-of-use value never overrides a
+person's accessibility value** (decision 16, decided 2026-12-23): for an accessibility value,
+a pin or a point-of-use value fills it only where the person has stated none, and the stack
+skips both when the fourth layer holds a value. "Stated" means the person's stored resource
+has a pair for that setting (section 7, rule 1), `auto` included: a person who chose `auto`
+asked for their device's choice. A screen that needs, say, a dark scene sets it for people
+who chose nothing; it never undoes a person's `theme=high-contrast`. This changes the order
+`ui-config.md` section 2 gives, for these settings only. The browser's own overrides stay
+out of reach of all five layers: `forced-colors` wins over every theme.
+
+**The accessibility values**, the closed list decision 16 applies to, are these settings and
+no others: `text-scale`, `spacing`, `theme`, `focus-emphasis`, `verbosity`, `target-size`,
+`timing`, `plain-language`, `symbols`, `steps`, `confirm`, `live-updates`, `motion` and
+`data`. A setting added later is on the list only when this list is amended. Not on it, so
+a pin or a point-of-use value overrides a person as the note says: `target`, `viewer`,
+`locale`, `density` and `config` (the arrangement, which a host may hold to its default with
+`switch = "off"`, `ui-config.md` section 4). Whether `theme` belongs on the list is a
+judgment, so it is decision 20; this design puts it there. A person who chose the
+high-contrast theme keeps it on a host that pins `theme`. **A host that pins `theme` for
+branding** gets its theme for everyone who stated no theme. It puts its brand in a theme it
+ships as token data held to the contrast floor (`ui-config.md` section 3, its lines 72-73),
+and the support matrix shows that theme like any other. It does not get the person who chose
+a theme, nor the device's `prefers-contrast: more` or `forced-colors` (decision 3).
 
 **A profile** (`urn:iki:ui:profile:name:{profile}`) is a named set of `(setting, value)`
 pairs, for example `larger-text-strong-contrast` = `text-scale=200, spacing=wide,
@@ -168,7 +184,7 @@ changing arrangement changes one setting (`ui-config.md` section 8).
    (`src/target.rs:858`), and stops taking `theme` as a request argument. Section 7 says why
    a value must not be an argument or a name segment.
 2. **The shell writes attributes from what it read.** The shell writes each value as a
-   `data-ui-{name}` attribute on `<html>` (and `data-theme` as now), filled from the values the
+   `data-ui-{name}` attribute on `<html>` (and `data-theme` for a theme the person stated; a theme from any other layer is written so that `prefers-contrast: more` and `forced-colors` still win over it, decision 3), filled from the values the
    page endpoint read, never from a segment of a requested name. The chooser is spliced under
    a name with no value in it, and renders the value it reads from the stack. The token
    stylesheet holds the rules, CSS only, so the page honors the value with no script.
@@ -200,8 +216,8 @@ nobody adds one.
 | `theme` (exists) | "I need stronger contrast" or "white backgrounds hurt." | V | **`auto`**, `light`, `dark`, `high-contrast` (`src/lib.rs:159`) | Today (`assets/tokens.template.css:15-42`). | Today, but `auto` never picks high contrast (`gpui/src/theme.rs:38-41`). | Today: axe in three media modes (`axe/check.mjs:16-18`). Add one mode per explicit theme. |
 | `focus-emphasis` | "I can't see where I am on the page." | V | **`standard`**, `strong` (a thicker ring plus a filled background) | Can. Today's ring is 3px (`assets/tokens.template.css:47`). | Can. Not built. | A screenshot probe that the focused element's ring is 2 CSS px or more at `standard` and 4 or more at `strong`. |
 
-`contrast` is not a separate preference: `theme=high-contrast` carries it, and
-`prefers-contrast: more` already selects it under `auto` (decision 3).
+There is no `contrast` setting: `theme=high-contrast` carries it, and
+`prefers-contrast: more` already selects it under `auto` (decision 3, decided 2026-12-23).
 
 ### 4.2 Screen reader use
 
@@ -690,7 +706,29 @@ the `linear`, `focus` and `simplified` arrangements (after ui-configs, `ui-confi
 section 9); `steps` (after flows); `verbosity`; `plain-language`; `symbols`. The native face
 follows each value where it can, `text-scale` first.
 
-## 11. DECISIONS FOR BRIAN
+## 11. Differences from the ui-config note
+
+`docs/design/ui-config.md` on main is the agreed note, and the setting-stack work (PR 120,
+ledger #5203, at 40edf64, not merged) builds from it. One row per place this design departs
+from it. "Decided" rows were decided for this design on 2026-12-23; the note and the setting
+stack change to match in that work, not here. "Open" rows say what the note and PR 120 do
+today and what moving either way would cost.
+
+| Difference | The note says | This design says | Why | Decision | Status |
+|---|---|---|---|---|---|
+| Where a preference is stored | Section 1, line 39: an ATOM per setting, `urn:iki:ui:preference:person:{p}:name:{setting}`, written by Sink. PR 120 builds it (`src/preference.rs:6`, `33-34`). | One resource per person, `urn:iki:ui:preference:person:{p}`, the pairs in the Sink body (section 7, rule 1). | A write's name does not reveal which setting was set; no trace or door line names it. | 12 | Decided for this design; the note and the setting stack change to match |
+| Contrast | Section 7, line 130: contrast is among the needs that are values. PR 120 has a `contrast` setting, `auto`, `more`, `standard` (`src/setting.rs:55-61`), and its `low-vision` profile sets `contrast more`. | No `contrast` setting; contrast is asked for through `theme=high-contrast`, and `prefers-contrast: more` selects it whenever the theme is not the person's own (section 3, decision 3). | Two settings for one look would need a rule between them, and the theme already exists and is served on every host. | 3 | Decided for this design; the note and the setting stack change to match |
+| Pins | Section 2, line 58: "A host can pin a setting." PR 120's pin ignores every source after the host's, the person's included (`src/setting.rs:272-274`, `326-343`). | A pin or a point-of-use value never overrides a person's accessibility value; it fills it only where the person stated none. The list of accessibility values is closed (section 3). | A person who chose the high-contrast theme, or reduced motion, must not lose it to a host's branding or a screen's default. | 16 (the list: 20) | Decided for this design; the note and the setting stack change to match |
+| How a person's space is named and cached | Section 1, line 39: the preference lives "in the personal space"; the note names no space and gives no cache rule. PR 120 names a person's space by an id alone, never a value, and each setting reads the person's preferences when asked and hangs from their atoms (`src/preference.rs:164-186`). | No value and no digest of values in a space's name. The space is `urn:iki:ui:screen-space:person:{p}`, and each setting name in it is an endpoint that reads the stored preference, so a write cuts what read it (section 7, rule 6). It hangs from the one resource, not per atom. | ikigai-core keys the cache on a corridor's name; a digest of closed-list values can be enumerated. PR 120's shape already holds; only the dependency moves to the one resource (decision 12). | 14 | Decided for this design; the note and the setting stack change to match |
+| Value lists for `motion`, `spacing`, `target-size` | Section 7, line 130 names the needs and gives no values. PR 120: `motion` = `auto`, `reduce`, `full`; `spacing` = `normal`, `wide`; `target-size` = `standard`, `large` (`src/setting.rs:55-61`). | `motion` = `auto`, `reduce`; `spacing` = `standard`, `wide`; `target-size` = `24`, `44` (section 4). | A value a probe can test directly (`44` CSS px), and no value nobody has asked for (`full`). | 23 | Open. Moving PR 120: change three constants, its profile files and its tests, which is small while no face reads them. Moving this design: rename values in sections 4.1, 4.4 and 4.8. |
+| A profile name never describes a condition | Section 1, line 40: a profile is "a named set of setting values"; no rule on names. PR 120 ships `low-vision` and `calm` (`assets/profile/`). | A profile's name describes its settings, never a condition (section 3). | Choosing a profile named for a condition is a disclosure to anyone who sees the choice. | 24 | Open. Moving PR 120: rename one file and the tests that name it. Moving this design: drop the rule from section 3. |
+| Applying a profile | Section 1, line 40, silent on how a profile applies. PR 120 stores a `profile` preference and layers single preferences over its values (`src/preference.rs:7`, `19-20`, `142-160`). | Applying a profile copies its values as the person's own (section 3). | An export carries values, not a profile name another host may lack, and a host's edit to a profile does not change a person's settings silently. | 25 | Open. Moving PR 120: drop the `profile` preference and its layering; the preferences screen copies instead. Moving this design: the resource gains a `profile` pair, and export must resolve it to values. |
+| Access delegated to an agent | Section 7, line 135: readable and writable only by the person. PR 120 serves a preference to its person and root only (`Capability::acts_as`, `src/preference.rs:10-14`, `200-213`). | The person may delegate `urn:cap:ui:preference:read:person:{p}`, and only that, to their agent's host (section 8). | An agent acting for a person cannot honor preferences it cannot read. | 26 | Open. Moving PR 120: check a capability scope instead of `acts_as`. Moving this design: section 8's agent honors nothing. |
+| The arrangement in a requested name | Section 1, line 36: a config's own screen is `urn:iki:ui:config:name:{c}:screen:name:{s}`. | Requested names carry no config; the active config is read from the person's space (section 7, "cannot hide"). | The arrangement is a preference, and a name is a door-line subject and a cache key. | 22 | Open. Moving the note: config screens named under the host, and two configs cannot share a screen name. Not moving: the arrangement stays visible in names. |
+
+The `src/` lines in the PR 120 cells are at 40edf64 on its branch, not on main.
+
+## 12. DECISIONS FOR BRIAN
 
 1. **Name space for preferences.** Should each preference be a setting name under
    `urn:iki:ui:setting:name:`, widening `src/setting.rs:32`, or live in a sub-namespace?
@@ -699,8 +737,22 @@ follows each value where it can, `text-scale` first.
 2. **`auto` resolved in the browser.** **Recommend:** yes: by CSS for every setting except
    `data`, whose `auto` the shell reads with `matchMedia`, since what it changes is requests
    (section 5). Never use preference client hints, which disclose a preference to the server.
-3. **Contrast is a theme, not its own setting.** **Recommend:** yes, keep `theme=high-contrast`
-   (`src/lib.rs:159`). Add no `contrast` setting.
+3. **Contrast is a theme, not its own setting.** **Decided (2026-12-23):** keep
+   `theme=high-contrast` (`src/lib.rs:159`) and add no `contrast` setting; contrast is asked
+   for through the theme only. Two settings for one look would need a rule for
+   `contrast=more` with `theme=dark`, and the theme already answers it.
+   **On a host whose ui-config ships no high-contrast theme:** the four themes are this
+   crate's (`src/lib.rs:159`) and every host serves them; a ui-config picks a theme by name or
+   ships another beside them (`ui-config.md` section 3, its lines 72-73), and cannot remove
+   one. So the person chooses "High contrast" on the preferences screen or the chooser, and
+   because `theme` is an accessibility value (decision 20), neither the config's default nor
+   a pin takes it away. **What `prefers-contrast: more` selects:** the high-contrast tokens
+   (`assets/tokens.template.css:22-27`) whenever the theme is not the person's own choice:
+   at `auto`, as today, and also under a theme a host, operator, config or pin chose. The
+   shell writes such a theme so the stylesheet's `prefers-contrast: more` and
+   `forced-colors` rules still win over it, and writes `data-theme`, which overrides them
+   (`assets/tokens.template.css:3-42`), only for a theme the person stated. A person who
+   chose `light` or `dark` keeps it whatever the device says, since they chose it.
 4. **`density`.** It exists with a default and nothing reads it. **Recommend:** keep it for
    layout density and make `target-size` a separate preference, so that a compact layout can
    never shrink targets below 24px.
@@ -726,18 +778,25 @@ follows each value where it can, `text-scale` first.
     edition of 24751; this review could fetch neither.
 12. **One write target per person.** `docs/design/ui-config.md` section 1 names a preference
     per setting, `urn:iki:ui:preference:person:{p}:name:{setting}`, so every trace and door
-    line names the setting changed. **Recommend:** one resource per person,
-    `urn:iki:ui:preference:person:{p}`, with the pairs in the Sink body, and amend
-    `ui-config.md` section 1 to match (section 7, rules 1 and 4).
+    line names the setting changed. **Decided (2026-12-23):** one resource per person,
+    `urn:iki:ui:preference:person:{p}`, with the pairs in the Sink body, so a write's name
+    does not reveal which setting was set. The note's atom per setting goes away; the note
+    and the setting stack change to match, in that work (section 7, rules 1 and 4). Its costs,
+    accepted: an agent's read covers every setting, one change cuts every screen that read
+    any of them, and a save sends the whole set (section 7, rule 1).
 13. **No preference in a URL, and the signed-out person with no script.** **Recommend:** drop
     `theme=` from the page's arguments and the shell's URL reading. A signed-out person with no
     script then cannot choose an explicit value and keeps the device's `auto`; that is the
     price of never putting a preference in a request (section 7, rule 2). The alternative, a
     cookie, sends the value on every request.
-14. **Cache spaces per person, not per combination.** **Recommend:** per person
-    (`urn:iki:ui:screen-space:person:{p}`). A per-combination name, even as a digest, can be
-    enumerated from the closed lists. The cost is no sharing of cached answers between people
-    with the same values, which signed-in people rarely share today (section 7, rule 6).
+14. **Cache spaces per person, not per combination.** **Decided (2026-12-23):** no value and
+    no digest of values in a space's name. The space is per person
+    (`urn:iki:ui:screen-space:person:{p}`), and each setting name in it is an endpoint that
+    reads the stored preference, so a write cuts what read it. A per-combination name, even as
+    a digest, can be enumerated from the closed lists. The costs: no sharing of cached answers
+    between people with the same values, which signed-in people rarely share today; and one
+    change to a person's preferences cuts every screen that read any of them (section 7,
+    rule 6).
 15. **The timeout warning: floor or preference.** WCAG 2.2 SC 2.2.1 is Level A and covers
     security limits; write lapse has no warning and no extension (`assets/shell.js:694-707`).
     **Recommend:** the floor. Warn at least 20 seconds ahead (60 in section 4.4), offer
@@ -753,9 +812,9 @@ follows each value where it can, `text-scale` first.
     server-set limits as covered. A host whose policy truly forbids renewal still has the
     turn-off and adjust options (section 4.4).
 16. **Pins and point-of-use values against a person's accessibility preference.** The stack
-    lets the fifth layer win over the fourth, and lets a host pin. **Recommend:** for the
-    settings in section 4, neither overrides a person's stated value; they fill it only where
-    the person stated none (section 3). A host that truly cannot honor a value says so on the
+    lets the fifth layer win over the fourth, and lets a host pin. **Decided (2026-12-23):**
+    for the accessibility values (section 3 lists them; decision 20), neither overrides a
+    person's stated value; they fill it only where the person stated none (section 3). A host that truly cannot honor a value says so on the
     screen and in the support matrix as Blocked, rather than silently replacing it.
 17. **A vocabulary for portable profiles.** `assets/context.jsonld` has no term for a setting.
     **Recommend:** use each setting's own name, `urn:iki:ui:setting:name:{name}`, as the
@@ -772,3 +831,54 @@ follows each value where it can, `text-scale` first.
     If one is added, it is a fifth `theme` value backed by a palette held to the same contrast
     floor (`src/lib.rs:618-632`), not a separate `color-vision` setting, so that `theme`
     stays the one place a person picks colors.
+20. **`theme` among the accessibility values.** Decision 16 needs a closed list (section 3).
+    Every setting on it but `theme` is plainly a need; `theme` is also what a host brands
+    with. **Recommend:** `theme` on the list. A person who chose the high-contrast theme must
+    not lose it to a host's pin, and contrast has no other setting (decision 3). The host
+    keeps its brand for everyone who chose no theme, and ships the brand as a theme held to
+    the contrast floor.
+21. **SC 2.2.2: a per-view pause control is missing, a defect to refer.** Live views update
+    on their own (`assets/shell.js:34-41`), and `grep -rni pause src assets gpui/src`
+    matches nothing. SC 2.2.2 (Level A) asks for a mechanism to pause, stop or hide such
+    updates, or to control their frequency. A preference set elsewhere is not that mechanism
+    at the view. There is nothing to choose about the floor. **Recommend:** refer it as a
+    ledger item: each live view gets a "Pause updates" control beside it, and
+    `live-updates=on-request` then makes the paused state hold everywhere.
+22. **The arrangement in a requested name.** A ui-config's own screens are named
+    `urn:iki:ui:config:name:{c}:screen:name:{s}` (`ui-config.md:36`), so a person who chose
+    `simplified`, `focus` or `linear` puts that preference in every screen name they request
+    (section 7, "cannot hide"). **Recommend:** a person's screens are requested under the
+    host's screen name, and the active config is read from the person's space like every
+    other setting, so the config's name is in no requested name. A config's own new screens
+    get names under the host (`urn:iki:ui:screen:name:{s}`, resolved through the active
+    config) rather than under the config. The cost: two configs cannot each have a screen
+    of the same name, and a config's screens are no longer addressable by config from
+    outside, for example for the preview (`ui-config.md:45`), which keeps its named form
+    because it is a host's tool, not a person's request.
+23. **Value lists for `motion`, `spacing` and `target-size`.** The note gives none; PR 120
+    has `motion` = `auto`, `reduce`, `full`; `spacing` = `normal`, `wide`; `target-size` =
+    `standard`, `large`. This design has `auto`, `reduce`; `standard`, `wide`; `24`, `44`.
+    **Recommend:** `target-size` as `24`, `44`, because the value is what the probe tests
+    (SC 2.5.8's 24 CSS px, and 44 for the larger step) and needs no table to say what
+    `large` means; for `spacing`, either word, and this design will follow PR 120's
+    `normal`; for `motion`, keep `full` out of the first build unless someone names the need
+    it serves (a person whose device asks to reduce motion but who wants motion on this host).
+24. **A profile name never describes a condition.** PR 120 ships a profile named
+    `low-vision` (`assets/profile/low-vision.txt` at 40edf64). **Recommend:** names that
+    describe the settings, for example `larger-text`, because choosing a profile is visible
+    to the person's agent and to anyone who sees their screen, and a condition's name makes
+    the choice a disclosure.
+25. **Applying a profile: copy, or a stored `profile` preference.** PR 120 stores a
+    `profile` preference and layers single preferences over its values
+    (`src/preference.rs:7`, `19-20`, `142-160` at 40edf64). This design copies the values as
+    the person's own (section 3). **Recommend:** copy. An export then carries values, not a
+    profile name another host may not have, and a host that edits a profile's data does not
+    silently change a person's settings. The cost: a host's improvement to a profile reaches
+    nobody who already applied it.
+26. **Delegating read access to an agent.** PR 120 serves a preference only to its person
+    and to root (`Capability::acts_as`, `src/preference.rs:10-14`, `200-213` at 40edf64),
+    which admits no delegate. Section 8 needs the person's agent to read it.
+    **Recommend:** a read capability, `urn:cap:ui:preference:read:person:{p}`, that the person
+    delegates to their agent's host and nothing broader. The cost: the endpoint checks a
+    capability scope instead of `acts_as`, and a delegated read covers every setting
+    (decision 12).
