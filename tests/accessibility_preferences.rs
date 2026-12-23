@@ -1,7 +1,8 @@
 //! Facts `docs/design/accessibility-preferences.md` relies on (ledger #5198). The design says
 //! every new preference's default equals today's behavior, and reads today's behavior from
-//! these: the five settings and their defaults (as members, so a new name breaks nothing), a setting name outside them refused, the
-//! browser preferences the token stylesheet already follows, and which face advertises motion.
+//! these: the five settings and their defaults (as members, so a new name breaks nothing), a name
+//! that is not a setting refused, the browser preferences the token stylesheet already follows,
+//! and which face advertises motion.
 //! When one of these changes, the design's tables change with it.
 
 use ikigai_ui::setting;
@@ -27,10 +28,11 @@ fn the_five_settings_exist_with_todays_defaults() {
 }
 
 #[test]
-fn a_preference_that_is_not_a_setting_name_is_refused() {
-    // A host cannot bind `text-scale` (or any preference the design proposes) until the
-    // setting names widen: the screen space refuses a name outside `NAMES`.
-    let refused = setting::screen_space("urn:test:space:a11y", &[("text-scale", "150")]);
+fn a_name_that_is_not_a_setting_is_refused() {
+    // A new preference needs a new setting name: the screen space refuses a name outside the
+    // settings. `not-a-setting` is a name no design proposes, so widening the names (as the
+    // setting stack does) leaves this true.
+    let refused = setting::screen_space("urn:test:space:a11y", &[("not-a-setting", "on")]);
     assert!(refused.is_err());
     assert!(setting::screen_space("urn:test:space:a11y", &[("theme", "high-contrast")]).is_ok());
 }

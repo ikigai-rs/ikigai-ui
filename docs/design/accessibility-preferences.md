@@ -28,7 +28,7 @@ Each line below was read at `origin/main` 823e965.
 |---|---|
 | There are five setting names: `target`, `theme`, `locale`, `density`, `viewer`. | `src/setting.rs:32` |
 | Their defaults are `html`, `auto`, `en`, `comfortable` and `anonymous`. | `src/setting.rs:34-40`; pinned by `the_five_settings_exist_with_todays_defaults` |
-| A screen space refuses a name outside the five, so a new preference needs a new name. | `src/setting.rs:80-85`; pinned by `a_preference_that_is_not_a_setting_name_is_refused` |
+| A screen space refuses a name that is not a setting, so a new preference needs a new setting name. | `src/setting.rs:80-85`; pinned by `a_name_that_is_not_a_setting_is_refused` with `not-a-setting`, a name no design proposes, so the test holds when the setting stack (PR 120, ledger #5203) adds names |
 | A value is text: nonempty, at most 256 bytes, no control characters. | `src/setting.rs:42`, `src/setting.rs:65-67` |
 | Each screen space is named, and the name is part of every cache key under it. | `src/setting.rs:13-16` |
 | A region passes the screen's settings through. | `src/region.rs:181-183` |
