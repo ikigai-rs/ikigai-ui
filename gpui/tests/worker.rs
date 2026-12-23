@@ -355,3 +355,37 @@ fn with_the_scene_feature_the_descriptor_claims_scene_and_keeps_its_replacement(
         "replacement":{"kind":"raw","properties":{"content":"<script>run()</script>"}}});
     assert!(Snapshot::from_face(&serde_json::to_vec(&raw).unwrap()).is_err());
 }
+
+/// The native demo opens each of the four ui-configs (ledger #5204): the entry screen `home`
+/// through the GPUI face, the config asked for as the native binary's `--config` flag asks for
+/// it.
+#[test]
+fn the_native_demo_opens_each_of_the_four_configs() {
+    let host = ikigai_ui_demo::Host::new(
+        ikigai_ui::config::Policy::new("default", ikigai_ui::config::Switch::Shipped).unwrap(),
+    )
+    .unwrap();
+    let root = Arc::new(Fallback::new(vec![
+        Arc::new(descriptor_space()),
+        ikigai_ui_demo::root_with(Default::default(), &host),
+    ]));
+    let kernel = Arc::new(ikigai_ui_demo::kernel(root));
+    let mut labels = Vec::new();
+    for config in ["default", "compact", "simplified", "focus"] {
+        // As the binary's `--config=NAME`: a request's explicit value, in an unnamed space.
+        let scope = host.configs.request_scope(config).unwrap();
+        let worker = Worker::new(
+            kernel.clone(),
+            Capability::scoped([ikigai_ui_demo::CONTACT_WRITE]),
+            scope,
+        );
+        let snapshot = wait(&worker.load("home")).unwrap_or_else(|e| panic!("{config}: {e}"));
+        let root = snapshot.root();
+        let label = match root.properties.get("label") {
+            Some(model::Value::Text(t)) => t.clone(),
+            _ => String::new(),
+        };
+        labels.push(label);
+    }
+    assert_eq!(labels, ["Gallery", "Tasks", "Start here", "Write to us"]);
+}

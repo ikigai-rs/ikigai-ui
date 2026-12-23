@@ -213,7 +213,7 @@ WebKit 27.2 and Node 24.
 | A GET rides out a 502, 503, 504 or no answer; "Reconnecting…" said once, politely, focus kept; POST never resent | Pass | `axe/shell-smoke.mjs` (seven retry checks, ledger #3810). Scripted in Chromium; not what a screen reader says. |
 | Live views refetch quietly, keep focus; a refused stream said once | Pass | `axe/shell-smoke.mjs` (ten live-view checks). |
 | Theme chooser: label, choices in words, keyboard, no-script Apply, kept in this browser | Pass | `tests/pages.rs` (snapshots in each theme), `tests/chooser.rs`, `axe/shell-smoke.mjs` (four chooser checks). |
-| Automated checker: axe, WCAG 2.0, 2.1 and 2.2 A and AA rules | Pass | `axe/check.mjs`: 44 pages (every demo page in every theme, the gallery, elements and lens pages) x 3 media settings, 0 failures, under the door default CSP. Includes axe's target-size rule (SC 2.5.8). axe finds only what rules can find. |
+| Automated checker: axe, WCAG 2.0, 2.1 and 2.2 A and AA rules | Pass | `axe/check.mjs`: 63 pages (every demo page in every theme, the gallery, elements and lens pages, the preferences page, the debugger's pages, and each of the demo's four ui-configs' entry screens, `/config-{default,compact,simplified,focus}.html`) x 3 media settings, 0 failures ("63 page(s) x 3 media settings, 0 failure(s)", the `axe` job on PR 124, [run 51379135592](https://github.com/ikigai-rs/ikigai-ui/actions/runs/51379135592)), under the door default CSP. Includes axe's target-size rule (SC 2.5.8). axe finds only what rules can find. |
 | Accessibility tree: each kind's role and name (PR 69) | Pass | `axe/aria.spec.mjs` (`toMatchAriaSnapshot`), 14 tests passed, run at the end of `axe/shell-smoke.mjs`. Covers Chromium's tree for buttons, links, fields with hint-then-error descriptions, the radio group, checkboxes, the table, card, key-value, tag-list, meter, image, figure, disclosure's expanded state and `#status`; each expectation derived from its kind's html criterion. Not what a screen reader says. |
 | Workspace splitter: pointer and keyboard resize (ledger #3951, SC 2.1.1, 2.5.2, 2.5.7, 2.5.8) | Pass | `tests/workspace.rs` (the separator's markup; a `resize` edit moves shares only; the "Layout" form is a resize edit). `axe/shell-smoke.mjs` (fourteen checks): a focusable `role="separator"` with its value in words and a 24px target; a stacked split's horizontal splitter by Up, Down and a vertical drag; arrows by 1%, Shift by 10%, Home and End to either minimum, one save a second after the last key or on blur, nothing in `#status`; a mouse drag and a touch drag (Chromium touch input) resizing live and saving one edit at the end with the same shares as the keys; Escape and `pointercancel` putting it back with no save; the 16rem minimum; saves one at a time, each against the version the one before wrote; a refused save put back and said once; an `aria-disabled` splitter inert; axe mid-drag and after in light, dark and more contrast. `axe/aria.spec.mjs`: the separator in Chromium's tree before, mid-drag and after. Chromium leaves a separator's `valuetext` out of its tree, so what a screen reader says for it is not checked; no person's keyboard or screen-reader pass yet. |
 | Workspace page: reflow at 320 CSS px, the tab list's keys, hidden fields (ledger #3967, SC 1.4.10, 2.1.1, 2.4.3, 1.3.1) | Pass | `axe/workspace.spec.mjs`, over the demo door's `/workspace/{iri}` (run by `scripts/screenshots.sh`, so in the `screenshots` job): at 320 CSS px no horizontal scroll, nothing past the right edge, the panes in one column in the "Panes" list's order, no splitter, the tab list kept and working; at 1000 px the same page side by side (so the check tells them apart); one tab in the tab order, Right and Left (wrapping), Home and End moving focus and showing that tab's panel, the others hidden; a "Panes" link into a hidden pane showing its tab on the same page. `tests/workspace.rs`: the Layout form's `op` and `if-version` are bare hidden inputs, with no label naming no control. Screenshots of the page in light, dark and more contrast (`docs/screenshots/workspace-*.webp`). No person's keyboard or screen-reader pass yet. |
@@ -313,6 +313,49 @@ asked for through the theme (`high-contrast`), which `prefers-contrast: more` se
 | Keyboard only | Pass, for the path driven | `axe/preferences.spec.mjs`: Motion chosen with Home and Arrow Down, Tab to "Save preferences", Enter, then cleared the same way. The other choices are the same native `<select>`; no person has driven the page |
 | Screen reader (VoiceOver, NVDA, JAWS) | Blocked | No screen reader has been run over the page |
 | GPUI face: the preferences screen | Blocked | Not rendered by the GPUI face in any test; every screen-reader check on the native face is Blocked |
+
+## ui-configs and the Layout choice (ledger #5204)
+
+A host may ship several ui-configs (`ikigai_ui::config`) and let a person choose among them.
+With `ui.config.switch = "off"`, the default, it emits nothing new: every demo page is byte for
+byte what it was (`demo/tests/switch_off.rs`). With switching on, this repository emits:
+
+- **The Layout choice** on the preferences screen: a "Layout" `<select>` in the screen's ONE
+  form (`preference::screen_offering`), its options the configs this caller may choose, saved
+  with the person's other preferences. A save is said once in the page's one status region
+  ("Your preferences are saved.") and focus stays on the same control of the re-rendered form.
+  It works without script: the form posts to `/preference`, answered 303 back to the page.
+- **The "Layout and preferences" link** in the shell's header beside the theme chooser, to the
+  preferences screen; present only when switching is allowed.
+- **The fallback sentence** (`config::FELL_BACK`): "The layout you chose is no longer
+  available, so this page shows this host's default." When a person's stored choice no longer
+  loads, the entry or replaced screen opens with it, as a `status` node at the top of `<main>`
+  (on both faces). It is not in the shell's `#status` at page load (a decision for the owner).
+- **A config's refusal sentences**, each naming the config and the line (or form): a kind that
+  does not exist, style or script, authority, another config's names, a cycle or an over-long
+  chain of its own parts, a setting it may not default, a replacement the host did not allow.
+  They are an operator's and an author's, not a person's: a host stops at start on one, and a
+  page whose chosen config is refused falls back with the sentence above.
+- **The four demo configs' screens** (`demo/config/`): `default`, `compact`, `simplified`
+  (one task per screen, plain words, its own `step` element: the step counter) and `focus`
+  (only the message form), each built from the core kinds the criteria below cover.
+
+| Check | Result | Evidence |
+|---|---|---|
+| The chooser has a label ("Layout"), on the preferences screen's one form | Pass | `demo/tests/configs.rs` (`switching_through_the_door_changes_the_entry_page`: `>Layout<`, one `data-ui-form`); `axe/layout.spec.mjs` finds it by its label |
+| The header link has a name and is present only when switching is allowed | Pass | `demo/tests/configs.rs` (`switching_through_the_door_changes_the_entry_page`, `switch_off_has_no_chooser`); `axe/layout.spec.mjs` ("the header links to the layout choice by name") |
+| A change is announced through the one status region, said once | Pass | `axe/layout.spec.mjs` in the `screenshots` job (Chromium, Playwright 1.64.0, @axe-core/playwright 4.13.0): `#status` holds "Your preferences are saved." exactly once after each of three saves; PR 124, [run 51379135592](https://github.com/ikigai-rs/ikigai-ui/actions/runs/51379135592) |
+| Focus kept on the same control after the save | Pass | the same spec and run: "Save preferences" focused in the re-rendered form after each save |
+| The chooser by keyboard alone | Pass, for the path driven | the same spec: `focus`, `simplified` and "No preference" chosen with Home and Arrow Down, Tab to Save, Enter. No person has driven it |
+| The chooser without script: a POST of `config=…` with the other pairs answers 303 and stores the pair | Pass | `demo/tests/door.rs` (`a_layout_post_without_script_goes_back_and_stores_the_pair`) |
+| `simplified` and `focus` against the repository's criteria for each kind they use (group, text, heading, nav, link, form, field, choice, option, button) | Pass | `tests/criterion.rs` (`every_see_check_holds_on_the_simplified_and_focus_configs`): every html SEE check with a probe, on every node of each kind on both configs' entry and contact screens, 0 failed |
+| axe (WCAG 2.2 AA) on each config's entry screen, light, dark and more contrast | Pass | the `axe` job: `ok /config-{default,compact,simplified,focus}.html` in light, dark and more contrast, within "63 page(s) x 3 media settings, 0 failure(s)"; PR 124, [run 51379135592](https://github.com/ikigai-rs/ikigai-ui/actions/runs/51379135592) |
+| axe on the entry page after switching to `focus`, light and dark | Pass | `axe/layout.spec.mjs`, the same run |
+| `switch = "off"` leaves every demo page unchanged | Pass | `demo/tests/switch_off.rs`, snapshots written from main d6a12e5 |
+| The fallback sentence is shown when a stored choice no longer loads | Pass | `tests/config.rs` (`a_stored_choice_no_longer_shipped_falls_back_with_the_note`, `a_broken_chosen_file_falls_back_for_settings_and_screens_alike`) |
+| Screen reader (HEAR) on the chooser, the fallback sentence, `simplified` and `focus`, HTML face | Blocked | Nobody has run a screen reader on them. The informational `voiceover` job covers the gallery only |
+| Screen reader on the native face, every config | Blocked | GPUI 0.2.2 exposes no accessibility tree; every gpui HEAR check is blocked by the toolkit |
+| The native face draws each config in a window (visual, keyboard) | Blocked | No window opened for this review. The snapshot each window loads is checked headless: `gpui/tests/worker.rs` (`the_native_demo_opens_each_of_the_four_configs`) |
 
 ## Contributing
 

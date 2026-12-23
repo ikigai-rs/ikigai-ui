@@ -157,6 +157,71 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             page.into_bytes(),
         ));
     }
+    // Each of the demo host's four ui-configs' entry screens (ledger #5204), so axe checks the
+    // arrangements a person may switch to, `simplified` (its step counter, its own element) and
+    // `focus` among them. The configs are the demo's own files, their contact form pointed at
+    // this host's contact service; they are read from a kernel of their own, each config asked for as a
+    // request's explicit value in an unnamed space ([`ikigai_ui::config::Configs::request_scope`]).
+    {
+        let names = ["default", "compact", "simplified", "focus"];
+        let sources = [
+            include_str!("../demo/config/default.outline"),
+            include_str!("../demo/config/compact.outline"),
+            include_str!("../demo/config/simplified.outline"),
+            include_str!("../demo/config/focus.outline"),
+        ];
+        let shipped: Vec<ikigai_ui::Artifact> = names
+            .iter()
+            .zip(sources)
+            .map(|(name, text)| ikigai_ui::Artifact {
+                iri: Box::leak(
+                    format!("{}{name}:source", ikigai_ui::config::PREFIX).into_boxed_str(),
+                ),
+                id: "axe-config",
+                file: Box::leak(format!("config/{name}.outline").into_boxed_str()),
+                media_type: ikigai_ui::config::OUTLINE,
+                bytes: Box::leak(
+                    text.replace("urn:iki:uidemo:contact", common::CONTACT_URN)
+                        .into_bytes()
+                        .into_boxed_slice(),
+                ),
+            })
+            .collect();
+        let configs = ikigai_ui::config::Configs::new(
+            &shipped,
+            &["contact"],
+            "home",
+            "gallery",
+            ikigai_ui::config::Policy::new("default", ikigai_ui::config::Switch::Shipped)?,
+        )?;
+        let config_kernel = common::host_with(
+            None,
+            vec![
+                std::sync::Arc::new(configs.space("urn:iki:ui:dir:")?),
+                std::sync::Arc::new(common::form_models()),
+            ],
+        );
+        for name in names {
+            // The choice as a request's explicit value, in an unnamed space.
+            let scope = configs.request_scope(name)?;
+            let at = ikigai_core::Iri::parse("urn:iki:ui:html:screen:home")?;
+            let body = futures::executor::block_on(config_kernel.issue_in(
+                ikigai_core::Request::new(ikigai_core::Verb::Source, at),
+                &ikigai_core::Capability::scoped([common::CONTACT_WRITE]),
+                scope,
+            ))?;
+            let body = String::from_utf8(body.bytes)?;
+            let label = configs.compiled(name).map(|c| c.label).unwrap_or_default();
+            let page = format!(
+                "{head}<main id=\"main\" tabindex=\"-1\">\n<h1>Home: {label}</h1>\n{body}\n</main>{tail}"
+            );
+            files.push((
+                format!("/config-{name}.html"),
+                common::HTML.to_string(),
+                page.into_bytes(),
+            ));
+        }
+    }
     // The workspace through the html face: its own heading is the page's h1.
     {
         let screen = ikigai_ui::workspace::face_name(workspace, &Default::default());

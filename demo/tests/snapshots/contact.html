@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"historyCacheSize":10,"refreshOnHistoryMiss":true}'>
+<title>Contact</title>
+<link rel="stylesheet" href="/ui/tokens.css">
+<script src="/ui/shell.js"></script>
+<script src="/ui/scene-renderer.js" defer></script>
+<script src="/ui/htmx" integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+" defer></script>
+<link rel="stylesheet" href="/ui/base.css">
+<script src="/demo-nav.js" defer></script>
+</head>
+<body>
+<a class="ui-skip" href="#main">Skip to content</a>
+<header>
+<nav aria-label="Site"><ul role="list"><li><a href="/page/gallery" data-home-link>Gallery</a></li><li><a href="/page/elements">Elements</a></li><li><a href="/page/lenses">Lenses</a></li><li><a href="/page/contact">Contact</a></li><li><a href="/page/support">Support</a></li><li><a href="/workspace/urn:iki:ui:workspace:person:urn:person:demo:name:contacts">Workspace</a></li></ul></nav>
+<form class="ui-theme" method="get"><label for="ui-theme">Theme</label> <select id="ui-theme" name="theme" data-ui-theme autocomplete="off"><option value="auto" selected>Auto (system)</option><option value="light">Light</option><option value="dark">Dark</option><option value="high-contrast">High contrast</option></select> <button type="submit" class="ui-theme-apply">Apply</button></form>
+</header>
+<div id="status" role="status" aria-live="polite"></div>
+<main id="main" tabindex="-1">
+<h1>Contact</h1>
+<p>This form is a client generated from the service&#39;s model, not written by hand. The model is the contact service&#39;s own contract, the one its OpenAPI description is projected from; the same generation works from an OpenAPI document or another model. Submitting it calls the Sink that contract describes.</p>
+<section class="ui-group" aria-label="Contact"><form id="ui-n.0" class="ui-form" method="post" action="/resolution/iri/urn%3Aiki%3Auidemo%3Acontact" hx-post="/resolution/iri/urn%3Aiki%3Auidemo%3Acontact" hx-target="this" hx-swap="outerHTML" data-ui-form aria-labelledby="ui-n.0-label"><h3 id="ui-n.0-label">Contact</h3><p class="ui-hint">Send us a message. Generated from a model, not written by hand: a resource&#39;s contract, or an OpenAPI document (one projection of it); a SHACL shape or a JSON Schema would serve the same way.</p><div class="ui-field"><label for="ui-n.0.0">name</label> <input id="ui-n.0.0" name="name" type="text" value="" aria-required="true" aria-invalid="false" aria-describedby="ui-n.0.0-description ui-n.0.0-error"><p class="ui-hint" id="ui-n.0.0-description">Who is writing.</p><p class="ui-note" id="ui-n.0.0-error"></p></div><div class="ui-field"><label for="ui-n.0.1">email</label> <input id="ui-n.0.1" name="email" type="text" value="" aria-required="true" aria-invalid="false" aria-describedby="ui-n.0.1-description ui-n.0.1-error"><p class="ui-hint" id="ui-n.0.1-description">Where to answer you.</p><p class="ui-note" id="ui-n.0.1-error"></p></div><div class="ui-field"><label for="ui-n.0.2">topic</label> <select id="ui-n.0.2" name="topic" aria-required="true" aria-invalid="false" aria-describedby="ui-n.0.2-description ui-n.0.2-error"><option value="question">question</option><option value="feedback">feedback</option><option value="support">support</option></select><p class="ui-hint" id="ui-n.0.2-description">What it is about.</p><p class="ui-note" id="ui-n.0.2-error"></p></div><div class="ui-field"><label for="ui-n.0.3">message</label> <input id="ui-n.0.3" name="message" type="textarea" value="" aria-required="true" aria-invalid="false" aria-describedby="ui-n.0.3-description ui-n.0.3-error"><p class="ui-hint" id="ui-n.0.3-description">What you want to say.</p><p class="ui-note" id="ui-n.0.3-error"></p></div><button type="submit" name="" value="">Submit</button></form><p>Recent messages are withheld: reading them needs the submission read grant.</p></section>
+</main>
+</body>
+</html>
