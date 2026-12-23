@@ -1,6 +1,6 @@
 //! Facts `docs/design/accessibility-preferences.md` relies on (ledger #5198). The design says
 //! every new preference's default equals today's behavior, and reads today's behavior from
-//! these: the five settings and their defaults, a setting name outside them refused, the
+//! these: the five settings and their defaults (as members, so a new name breaks nothing), a setting name outside them refused, the
 //! browser preferences the token stylesheet already follows, and which face advertises motion.
 //! When one of these changes, the design's tables change with it.
 
@@ -8,21 +8,22 @@ use ikigai_ui::setting;
 use ikigai_ui::target::Descriptor;
 
 #[test]
-fn the_settings_are_five_and_their_defaults_are_todays_behavior() {
-    assert_eq!(
-        setting::NAMES,
-        ["target", "theme", "locale", "density", "viewer"]
-    );
-    assert_eq!(
-        setting::DEFAULTS,
-        [
-            ("target", "html"),
-            ("theme", "auto"),
-            ("locale", "en"),
-            ("density", "comfortable"),
-            ("viewer", "anonymous"),
-        ]
-    );
+fn the_five_settings_exist_with_todays_defaults() {
+    // Containment, not equality: the design (and docs/design/ui-config.md) adds setting names,
+    // and a new name must not break this.
+    for (name, default) in [
+        ("target", "html"),
+        ("theme", "auto"),
+        ("locale", "en"),
+        ("density", "comfortable"),
+        ("viewer", "anonymous"),
+    ] {
+        assert!(setting::NAMES.contains(&name), "{name} is not a setting");
+        assert!(
+            setting::DEFAULTS.contains(&(name, default)),
+            "{name}'s default is not {default}"
+        );
+    }
 }
 
 #[test]
@@ -68,6 +69,8 @@ fn only_the_html_face_advertises_motion() {
             .map(|c| c.name.clone())
             .collect::<Vec<_>>()
     };
-    assert_eq!(names(&html), ["hover", "motion"]);
-    assert_eq!(names(&gpui), ["hover", "multi-window"]);
+    // Only what the design relies on: html advertises motion and gpui does not. Other
+    // capabilities may come and go.
+    assert!(names(&html).iter().any(|n| n == "motion"));
+    assert!(!names(&gpui).iter().any(|n| n == "motion"));
 }
