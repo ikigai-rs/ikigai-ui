@@ -367,49 +367,107 @@ held. What no rule here can hide is said plainly at the end.
 
 1. **Only its person reads or writes it, through one capability.** A person's preferences are
    one resource, `urn:iki:ui:preference:person:{p}`, written by Sink with every
-   `(setting, value)` pair in the body (decision 12). `{p}` is the person's opaque key, never
-   an email address or a display name. Reading and writing need
+   `(setting, value)` pair in the body (decision 12, decided 2026-12-23). `{p}` is the
+   person's opaque key, never an email address or a display name. Reading and writing need
    `urn:cap:ui:preference:read:person:{p}` and `urn:cap:ui:preference:write:person:{p}`, in
    the house grammar of `urn:cap:ui:workspace:write:person:{person}` (`src/workspace.rs:290-293`):
    the resource type first, the verb, then the parameter last. No operator grant, workspace
-   share or agent delegation carries either unless `p` delegated exactly that.
+   share or agent delegation carries either unless `p` delegated exactly that (decision 26).
    **What the host can read.** This is access control between callers, not secrecy from the
    host. The host process composes every screen, so it holds every value in memory while it
    renders. Whoever runs the store can read the stored resource at rest. Encryption under a key
    only the person holds is not designed here; a host that wants it says so.
+
+   **The write.** The Sink takes the pairs as the request BODY, never as named arguments:
+   - **Media types.** `application/x-www-form-urlencoded`, one `setting=value` field per
+     stated setting, which is what the preferences screen's POST form sends with no script;
+     and `application/ld+json`, the portable file of section 6, for import. ikigai-web pipes a
+     write's body to the Sink as `content`, with its `Content-Type`, while only query
+     parameters become request arguments (ikigai-web 0.7.0 README, "The mapping"), so the
+     door's `q=` column (rule 4) never holds a pair. Anything else is refused
+     `InvalidArgument`, in words naming no value.
+   - **A write replaces every pair.** The body is the whole set: a setting absent from it has
+     no stated value afterwards. A merge would need a separate way to say "remove", and a
+     replace keeps one rule. Import is the one exception, and it is still one write: the host
+     reads the stored set, lays the file's known pairs over it (section 6), and stores the
+     result whole. Two tabs saving at once must not lose one another's change silently: the
+     form carries the version it was drawn from and the write is conditional (the door keeps a
+     failed `If-Match` as 412, ikigai-web 0.7.0 README, "The mapping"), answered "Your
+     preferences changed in another window; here they are now."
+   - **Removing one value.** Each control on the preferences screen has a first option
+     "Not set", which sends no field for that setting. Saving then leaves the setting with no
+     stated value, so the stack falls through to the layers below (and a pin or a
+     point-of-use value may fill it again, section 3). Delete on the resource removes every
+     value at once. "Stated none" in section 3 means exactly this: no pair for that setting in
+     the stored body.
+   - **The native face.** `Worker::submit` sends one named argument per input
+     (`gpui/src/worker.rs:183-186`), and a generated form asks for one input per field of a
+     Sink's contract (`src/form.rs:4-6`). That would make each pair a request argument, which
+     rule 3 forbids. So the preferences screen is NOT a generated form, and the native face
+     writes it with one `content` argument holding the same `application/x-www-form-urlencoded`
+     body. That is a change to the native face, not something it does today.
+
+   **What decision 12 costs**, accepted with it: an agent's read covers every setting the
+   person stated, not only the ones it honors (section 8), because there is no finer
+   resource to delegate; one change to any setting cuts every screen that read any of them
+   (rule 6); and every save sends the whole set, so a lost update is possible without the
+   conditional write above.
 2. **No preference value in a URL, query or path.** Today's `theme=` (section 1) goes: the
    page endpoint stops taking `theme` as an argument (`src/lib.rs:1670-1678`), and the shell
    stops reading it from the URL (`assets/shell.js:131-134`). A signed-in person's chooser is
    a POST form to their preference resource, which works with no script. A signed-out person
    with script keeps the choice in `localStorage` and applies it in the browser, as today. A
    signed-out person with no script **cannot** choose an explicit value. They still get every
-   `auto` value their device states, by CSS with no script (section 5). Decision 13.
+   `auto` value their device states, by CSS with no script (section 5). Section 3,
+   "What changes on today's pages", says what the chooser becomes and what an old `?theme=`
+   link gets. Decision 13.
 3. **No preference value in a request argument or a segment of a requested name.** Request
    names appear in cache keys and in the kernel's readouts (`urn:kernel:cache` lists entries
    by name, `src/debug.rs:3-11`). So the page reads its values with `setting::read` in the
    screen space it runs in (section 3, "How a face honors a value") and writes the
    `data-ui-*` attributes from what it read. The chooser is spliced as
    `urn:iki:ui:chooser:{family}`, with no theme segment, unlike today's
-   `urn:iki:ui:chooser:{family}:{theme}` (`assets/shell.html:17`).
-4. **Never written to a log: values and names.** A trace or door line for a write carries the
-   target `urn:iki:ui:preference:person:{p}` and the outcome, never the body. One target per
-   person, with the pairs in the body, means no line names WHICH setting a person changed;
-   the per-setting atom `urn:iki:ui:preference:person:{p}:name:{setting}` in
-   `docs/design/ui-config.md` section 1 would put the setting name in every line, so this
-   design proposes replacing it (decision 12). An error about a person's preference names
-   neither the setting nor the value: "Your preferences could not be saved."
+   `urn:iki:ui:chooser:{family}:{theme}` (`assets/shell.html:17`). It keeps the existing
+   unkeyed form, the family as a bare segment, so a family that overrides it changes one
+   thing; keying it (`family:{family}`) belongs to a naming sweep across every shell name,
+   not to this design. The one value this rule cannot yet keep out of names is the
+   arrangement: see "What these rules cannot hide" and decision 22.
+4. **No value and no setting name in a log line, and the line is still per person.** A trace
+   or door line for a write carries the target `urn:iki:ui:preference:person:{p}` and the
+   outcome, never the body. One target per person, with the pairs in the body, means no line
+   names WHICH setting a person changed (decision 12). An error about a person's preference
+   names neither the setting nor the value: "Your preferences could not be saved."
+   **The door line is per person by design.** ikigai-log's shared door line has
+   `principal=`, `bytes=` and `q=`, the served arguments as `name=value` pairs (ikigai-log
+   0.16.0 README, "One door line: who did what", lines 749-773). So the log shows, per
+   person, which requests arrived, how large each answer was and what arguments it carried.
+   This design does not ask to change that line. It holds rules 2 and 3 so that `q=` and the
+   subject never carry a value, and it says under "cannot hide" what `bytes=` and the list
+   of requests still show.
 5. **Refusals repeat nothing.** A refusal never repeats a value or a setting name from a
    person's preferences. Today's chooser breaks this: its refusal repeats the requested name,
    theme segment included (`src/lib.rs:459-463`, `src/lib.rs:546-549`). It ends when the theme
    leaves the name (rule 3).
-6. **Cache: one screen space per person.** A signed-in person's values are injected as a
-   screen space named `urn:iki:ui:screen-space:person:{p}`, the name holding the person's key
-   and no value. The alternative, one space per combination of values, needs a name per
-   combination; even a digest of it can be enumerated, because every value comes from a
-   closed list. **The cost:** two people with the same values never share a cached answer.
-   Little is lost: within a space every answer is already keyed on the caller's capability
-   fingerprint (`src/setting.rs:13-16`), so signed-in people rarely share entries today. The
-   host's default space stays shared by everyone with no preferences. Decision 14.
+6. **Cache: one screen space per person, whose settings READ the stored preference.** A
+   signed-in person's face requests run in a screen space named
+   `urn:iki:ui:screen-space:person:{p}`: the person's key and no value, and no digest of
+   values (decision 14, decided 2026-12-23). The name alone is not enough. ikigai-core keys
+   the cache on a corridor's NAME and treats a name as a claim that every corridor so named
+   holds the same doors (ikigai-core 0.5.7, `src/space.rs:59-69`, "A corridor's name is a
+   claim"), so a space that bound the values as constants under a fixed name would go on
+   serving the old page after a change. **The rule:** each setting name in the person's space
+   is an endpoint that, when asked, reads the stored preference and records that its answer
+   depends on `urn:iki:ui:preference:person:{p}`. A write to that resource cuts every answer
+   that read it, and the same space then answers the new value. The doors are the same on
+   every request, so the name's claim holds. (The setting-stack work builds the same shape per
+   atom: PR 120 at 40edf64, `src/preference.rs:164-186`, `Preferences::space`.)
+   **The costs.** Two people with the same values never share a cached answer. Little is lost:
+   within a space every answer is already keyed on the caller's capability fingerprint
+   (`src/setting.rs:13-16`), so signed-in people rarely share entries today. And because there
+   is one resource per person, **one change to any of a person's preferences cuts every screen
+   that read any of them**, not only the screens that read the setting changed. Preferences
+   change rarely, so this is a burst of recomputation after a save, not a steady cost. The
+   host's default space stays shared by everyone with no preferences.
 7. **Never required.** Every value has a default, and a host never gates anything on a
    preference. No screen asks a person about their needs before it lets them in.
 8. **Never reported per person.** No per-person report, support-matrix column or analytics
@@ -418,12 +476,36 @@ held. What no rule here can hide is said plainly at the end.
 9. **Never sent on the person's behalf.** `auto` is resolved in the browser. The face does not
    use preference client hints (section 2).
 
-**What these rules cannot hide.** Some values change WHICH requests arrive:
-`live-updates=on-request` opens no push stream and `data=reduce` fetches no map tiles. A door
-log that records requests shows those values by absence, and so can anyone who watches the
-traffic. This design does not hide it. It requires only that door logs are not kept as
-per-person request histories, and the log-capture test (section 10) checks values and names,
-not absences.
+**What these rules cannot hide.** These hold whatever rules 1 to 9 do, and a reader of the
+door log or of the traffic learns them per person:
+
+- **Which requests arrive.** The door line names the principal and the subject of every
+  request (rule 4). `live-updates=on-request` opens no push stream and makes no badge polls,
+  and `data=reduce` fetches no map tiles, so a person's lines show those values by absence.
+  So does a confirm step at `confirm=every-change` (an extra request before each write).
+- **How large each answer is.** `bytes=` is per request. A page at a non-default value
+  carries `data-ui-*` attributes a default page does not, so its size differs, and since
+  every value is from a closed list, the sizes of a person's pages can be matched against
+  the few sizes each combination gives. The export (section 6) is padded to a fixed length
+  so its own `bytes=` is the same for every person; pages are not padded, because padding
+  every page would cost every visitor. Dropping `bytes=` for requests in a person's space
+  would be a change to ikigai-log's line, not asked for here.
+- **The arrangement in the screen's name.** A ui-config's own screens are named
+  `urn:iki:ui:config:name:{c}:screen:name:{s}` (`docs/design/ui-config.md:36`), so a person
+  who chose `simplified`, `focus` or `linear` requests names that say so, and those names are
+  door-line subjects and cache keys. That breaks rule 3 for the one preference that is
+  structure. Decision 22 proposes a request name without the config; until it is decided,
+  this is visible.
+- **What the agent's model service is told.** The agent's enactor sends fixed behavior
+  sentences, one per non-default value (section 8). Each sentence maps to one value, so the
+  model's service can tell from "answer in short sentences" that the person chose
+  `plain-language=plain`. What limits it: the enactor sends a sentence only for the values in
+  its table, only to the service the person's agent uses, and never with the person's key or
+  the setting's name; the person can turn the enactor off. It does not make the value secret
+  from that service.
+
+The log-capture test (section 10) checks values and setting names in trace and door lines,
+not absences or sizes.
 
 ## 8. An agent acting for a person
 
