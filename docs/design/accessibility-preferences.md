@@ -262,7 +262,7 @@ the floor and a preference only picks their style.
 | Limit | What serves it | Kind | Test |
 |---|---|---|---|
 | One hand | `target-size=44` (4.4) and the `linear` arrangement (S): one column in reading order, no splitters. The narrow layout already stacks (`assets/base.css:220-226`). | V + S | Viewport probes at 320 px. |
-| Low bandwidth | `data`: **`auto`**, `reduce`. At `reduce`: no map tiles (`CHANGELOG.md`, map renderer: tiles are opt-in), no scene canvas (show its replacement), `live-updates=on-request`, push rate 10 s. HTML can; GPUI fetches no tiles (`grep -rln tile gpui/` matches nothing). `auto` follows `prefers-reduced-data` (Media Queries 5, 12.6), read by the shell with `matchMedia`: skipping tiles and the push stream is script, not CSS. MDN's compatibility table reports that no browser supports `prefers-reduced-data` (<https://developer.mozilla.org/en-US/docs/Web/CSS/@media/prefers-reduced-data>), so today `auto` equals today's behavior; once a browser ships it, `auto` stops equaling it for people whose device asks to save data. | V | Count the requests a page makes at each value. |
+| Low bandwidth | `data`: **`auto`**, `reduce`. At `reduce`: no map tiles (`CHANGELOG.md`, map renderer: tiles are opt-in), no scene canvas (show its replacement), `live-updates=on-request`, push rate 10 s. HTML can; GPUI fetches no tiles (`grep -rln tile gpui/` matches nothing). `auto` follows `prefers-reduced-data` (Media Queries 5, 12.6), read by the shell with `matchMedia`: skipping tiles and the push stream is script, not CSS. MDN reports that no user agent supports `prefers-reduced-data` ("This feature is not supported by any user agent") (<https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/@media/prefers-reduced-data>), so today `auto` equals today's behavior; once a browser ships it, `auto` stops equaling it for people whose device asks to save data. | V | Count the requests a page makes at each value. |
 | Bright light | `theme=high-contrast`. The device's `prefers-contrast: more` already selects it under `auto`. | V | Existing more-contrast axe mode. |
 
 ## 5. Browser-stated preferences as the HTML face's defaults
@@ -318,7 +318,7 @@ A person owns a profile and carries it between hosts. It needs:
 ## 7. Privacy rules
 
 A preference can reveal a disability. Media Queries 5 says the same of its own features:
-section 17, Privacy Considerations, warns that user-preference features add fingerprinting
+its Privacy Considerations section warns that user-preference features add fingerprinting
 surface (<https://www.w3.org/TR/mediaqueries-5/#privacy>). Each rule below says how it is
 held. What no rule here can hide is said plainly at the end.
 
