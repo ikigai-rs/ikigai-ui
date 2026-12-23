@@ -1,0 +1,22 @@
+# The simplified ui-config: one task per screen, plain-language labels and a step counter. The
+# step counter is this config's own element, `step`, an expansion into a text node; a screen
+# sets which step it is.
+config name=simplified label="Simplified" summary="One task per screen, in plain words, with a step counter."
+  setting name=text-scale value="125"
+  setting name=spacing value="wide"
+  replace screen=contact
+  element name=step
+    text content="Step 1 of 2"
+  screen name=home
+    group label="Start here"
+      urn:iki:ui:config:name:simplified:element:name:step
+      heading content="What do you want to do?" level=2
+      text content="Choose one thing to do. You can come back here at any time."
+      nav label="Things to do"
+        link label="Send us a message" href="/page/contact"
+  screen name=contact
+    group label="Send us a message"
+      urn:iki:ui:config:name:simplified:element:name:step content="Step 2 of 2"
+      heading content="Send us a message" level=2
+      text content="Fill in each box, then press Submit. We answer within a day."
+      urn:iki:ui:form:resource:urn:iki:uidemo:contact

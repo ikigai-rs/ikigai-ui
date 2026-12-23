@@ -231,7 +231,7 @@ fn word_ok(key: &str) -> bool {
 
 /// One line's head and properties.
 fn tokens(screen: &str, number: usize, text: &str) -> Result<(Head, Vec<(String, Raw)>), Error> {
-    let (head, mut rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    let (head, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
     let Some(head) = self::head(head) else {
         return Err(at(
             screen,
@@ -239,6 +239,13 @@ fn tokens(screen: &str, number: usize, text: &str) -> Result<(Head, Vec<(String,
             format!("`{head}` is not a kind, an element or a name"),
         ));
     };
+    Ok((head, pairs(screen, number, rest)?))
+}
+
+/// A line's `key=value` pairs after its head, in order: each key a property name, given once,
+/// each value a bare word or `"quoted"`. Shared with [`crate::config`]'s outline form.
+pub(crate) fn pairs(screen: &str, number: usize, rest: &str) -> Result<Vec<(String, Raw)>, Error> {
+    let mut rest = rest;
     let mut properties: Vec<(String, Raw)> = Vec::new();
     loop {
         rest = rest.trim_start();
@@ -320,7 +327,7 @@ fn tokens(screen: &str, number: usize, text: &str) -> Result<(Head, Vec<(String,
         properties.push((key.to_string(), raw));
         rest = tail;
     }
-    Ok((head, properties))
+    Ok(properties)
 }
 
 /// Parse an outline, bounded ([`bound`]) and iteratively: the tree is built with an explicit
@@ -1051,6 +1058,17 @@ pub(crate) fn exists_answer(yes: bool) -> Representation {
     )
 }
 
+/// The screen `inv` names, compiled from its own source (`{screen}:source`) by the front end
+/// the source's media type names, in the face asked for. A ui-config's host screen
+/// ([`crate::config`]) answers this where the active config does not replace it.
+pub(crate) async fn from_source(inv: &Invocation<'_>) -> Result<Representation, Error> {
+    let open = inv.optional_str("open")?;
+    let source = inv.issue(source_request(inv)?).await?;
+    let source_expiry = source.expiry;
+    let compiled = inv.issue(compile_request(inv, source, open)).await?;
+    screen_face(inv, source_expiry, compiled)
+}
+
 /// `urn:iki:ui:screen:name:{screen}`: its source, read through the kernel and compiled by
 /// [`COMPILER`], in the face asked for; its `Exists`, its source's ([`source_exists`]). `id` names it; `binding` declares `{screen}` (an exact
 /// name, the gallery, has none).
@@ -1096,11 +1114,7 @@ pub(crate) fn screen_endpoint(id: &'static str, binding: bool) -> AsyncFnEndpoin
             if inv.request.verb == Verb::Exists {
                 return source_exists(inv).await;
             }
-            let open = inv.optional_str("open")?;
-            let source = inv.issue(source_request(inv)?).await?;
-            let source_expiry = source.expiry;
-            let compiled = inv.issue(compile_request(inv, source, open)).await?;
-            screen_face(inv, source_expiry, compiled)
+            from_source(inv).await
         })
     })
     .with_description(description)

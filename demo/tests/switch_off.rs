@@ -19,7 +19,11 @@ fn pages() -> Vec<(String, String)> {
         .collect();
     pages.push((
         "workspace".into(),
-        format!("{}page:workspace:{}", ikigai_ui_demo::BASE, ikigai_ui_demo::WORKSPACE),
+        format!(
+            "{}page:workspace:{}",
+            ikigai_ui_demo::BASE,
+            ikigai_ui_demo::WORKSPACE
+        ),
     ));
     pages.push((
         "lens".into(),
@@ -34,18 +38,18 @@ fn pages() -> Vec<(String, String)> {
 
 #[test]
 fn switch_off_serves_every_demo_page_unchanged() {
-    let kernel = ikigai_ui_demo::kernel(ikigai_ui_demo::root(Arc::default()));
+    // The policy a host with neither key has: the `default` config, switching off.
+    let host = ikigai_ui_demo::Host::new(ikigai_ui::config::Policy::default()).unwrap();
+    let kernel = ikigai_ui_demo::kernel(ikigai_ui_demo::root_with(Arc::default(), &host));
     let cap = Capability::scoped([
         ikigai_ui_demo::CONTACT_WRITE,
         ikigai_ui_demo::WORKSPACE_WRITE,
     ]);
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots");
     for (name, iri) in pages() {
-        let page = block_on(kernel.issue(
-            Request::new(Verb::Source, Iri::parse(&iri).unwrap()),
-            &cap,
-        ))
-        .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let page =
+            block_on(kernel.issue(Request::new(Verb::Source, Iri::parse(&iri).unwrap()), &cap))
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
         let page = String::from_utf8(page.bytes).unwrap();
         let file = dir.join(format!("{name}.html"));
         if std::env::var_os("BLESS").is_some() {

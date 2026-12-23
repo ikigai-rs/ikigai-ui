@@ -15,16 +15,33 @@ fn main() {
     ikigai_ui_gpui::native::require_window_platform(
         "cargo run -p ikigai-ui-gpui --features wayland,x11 --bin ikigai-ui-demo-native",
     );
+    // The ui-config flags (ledger #5204): `--config-default`, `--config-switch` and
+    // `--config-file`, as the HTML demo takes them, and `--config=NAME`, which opens this
+    // window set in that config (its entry screen, `home`, first).
+    let (policy, args) =
+        ikigai_ui_demo::policy_from_args(std::env::args().skip(1)).unwrap_or_else(|e| {
+            eprintln!("{e}");
+            std::process::exit(2)
+        });
+    let mut args = args;
+    let chosen = args
+        .iter()
+        .position(|a| a.starts_with("--config="))
+        .map(|at| args.remove(at)["--config=".len()..].to_string());
+    let host = ikigai_ui_demo::Host::new(policy).unwrap_or_else(|e| {
+        eprintln!("{}", e.0);
+        std::process::exit(2)
+    });
     let store = ikigai_ui_demo::Store::default();
     let root = Arc::new(Fallback::new(vec![
         Arc::new(descriptor_space()),
-        ikigai_ui_demo::root(store),
+        ikigai_ui_demo::root_with(store, &host),
     ]));
     let kernel = Arc::new(ikigai_ui_demo::kernel(root));
     let web_kernel = kernel.clone();
+    let web_policy = host.configs.policy().clone();
     // `--size=WxH` (logical points, anywhere in the arguments) sets every window's size; the
     // screenshot script uses it so a capture is the same shape on every machine.
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut window_size = (820.0_f32, 760.0_f32);
     if let Some(at) = args.iter().position(|a| a.starts_with("--size=")) {
         let flag = args.remove(at);
@@ -59,7 +76,20 @@ fn main() {
         screens = ["gallery", "elements", "contact"]
             .map(String::from)
             .to_vec();
+        if chosen.is_some() {
+            screens.insert(0, "home".into());
+        }
     }
+    let scope = match &chosen {
+        Some(config) => ikigai_ui::setting::Stack::new()
+            .set(ikigai_ui::setting::Source::Request, "config", config)
+            .and_then(|s| s.scope(&format!("urn:iki:uidemo:space:native:{config}")))
+            .unwrap_or_else(|e| {
+                eprintln!("--config: {}", e.0);
+                std::process::exit(2)
+            }),
+        None => Scope::empty(),
+    };
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -73,7 +103,7 @@ fn main() {
                         web_kernel,
                         ikigai_ui_demo::cap(),
                         listener,
-                        ikigai_ui_demo::door(),
+                        ikigai_ui_demo::door_with(&web_policy),
                     )
                     .await
                     {
@@ -85,7 +115,7 @@ fn main() {
         });
     });
     let capability = Capability::root().attenuate([ikigai_ui_demo::CONTACT_WRITE]);
-    let worker = Worker::new(kernel, capability, Scope::empty());
+    let worker = Worker::new(kernel, capability, scope);
     Application::new().run(move |cx: &mut App| {
         for screen in screens {
             let worker = worker.clone();

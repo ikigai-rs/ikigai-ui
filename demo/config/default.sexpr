@@ -1,0 +1,2 @@
+; The default ui-config: today's screens (the same config as default.outline).
+(config :name "default" :label "Default" :summary "Today's screens.")

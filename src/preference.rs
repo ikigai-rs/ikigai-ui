@@ -134,6 +134,25 @@ pub type Pairs = BTreeMap<String, String>;
 /// refusals about a known setting (given twice, not one of its values) name the setting, so
 /// the person is told which control is in error, and never the value.
 pub fn parse_body(content: &[u8], content_type: Option<&str>) -> Result<Pairs, Error> {
+    parse_body_offering(content, content_type, &[])
+}
+
+/// [`parse_body`] where the host offers the ui-configs `configs` (ledger #5204): `config` is
+/// then a name a person sets, its value one of `configs`. With none offered (switching off),
+/// a body naming `config` is refused as any name a person does not set, never quoting it.
+pub fn parse_body_offering(
+    content: &[u8],
+    content_type: Option<&str>,
+    configs: &[String],
+) -> Result<Pairs, Error> {
+    let settable = |n: &str| settable(n) || (n == crate::setting::CONFIG && !configs.is_empty());
+    let admits = |n: &str, v: &str| {
+        if n == crate::setting::CONFIG {
+            configs.iter().any(|c| c == v)
+        } else {
+            admits(n, v)
+        }
+    };
     let refuse = |detail: String| Error::InvalidArgument {
         name: "content".into(),
         detail,
@@ -211,6 +230,8 @@ pub fn lines(pairs: &Pairs) -> String {
 #[derive(Clone, Default)]
 pub struct Preferences {
     held: Arc<Mutex<BTreeMap<String, Pairs>>>,
+    /// The host's ui-configs, when it offers them ([`Preferences::offering`]).
+    configs: Option<crate::config::Configs>,
 }
 
 /// A count only: never a person's id or a value.
@@ -237,9 +258,51 @@ impl Preferences {
         self.held().get(person).cloned().unwrap_or_default()
     }
 
+    /// These preferences with the host's ui-configs (ledger #5204): `config` joins the names a
+    /// person sets, its choices [`crate::config::Configs::choosable`] (none when switching is
+    /// off: the host pins it, so the preferences screen does not offer it and a body naming it
+    /// is refused), and [`Preferences::stack`] layers the active config's setting defaults in at
+    /// [`Source::UiConfig`]. Shares the store.
+    pub fn offering(mut self, configs: crate::config::Configs) -> Self {
+        self.configs = Some(configs);
+        self
+    }
+
+    /// The configs a person may choose here: empty unless the host offers a choice.
+    pub fn config_choices(&self) -> Vec<String> {
+        match &self.configs {
+            Some(c) if c.offers_choice() => c.choosable(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether `person`'s stored choice of ui-config is not available here (no longer shipped,
+    /// or switching is off), so their pages show the host's default and say so.
+    pub fn fell_back(&self, person: &str) -> bool {
+        let Some(configs) = &self.configs else {
+            return false;
+        };
+        if !self.of(person).contains_key(crate::setting::CONFIG) {
+            return false;
+        }
+        configs.layer(self.stack_pairs(person, Stack::new())).1
+    }
+
     /// `stack` with `person`'s preferences layered in at [`Source::Preference`]: their
-    /// profile's values, then each single preference over them. One read of the store.
+    /// profile's values, then each single preference over them. One read of the store. When the
+    /// host offers ui-configs ([`Preferences::offering`]), its policy and the active config's
+    /// setting defaults too ([`crate::config::Configs::layer`]): the config's defaults sit below
+    /// the person's preference, so a default for an accessibility setting applies only where the
+    /// person stated nothing.
     pub fn stack(&self, person: &str, stack: Stack) -> Stack {
+        let stack = self.stack_pairs(person, stack);
+        match &self.configs {
+            Some(configs) => configs.layer(stack).0,
+            None => stack,
+        }
+    }
+
+    fn stack_pairs(&self, person: &str, stack: Stack) -> Stack {
         let mine = self.of(person);
         let mut stack = stack;
         if let Some(chosen) = mine.get(PROFILE_SETTING) {
@@ -379,7 +442,7 @@ impl Preferences {
                         } else {
                             None
                         };
-                        parse_body(&content, media.as_deref())
+                        parse_body_offering(&content, media.as_deref(), &store.config_choices())
                     })();
                     let stated = parsed.inspect_err(|_| inv.nothing_written())?;
                     let mut held = store.held();
@@ -526,23 +589,50 @@ pub fn screen(person: &str, stated: &Pairs) -> Result<Node, Error> {
 /// marked `data-ui-said data-ui-keep`: the shell's script swaps the form for its re-rendered
 /// self and says the sentence in the page's one status region (`#status`).
 pub fn screen_at(person: &str, stated: &Pairs, action: Option<&str>) -> Result<Node, Error> {
-    let inputs: Vec<crate::form::Input> = settable_names()
+    screen_offering(person, stated, action, &[])
+}
+
+/// [`screen_at`] where the host offers the ui-configs `configs` (ledger #5204): the same ONE
+/// form, with a "Layout" choice among `configs` after the others, so saving it sends every
+/// name and never clears the person's other preferences. With no configs (switching off) it
+/// is [`screen_at`]'s screen exactly.
+pub fn screen_offering(
+    person: &str,
+    stated: &Pairs,
+    action: Option<&str>,
+    configs: &[String],
+) -> Result<Node, Error> {
+    let names: Vec<&str> = settable_names()
+        .chain((!configs.is_empty()).then_some(crate::setting::CONFIG))
+        .collect();
+    let inputs: Vec<crate::form::Input> = names
+        .into_iter()
         .map(|name| crate::form::Input {
             name: name.to_string(),
             summary: if name == PROFILE_SETTING {
                 "A profile sets several settings at once; a single preference beats it.".into()
+            } else if name == crate::setting::CONFIG {
+                "The arrangement of screens your pages open in.".into()
             } else {
                 String::new()
             },
             required: false,
             input: crate::form::InputType::Text,
-            one_of: Some(choices(name).iter().map(|v| v.to_string()).collect()),
+            one_of: Some(if name == crate::setting::CONFIG {
+                configs.to_vec()
+            } else {
+                choices(name).iter().map(|v| v.to_string()).collect()
+            }),
             default: stated.get(name).cloned(),
         })
         .collect();
     let mut form = crate::form::form(
         "Your preferences",
-        "Each setting you state holds on every screen: neither this host nor a request overrides it.",
+        if configs.is_empty() {
+            "Each setting you state holds on every screen: neither this host nor a request overrides it."
+        } else {
+            "Each setting you state holds on every screen: neither this host nor a request overrides it. The layout is yours to choose among this host's."
+        },
         &key(person),
         &inputs,
     )?;
@@ -599,6 +689,7 @@ pub fn label(name: &str) -> String {
         "target-size" => "Target size",
         "theme" => "Theme",
         PROFILE_SETTING => "Profile",
+        crate::setting::CONFIG => "Layout",
         other => other,
     }
     .to_string()

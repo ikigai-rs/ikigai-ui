@@ -1416,6 +1416,107 @@ fn every_see_check_holds_on_the_debug_workspace_html() {
     assert!(verified > 0, "nothing verified:\n{}", report.join("\n"));
 }
 
+/// The demo host's `simplified` and `focus` ui-configs (ledger #5204), held to the criteria of
+/// every kind they use: each config's entry screen and its replacement of the contact screen,
+/// rendered by the html face under a scope naming the config (as a person's choice is), every
+/// html SEE check with a probe verified on every node of its kind. The demo's own config files,
+/// their contact form pointed at this host's contact service.
+#[test]
+fn every_see_check_holds_on_the_simplified_and_focus_configs() {
+    let shipped: Vec<ikigai_ui::Artifact> = [
+        ("default", include_str!("../demo/config/default.outline")),
+        (
+            "simplified",
+            include_str!("../demo/config/simplified.outline"),
+        ),
+        ("focus", include_str!("../demo/config/focus.outline")),
+    ]
+    .into_iter()
+    .map(|(name, text)| ikigai_ui::Artifact {
+        iri: Box::leak(format!("{}{name}:source", ikigai_ui::config::PREFIX).into_boxed_str()),
+        id: "test-config",
+        file: Box::leak(format!("config/{name}.outline").into_boxed_str()),
+        media_type: ikigai_ui::config::OUTLINE,
+        bytes: Box::leak(
+            text.replace("urn:iki:uidemo:contact", common::CONTACT_URN)
+                .into_bytes()
+                .into_boxed_slice(),
+        ),
+    })
+    .collect();
+    let configs = ikigai_ui::config::Configs::new(
+        &shipped,
+        &["contact"],
+        "home",
+        "gallery",
+        ikigai_ui::config::Policy {
+            default: "default".into(),
+            switch: ikigai_ui::config::Switch::Shipped,
+        },
+    )
+    .unwrap();
+    let kernel = common::host_with(
+        None,
+        vec![
+            Arc::new(configs.space("urn:iki:ui:dir:").unwrap()) as Arc<dyn ikigai_core::Space>,
+            Arc::new(common::form_models()),
+        ],
+    );
+    let sheets = gallery_sheets(&kernel);
+    let cap = Capability::scoped([common::CONTACT_WRITE]);
+    let (mut verified, mut failures, mut kinds) =
+        (0, Vec::new(), std::collections::BTreeSet::new());
+    for config in ["simplified", "focus"] {
+        let scope = || {
+            ikigai_ui::setting::Stack::new()
+                .set(ikigai_ui::setting::Source::Request, "config", config)
+                .unwrap()
+                .scope(&format!("urn:iki:space:test:criterion:{config}"))
+                .unwrap()
+        };
+        let read = |iri: String| {
+            let r = Request::new(Verb::Source, Iri::parse(iri).unwrap());
+            String::from_utf8(block_on(kernel.issue_in(r, &cap, scope())).unwrap().bytes).unwrap()
+        };
+        for screen in ["home", "contact"] {
+            let source: Node =
+                serde_json::from_str(&read(format!("urn:iki:ui:html:screen:{screen}:model:n")))
+                    .unwrap();
+            for (at, kind, node) in criterion::subjects(&source, &source.clone()) {
+                let path: String = std::iter::once("n".to_string())
+                    .chain(at.iter().map(|i| i.to_string()))
+                    .collect::<Vec<_>>()
+                    .join(".");
+                kinds.insert(kind);
+                let html = read(format!("urn:iki:ui:html:screen:{screen}:node:{path}"));
+                for (under, n, check) in criterion::criterion(kind, "html").unwrap().checks() {
+                    let (Mode::See, Some(probe)) = (check.mode, check.probe.as_deref()) else {
+                        continue;
+                    };
+                    match verify(probe, check.argument.as_deref(), node, &html, &sheets) {
+                        Ok(()) => verified += 1,
+                        Err(e) => failures.push(format!(
+                            "FAILED {config} {screen} {kind} html {under} {n} ({probe}) at {path}: {e}"
+                        )),
+                    }
+                }
+            }
+        }
+    }
+    println!("{verified} SEE checks verified over the kinds {kinds:?}");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    // What the two configs use: groups, text, a heading, a nav of links, and the form.
+    for kind in [
+        "group", "text", "heading", "nav", "link", "form", "field", "button",
+    ] {
+        assert!(
+            kinds.contains(kind),
+            "{kind} is not on the configs' screens: {kinds:?}"
+        );
+    }
+    assert!(verified > 0);
+}
+
 /// The support matrix's accessibility column is each criterion's tally: per target, each kind
 /// and element, its SEE checks, those a test verifies, and its HEAR checks, in JSON and on the
 /// support page.

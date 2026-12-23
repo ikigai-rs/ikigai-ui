@@ -1,0 +1,11 @@
+# The focus ui-config: only the current task, with no counters or secondary panels. Its entry is
+# the one task, the message form.
+config name=focus label="Focus" summary="Only the current task: no counters or secondary panels."
+  setting name=motion value="reduce"
+  replace screen=contact
+  screen name=home
+    group label="Write to us"
+      urn:iki:ui:form:resource:urn:iki:uidemo:contact
+  screen name=contact
+    group label="Write to us"
+      urn:iki:ui:form:resource:urn:iki:uidemo:contact

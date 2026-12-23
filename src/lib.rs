@@ -32,6 +32,7 @@
 //! | `urn:iki:ui:lisp:compile` | transreptor | a screen Lisp program, run by `urn:lisp:eval`, to the model ([`sexpr::PROGRAM`]) |
 //! | `urn:iki:ui:prefixes` | data | the default prefix table, `ui:` for `urn:iki:ui:` ([`screen::PREFIXES`]) |
 //! | `urn:iki:ui:setting:name:{name}` | data | a setting a screen runs under: `target`, `theme`, `locale`, `density`, `viewer`, `motion`, `text-scale`, `spacing`, `target-size`, the library's default here, a host's screen space or setting stack ahead of it ([`setting`], [`setting::Stack`]) |
+//! | `urn:iki:ui:config`, `urn:iki:ui:config:name:{c}`, `…:screen:name:{s}`, `…:element:name:{e}` | composition, data (a host's) | ui-configs: the listing, one config, its own screens and elements, from a host's shipped set and policy ([`config`]) |
 //! | `urn:iki:ui:profile:name:{profile}` | data | a profile's setting values, one `name value` per line, compiled in from `assets/profile/` ([`preference::PROFILES`]) |
 //! | `urn:iki:ui:preference:person:{p}` | resource (a host's) | person `p`'s preferences, one resource whose body holds `name value` pairs (a setting, or `profile`): Source, Sink (replaces the whole set), Delete and Exists by that person only, bound by the host ([`preference::Preferences::endpoint`]) |
 //! | `urn:iki:ui:view-context:in-force` | data (a host's corridor) | the named context a request was issued in: an as-of instant, a narrowed principal and a corpus, which lensed views read ([`context`]); unbound here |
@@ -117,6 +118,7 @@ use ikigai_core::{
     Representation, Request, UriTemplate, Verb,
 };
 
+pub mod config;
 pub mod context;
 pub mod criterion;
 pub mod debug;

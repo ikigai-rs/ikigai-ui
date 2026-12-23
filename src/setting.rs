@@ -62,6 +62,13 @@ pub const ACCESS: &[(&str, &str, &[&str])] = &[
     ("spacing", "normal", &["normal", "wide"]),
     ("target-size", "standard", &["standard", "large"]),
 ];
+/// The active ui-config ([`crate::config`], ledger #5204): `urn:iki:ui:setting:name:config`,
+/// read through the stack like any setting. Its library default is [`CONFIG_DEFAULT`]; a host
+/// names its own default at [`Source::Host`] and pins it when switching is off. Not an
+/// accessibility setting.
+pub const CONFIG: &str = "config";
+/// The library's default ui-config.
+pub const CONFIG_DEFAULT: &str = "default";
 /// The stack's sources, in order, nearest last ([`Stack`]).
 pub const SOURCES: &[Source] = &[
     Source::Library,
@@ -82,9 +89,12 @@ pub fn is_accessibility(name: &str) -> bool {
     name == "theme" || ACCESS.iter().any(|(n, _, _)| *n == name)
 }
 
-/// Every setting name: [`NAMES`], then [`ACCESS`]'s.
+/// Every setting name: [`NAMES`], then [`ACCESS`]'s, then [`CONFIG`].
 pub fn all_names() -> impl Iterator<Item = &'static str> {
-    NAMES.into_iter().chain(ACCESS.iter().map(|(n, _, _)| *n))
+    NAMES
+        .into_iter()
+        .chain(ACCESS.iter().map(|(n, _, _)| *n))
+        .chain([CONFIG])
 }
 
 /// Whether `name` is a setting.
@@ -98,6 +108,7 @@ pub fn default_of(name: &str) -> Option<&'static str> {
         .iter()
         .map(|(n, v)| (*n, *v))
         .chain(ACCESS.iter().map(|(n, v, _)| (*n, *v)))
+        .chain([(CONFIG, CONFIG_DEFAULT)])
         .find(|(n, _)| *n == name)
         .map(|(_, v)| v)
 }
@@ -211,7 +222,7 @@ pub(crate) fn default_endpoint() -> FnEndpoint {
             .title("A UI setting's default")
             .summary(
                 "A setting a screen runs under (target, theme, locale, density, viewer, motion, \
-                 text-scale, spacing, target-size), its default as text. A host's \
+                 text-scale, spacing, target-size, config), its default as text. A host's \
                  screen space, injected ahead of the root, answers the names it binds instead.",
             )
             .verb(Verb::Source)
@@ -239,9 +250,9 @@ pub enum Source {
     Library,
     /// The host's configuration.
     Host,
-    /// The active ui-config's defaults. Empty until the ui-config resource exists: the place is
-    /// kept so it lands between the host and the person. Not the operator's configuration:
-    /// that is [`Source::Host`].
+    /// The active ui-config's setting defaults ([`crate::config::Configs::layer`], ledger
+    /// #5204): after the host's configuration, before the person's preference. Not the
+    /// operator's configuration: that is [`Source::Host`].
     UiConfig,
     /// The person's own preference (a pair in `urn:iki:ui:preference:person:{p}`), or the
     /// value of the profile they chose, which a preference for one setting beats.
@@ -347,6 +358,15 @@ impl Stack {
             .or_default()
             .insert(name.to_string(), value.to_string());
         Ok(self)
+    }
+
+    /// Remove what `source` says of `name`, if anything: a host drops a person's stored choice
+    /// of ui-config that no longer loads ([`crate::config::Configs::layer`]).
+    pub fn unset(mut self, source: Source, name: &str) -> Self {
+        if let Some(layer) = self.layers.get_mut(&source) {
+            layer.remove(name);
+        }
+        self
     }
 
     /// Set each `(name, value)` of `settings` at `source` ([`Stack::set`]).

@@ -49,7 +49,15 @@ fn conforms() {
     let root: Arc<dyn ikigai_core::Space> = Arc::new(ikigai_core::Fallback::new(vec![
         Arc::new(probe),
         Arc::new(atom),
-        ikigai_ui_demo::root(store),
+        // Switching on (ledger #5204), so every config's own screens and elements answer.
+        ikigai_ui_demo::root_with(
+            store,
+            &ikigai_ui_demo::Host::new(ikigai_ui::config::Policy {
+                default: "default".into(),
+                switch: ikigai_ui::config::Switch::Shipped,
+            })
+            .unwrap(),
+        ),
     ]));
     let kernel = ikigai_ui_demo::kernel(root.clone());
     // The demo person's preferences (ledger #5203), holding one pair so every verb has
@@ -107,6 +115,21 @@ fn conforms() {
         .pure("test-action-probe")
         .pure("ui-lens-operations")
         .pure("test-workspace-atom")
+        // The header chooser with the layout link (ledger #5204): fixed markup per theme.
+        .pure("uidemo-chooser")
+        // The ui-configs (ledger #5204): a config, and a screen and an element of the configs
+        // that have them.
+        .fixture(Fixture::new("ui-config", Verb::Source).binding("c", "default"))
+        .fixture(
+            Fixture::new("ui-config-screen", Verb::Source)
+                .binding("c", "compact")
+                .binding("part", "home"),
+        )
+        .fixture(
+            Fixture::new("ui-config-element", Verb::Source)
+                .binding("c", "simplified")
+                .binding("part", "step"),
+        )
         .fixture(
             Fixture::new("ui-page-workspace-uidemo", Verb::Source)
                 .binding("iri", ikigai_ui_demo::WORKSPACE),
