@@ -383,6 +383,10 @@ fn conforms() {
         .fixture(Fixture::new("ui-face-screen", Verb::Source).binding("screen", "gallery"))
         .pure("ui-face-screen")
         .pure("ui-setting-name")
+        // A profile is compiled in (`include_str!`), so its answer is a pure function of its
+        // name. If profiles ever load from a host's files, the endpoint must `depends_on` the
+        // file instead.
+        .pure("ui-profile-name")
         .pure("ui-structure-name")
         .pure("ui-example-structure")
         // The embedded 3D scene (ledger #3514), as ikigai-ui's tests/conformance.rs registers it.
