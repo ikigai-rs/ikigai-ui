@@ -423,8 +423,36 @@ A host cannot choose the words that identify it in the window.
   trusted-path screen, because it can only produce `heading`, `text`, `list` and `link` nodes.
 - **No host-chosen labels on the trusted path.** The fingerprint, consent and question screens
   use only Desk's own words and the person's host label.
-- **Links leave the window.** A link in an entry opens the system browser. It never navigates
-  the window to another host's screen. `/page/...` links are Desk's own.
+- **Links leave the window, and show where they go first.** A link in an entry opens the system
+  browser, never the window, and never another host's screen. `/page/...` links are Desk's own.
+  Today the reader labels a link with the entry's own text (`lib.rs:442-492`), so "your bank"
+  can point anywhere. Desk's link node always carries the **full destination** in words after
+  the label ("your bank, https://example.org/login"), and activating it first shows the whole
+  URL with its host name set apart and asks "Open in your browser?". Only `https:` passes, as
+  today.
+- **Images are never fetched.** An image in an entry's Markdown becomes its alt text and its
+  destination as a link under the rule above. Desk fetches nothing a host's content names, so a
+  host cannot learn when, or whether, the person read an entry.
+
+### 5.1 Content from a host is data, and bounded
+
+Everything a host sends is untrusted input, read under bounds checked **before parsing**, so one
+hostile host cannot abort or starve the process that shows the others. Each bound is refused as
+that host's error in its own frame, never as a panic:
+
+| What | Bytes | Depth and count |
+|---|---|---|
+| Descriptor `/.well-known/ikigai/layers.json` | 1 MiB, 30 s (the client's bounds, client README:163-164) | JSON depth 16; at most 256 public layers |
+| A definition, context, scheme | 256 KiB each | JSON depth 32; a scheme at most 10,000 concepts; `broader` cycles named, never followed (client README:107-108) |
+| Shapes | 256 KiB | at most 64 node shapes and 256 properties; `sh:node` and `sh:and`/`sh:or` nesting depth 8 |
+| A page of entries | `limit` × `entry_max` + 2048 per entry (README 0.14.1:122-125), capped at 16 MiB | each entry parsed alone |
+| One entry | `entry_max` from the definition, capped at 16 MiB | Turtle or JSON-LD nesting depth 32; at most 10,000 triples |
+| Markdown in an entry | the entry's bound | block nesting depth 16; at most 2,000 model nodes per entry, past which the rest is one text node "This entry is longer than Desk shows; save or read it elsewhere." |
+| A feed wait answer | 1 MiB | at most 1,000 events |
+| A whole screen | — | the model's node bound, as `src/view.rs:79-81` bounds a generated view (`MAX_DEPTH` 3, `MAX_NODES` 256) |
+
+Parsing runs per host on that host's task, and a parser panic is caught at the host's boundary
+and shown as "{host label} sent something Desk could not read." The other hosts keep running.
 
 ## 6. Reading and writing
 
