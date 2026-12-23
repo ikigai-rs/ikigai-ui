@@ -32,7 +32,10 @@ Each line below was read at `origin/main` 823e965.
 | A value is text: nonempty, at most 256 bytes, no control characters. | `src/setting.rs:42`, `src/setting.rs:65-67` |
 | Each screen space is named, and the name is part of every cache key under it. | `src/setting.rs:13-16` |
 | A region passes the screen's settings through. | `src/region.rs:181-183` |
-| Nothing reads `density`. It has a default and no renderer uses it. | `grep -rn density src assets gpui/src` matches only `src/setting.rs` and the doc table at `src/lib.rs:34` |
+| Only `target` is read from the setting stack. `theme`, `locale`, `density` and `viewer` have defaults and nothing reads them from a screen space. | `src/target.rs:858` is the one call of `setting::read` outside `src/setting.rs` (`grep -rn "setting::read" src gpui/src`) |
+| The page's `data-theme` comes from the page argument `theme`, not from the setting: `page_theme` reads the request argument and checks it against the four themes. | `src/lib.rs:1670-1678` (the argument is declared at `src/lib.rs:1709`), written by `assets/shell.html:2` |
+| The same `theme` is a segment of a composed name: the shell splices `urn:iki:ui:chooser:{family}:{theme}`. | `assets/shell.html:17` |
+| The native window's theme is its command line's second argument, not a setting. | `gpui/src/main.rs:46-47` |
 | `locale` does not reach the page. The shell writes `lang="en"` whatever the setting says. | `assets/shell.html:2` |
 | There are four themes: `auto`, `light`, `dark`, `high-contrast`. | `src/lib.rs:159` |
 | `auto` follows `prefers-color-scheme`, and `prefers-contrast: more` selects high contrast. `data-theme` on `<html>` overrides both. | `assets/tokens.template.css:3-42` |
@@ -41,7 +44,15 @@ Each line below was read at `origin/main` 823e965.
 | A coarse pointer widens splitters. | `assets/base.css:215` |
 | Controls the shell draws are 24px targets (WCAG 2.2 SC 2.5.8). | `assets/tokens.template.css:48-50`, `assets/base.css:190-193` |
 | No color is the only cue: roles and selection also use rules and text. | `assets/tokens.template.css:55-66` |
-| The theme choice is kept in this browser's `localStorage` only and is never sent. | `assets/shell.js:9-14`, `assets/shell.js:106-125` |
+| The theme choice is kept in this browser's `localStorage`, and it DOES reach the server: with no script the chooser's GET form submits `theme=`, and `theme=` in a URL wins over the kept choice and is remembered. | `ACCESSIBILITY.md:64-66`, `README.md:137-139`, `assets/shell.js:9`, `assets/shell.js:131-134` (read on the server by `src/lib.rs:1670-1678`) |
+| The theme chooser's refusal repeats the requested name, theme included: "{name}: not a theme". | `src/lib.rs:459-463`, `src/lib.rs:546-549` |
+| The native face writes: `Worker::submit` issues a form's Sink under the host's capability. | `gpui/src/worker.rs:165-190` |
+| The native face reads no session and has no write lapse. | `grep -rn "session\|lapse\|expires" gpui/src` matches only a comment about a display session (`gpui/src/native.rs:88`) |
+| The native face subscribes to nothing. Its only timer is a 16 ms poll of pending work. | `grep -rn "EventSource\|subscribe" gpui/src` matches nothing; `gpui/src/native.rs:203-205` |
+| The scene renderer has no timer-driven animation. | `grep -n "setTimeout\|setInterval\|requestAnimationFrame" assets/scene-renderer.js` matches nothing |
+| The native face fetches no map tiles. | `grep -rln tile gpui/` matches nothing |
+| A workspace page can maximize one pane (`maximize={key}`); the native face has no workspace. | `src/workspace.rs:16`, `src/workspace.rs:775-779` |
+| `#status` sentences are single strings: `status(text, …)` writes the one text it is given, with no short or long form. | `assets/shell.js:173-183` |
 | `#status` is the page's only live region. Badges, watchers and polls (`data-ui-quiet`) never speak. | `assets/shell.js:23-27` |
 | Live views refetch on a cut, at most once a second by default, and `data-ui-push-rate` changes the interval. | `assets/shell.js:34-41` |
 | Write that lapses disables controls, with a note beside them. It does not warn before or offer to extend. | `assets/shell.js:694-707` |
@@ -101,12 +112,27 @@ section 1). Needs that change STRUCTURE choose an arrangement: `simplified`, `fo
 `linear`. Whether a host ships them is the host's choice (`ui-config.md` section 4), and
 changing arrangement changes one setting (`ui-config.md` section 8).
 
-**How a face honors a value.** On the HTML face, the shell writes each accessibility setting
-as a `data-ui-{name}` attribute on `<html>`, as it writes `data-theme` today
-(`assets/shell.html:2`). The token stylesheet holds the rules, under the same CSS-only
-pattern as `data-theme`, so the page honors the value with no script. On the native face,
-the window reads the setting as it reads `theme` (`gpui/src/theme.rs:26-49`). A face that
-cannot honor a value says so in the support matrix (`urn:iki:ui:support`,
+**How a face honors a value.** Today nothing but `target` is read from the stack
+(`src/target.rs:858`). `data-theme` is filled from the page's `theme` request argument
+(`src/lib.rs:1670-1678`, `1709`), the same argument is a segment of the composed chooser name
+(`assets/shell.html:17`), and the native theme is a command-line argument
+(`gpui/src/main.rs:46-47`). So honoring a preference is three pieces of work, not one move:
+
+1. **The page reads the stack.** The page endpoint reads each accessibility setting with
+   `setting::read` in the screen space the request runs in, as the screen face reads `target`
+   (`src/target.rs:858`), and stops taking `theme` as a request argument. Section 7 says why
+   a value must not be an argument or a name segment.
+2. **The shell writes attributes from what it read.** The shell writes each value as a
+   `data-ui-{name}` attribute on `<html>` (and `data-theme` as now), filled from the values the
+   page endpoint read, never from a segment of a requested name. The chooser is spliced under
+   a name with no value in it, and renders the value it reads from the stack. The token
+   stylesheet holds the rules, CSS only, so the page honors the value with no script.
+3. **The native window reads the stack.** The window reads the setting from the screen space
+   its worker issues in (`gpui/src/worker.rs:186-190` issues under a capability and scope),
+   replacing the command-line theme, and maps it as `Theme::parse` does today
+   (`gpui/src/theme.rs:28-37`).
+
+A face that cannot honor a value says so in the support matrix (`urn:iki:ui:support`,
 `src/target.rs:32-33`) as Blocked, with the reason.
 
 ## 4. The candidate preferences, need by need
@@ -140,7 +166,7 @@ The web offers no way to do so, and guessing would mark the person (section 7).
 
 | Preference | Need | Kind | Values | HTML | GPUI | Test |
 |---|---|---|---|---|---|---|
-| `verbosity` | "The status messages say too much" or "I need them to say more." | V | **`standard`**, `brief` | Can: `#status` sentences gain a short form. Today every sentence is the standard form. | Cannot: no accessibility tree (`ACCESSIBILITY.md:264`). | Unit test of each sentence's two forms. Screen reader: VoiceOver informational job only (`ACCESSIBILITY.md:249`). Everything else Blocked (`ACCESSIBILITY.md:250`). |
+| `verbosity` | "The status messages say too much" or "I need them to say more." | V | **`standard`**, `brief` | Can: `#status` sentences gain a short form. Today each is one string (`assets/shell.js:173-183`). | Cannot: no accessibility tree (`ACCESSIBILITY.md:264`). | Unit test of each sentence's two forms. Screen reader: VoiceOver informational job only (`ACCESSIBILITY.md:249`). Everything else Blocked (`ACCESSIBILITY.md:250`). |
 
 `verbosity` also governs an agent (section 8). It is not in the first set.
 
@@ -159,7 +185,7 @@ Blocked.
 | Preference | Need | Kind | Values | HTML | GPUI | Test |
 |---|---|---|---|---|---|---|
 | `target-size` | "My hand shakes; I hit the wrong thing." Also one hand, or a phone held in a moving vehicle (4.10). | V | **`24`**, `44` (CSS px, minimum per target, with spacing) | Can. Today, 24 (`assets/tokens.template.css:48-50`, `assets/base.css:190-193`), widened for a coarse pointer (`assets/base.css:215`). | Can: radios are `min_h(px(24.))` (`gpui/src/native.rs:873`). Not built for other kinds. | A browser probe that every focusable element's box is at least the value, or spaced so (SC 2.5.8's rule), at each value. GPUI: a scene snapshot of hit boxes. |
-| `timing` | "I need more time; I'm slow to type" or "I switch away and come back." | V | **`host`**, `warn` (say how long is left before write lapses, and offer to renew) | Can: section 6 of the shell knows the deadline (`assets/shell.js:694-707`) but today only disables. Extending the time is the host's grant, never this crate's (SC 2.2.1). | Cannot: the native face reads no session. | A shell test with a fake clock: a `#status` sentence and a focused "Stay signed in" control before the deadline. |
+| `timing` | "I need more time; I'm slow to type" or "I switch away and come back." | V | **`host`**, `warn` (say how long is left before write lapses, and offer to renew) | Can: section 6 of the shell knows the deadline (`assets/shell.js:694-707`) but today only disables. Extending the time is the host's grant, never this crate's (SC 2.2.1). | Cannot: the native face reads no session (`grep -rn "session\|lapse" gpui/src`, section 1). | A shell test with a fake clock: a `#status` sentence and a focused "Stay signed in" control before the deadline. |
 | Drag | "I can't drag." | — | No preference: every drag has a form (`assets/shell.js:59-65`, SC 2.5.7). It is the floor for every arrangement. | Today. | GPUI has no workspace. | Existing shell checks. |
 | Switch and dwell | "I use one switch" or "I select by holding still." | — | No preference. They need the keyboard floor, no hover-only action (the `hover` capability, `assets/target/html.json:5`, never carries meaning alone), `target-size=44` and `timing=warn`. | — | — | Switch access: Blocked (`ACCESSIBILITY.md:253`). Dwell: Blocked. |
 
@@ -178,15 +204,15 @@ Blocked, since voice control reads the accessibility tree it lacks.
 | `plain-language` | "Long words and long sentences lose me." (COGA objective 3) | V | **`standard`**, `plain` | Cannot: needs authored plain text for each string. This crate's own sentences (refusals, `#status`) can have a plain form. | Same. | A readability check (a grade bound) over this crate's sentences at `plain`. Host content: Blocked until authored. |
 | `symbols` | "I read symbols better than words." (WAI-Adapt Symbols) | V | **`off`**, `beside-text` | Cannot: no symbol concept ids in the model. They would be data, a concept id per label, never a new kind. | Cannot. | Blocked until data exists. |
 | `steps` | "I lose track of how far through I am." (COGA objective 6) | V | **`shown`**, `hidden` | Can, once flows exist (`ui-config.md` section 6): "Step 2 of 4" in the step's heading. No flow exists today, so no screen changes at either value. | Can, once flows exist. | A snapshot of the step heading. |
-| `confirm` | "I clicked the wrong thing and couldn't get it back." (COGA objective 4; SC 3.3.4) | V | **`as-designed`**, `every-change` | Can. A workspace edit has Revert today (`CHANGELOG.md`, workspace 5). `every-change` asks before each write and says what it will change. | Cannot today: no writes from the native face. | Shell test: one confirm dialog per write at `every-change`, none at `as-designed`. |
+| `confirm` | "I clicked the wrong thing and couldn't get it back." (COGA objective 4; SC 3.3.4) | V | **`as-designed`**, `every-change` | Can. A workspace edit has Revert today (`CHANGELOG.md`, workspace 5). `every-change` asks before each write and says what it will change. | Can: the native face writes through `Worker::submit` (`gpui/src/worker.rs:165-190`), so a confirm step goes before that call. Not built. | Shell test: one confirm dialog per write at `every-change`, none at `as-designed`. |
 | Undo | — | — | No preference. Revert and versions are the floor for a workspace. | — | — | — |
 
 ### 4.7 Attention
 
 | Preference | Need | Kind | Values | HTML | GPUI | Test |
 |---|---|---|---|---|---|---|
-| arrangement `focus` | "Only the thing I'm doing, nothing else." (COGA objective 5) | S | `config` = **host default**, `focus` | Can once ui-configs are built: one pane, maximized (a workspace already has `maximize=`). | Can. | Support-matrix column. |
-| `live-updates` | "Numbers changing and badges appearing pull me away." | V | **`live`**, `on-request` | Can: at `on-request` the shell does not subscribe (`assets/shell.js:34-41`), and each live view shows "Refresh" and "Updated since you looked" once, in words, without a count. Badges are already quiet (`assets/shell.js:25-27`). | Cannot today: no push on the native face. Its screens refresh on demand already. | Shell test: no EventSource opened at `on-request`, and one Refresh control per live view. |
+| arrangement `focus` | "Only the thing I'm doing, nothing else." (COGA objective 5) | S | `config` = **host default**, `focus` | Can once ui-configs are built: one pane, maximized (a workspace already has `maximize={key}`, `src/workspace.rs:775-779`). | Can. | Support-matrix column. |
+| `live-updates` | "Numbers changing and badges appearing pull me away." | V | **`live`**, `on-request` | Can: at `on-request` the shell does not subscribe (`assets/shell.js:34-41`), and each live view shows "Refresh" and "Updated since you looked" once, in words, without a count. Badges are already quiet (`assets/shell.js:25-27`). | Not needed today: the native face subscribes to nothing (`grep -rn "EventSource\|subscribe" gpui/src` matches nothing). Its screens load once. | Shell test: no EventSource opened at `on-request`, and one Refresh control per live view. |
 
 ### 4.8 Vestibular and seizure
 
@@ -196,7 +222,9 @@ Blocked, since voice control reads the accessibility tree it lacks.
 
 Flashing has no preference: nothing flashes more than three times a second for anyone
 (SC 2.3.1). The scene draws a still picture (`ACCESSIBILITY.md`, "The 3D scene draws pixels
-only"), and `assets/scene-renderer.js` has no timer-driven animation.
+only"), and `assets/scene-renderer.js` has no timer-driven animation
+(`grep -n "setTimeout\|setInterval\|requestAnimationFrame" assets/scene-renderer.js` matches
+nothing).
 
 ### 4.9 Hearing
 
@@ -210,7 +238,7 @@ the floor and a preference only picks their style.
 | Limit | What serves it | Kind | Test |
 |---|---|---|---|
 | One hand | `target-size=44` (4.4) and the `linear` arrangement (S): one column in reading order, no splitters. The narrow layout already stacks (`assets/base.css:220-226`). | V + S | Viewport probes at 320 px. |
-| Low bandwidth | `data`: **`auto`**, `reduce`. At `reduce`: no map tiles (`CHANGELOG.md`, map renderer: tiles are opt-in), no scene canvas (show its replacement), `live-updates=on-request`, push rate 10 s. HTML can; GPUI does not fetch tiles. `auto` follows `prefers-reduced-data` (Media Queries 5, 12.6). | V | Count the requests a page makes at each value. |
+| Low bandwidth | `data`: **`auto`**, `reduce`. At `reduce`: no map tiles (`CHANGELOG.md`, map renderer: tiles are opt-in), no scene canvas (show its replacement), `live-updates=on-request`, push rate 10 s. HTML can; GPUI fetches no tiles (`grep -rln tile gpui/` matches nothing). `auto` follows `prefers-reduced-data` (Media Queries 5, 12.6). | V | Count the requests a page makes at each value. |
 | Bright light | `theme=high-contrast`. The device's `prefers-contrast: more` already selects it under `auto`. | V | Existing more-contrast axe mode. |
 
 ## 5. Browser-stated preferences as the HTML face's defaults
@@ -326,8 +354,13 @@ anyone else what the person set.
 **First set.** These four are values, need no new kind or arrangement, have a device default
 already wired on the HTML face, and each can be tested by a machine:
 
-1. `theme`, as a person's preference: it exists (`src/lib.rs:159`). This moves it from
-   `localStorage` into the stack.
+1. `theme`, as a person's preference: it exists (`src/lib.rs:159`), but nothing reads it from
+   the stack today. Building it means the three steps of "How a face honors a value"
+   (section 3): the page endpoint reads `theme` with `setting::read` instead of the `theme`
+   argument (`src/lib.rs:1670-1678`); the chooser is spliced under a name with no theme
+   segment (`assets/shell.html:17`) and writes the person's preference through a Sink instead
+   of `theme=` in a URL (section 7); and the native window reads it from its screen space
+   instead of its command line (`gpui/src/main.rs:46-47`).
 2. `motion`: **`auto`**, `reduce`.
 3. `text-scale`: **`100`**, `125`, `150`, `200`.
 4. `live-updates`: **`live`**, `on-request`.
