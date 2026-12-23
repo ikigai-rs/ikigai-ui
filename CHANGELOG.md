@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed (ledger #5240): the debugger's cache pane (`assets/debug/kernel-cache.rq`) joined every cache entry to every name it hangs from and sorted all of it for its first 101 rows; an entry hangs from dozens of names, so a cache of 1,976 entries gave 95,902 rows to sort. It now picks the first 101 names in a subquery and joins only their entries: the same rows, in a debug build 2.3 s where it took 3.5 s over that cache (the rest is reading the readout's 13.5 MB of Turtle). The axe site (`examples/axe_site.rs`) writes `debug.html` and `debug-withheld.html` from a kernel of their own, whose cache holds the example graph and what the debugger reads (66 entries), not every page written before them: `debug.html` took 5.2 s there and ran past the store's 5,000 ms query budget in the voiceover job's debug build on macOS.
 - The answer lens follows ikigai-knowledge's keyed trail answer (ledger #4936, after ikigai-knowledge edd24e5, ledger #4926). The README now names the answer `urn:knowledge:trail:corpus:{c}:topic:{digest}` (`{digest}` the hex BLAKE3 of the topic text), and says the host must focus that IRI: the unkeyed `urn:knowledge:trail:corpus:{c}` matches no claim and gives an empty answer lens with no error. The trail fixtures are ikigai-knowledge's output at edd24e5, under the keyed subject with claims at `{answer}#claim-{digest}-{n}`. Fix: `assets/lens/answer.rq` orders those claims by the `{n}` after the last hyphen; it read `{digest}-{n}` as no number and listed claims in digest order. `#claim-{n}` still orders as before.
 
 ## 0.7.1
