@@ -4,8 +4,10 @@ Status: **design spike, ledger #5198, 2026-12-22; not built.** This document cha
 `tests/accessibility_preferences.rs` pins the facts it relies on about today's behavior.
 Nothing here is a claim of conformance.
 
-The crate already meets a floor for everyone: WCAG 2.2 AA, acceptance criteria held as data
-per node kind, and Pass, Fail or Blocked for every check (`ACCESSIBILITY.md`). This document
+The floor the crate holds itself to, for everyone, is WCAG 2.2 AA, and its evaluation is in
+progress: the acceptance criteria are held as data per node kind, with Pass, Fail or Blocked
+for every check (`ACCESSIBILITY.md`). Sections 4.4 and 4.7 record two Level A defects
+against that floor (SC 2.2.1 and SC 2.2.2). This document
 covers what ADAPTS for each person. Two decisions from 2026-12-22 frame it
 (`docs/design/ui-config.md` sections 2 and 7):
 
