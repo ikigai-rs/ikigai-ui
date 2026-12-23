@@ -111,7 +111,7 @@ moving a host does not rename the person's data. `{layer}` is the host's layer n
 | Set | Name | Kind | Holds / composes | Stored |
 |---|---|---|---|---|
 | hosts | `urn:iki:desk:host` | composition | each host the caller may see | no |
-| a host | `urn:iki:desk:host:id:{h}` | **ATOM** | the person's label for it; descriptor URL; door address; pinned server certificate SHA-256; added at | config home, plain (no entry text, no secret) |
+| a host | `urn:iki:desk:host:id:{h}` | **ATOM** | the person's label for it; descriptor URL (or none); door address; the pinned server certificate's PEM and its SHA-256; the enroll lobby and grants layer names; added at | config home, plain (no entry text, no secret) |
 | an identity | `urn:iki:desk:identity:host:{h}` | **ATOM** | the certificate PEM, its fingerprint, and the ikigai-secret name of its key (`desk.host.{h}.tls`) | certificate in the config home; **key only in the keystore** |
 | a host's grant | `urn:iki:desk:grant:host:{h}` | composition | `urn:layers:me` (for an enrolled participant) or the join's answer (README:530-535) | no (cached, section 14) |
 | a host's layers | `urn:iki:desk:layer:host:{h}` | composition | every layer the grant names, each with `urn:layer:{layer}`'s definition | no |
@@ -265,7 +265,7 @@ they fall, and draws neither.
 |---|---|---|
 | 1. Welcome | none | every host screen; the window shows only this flow |
 | 2. Unlock the keystore (trusted path) | ikigai-secret answers a read of `desk.unlock` (Touch ID on macOS, the age-file store's identity elsewhere) | identity creation |
-| 3. Add a host: the person gives an address or a descriptor URL | Desk fetched `/.well-known/ikigai/layers.json` over HTTPS and it parses (`lib.rs:64-93`, plus `door` and `server_cert`) | the host's name in any list; no request to the door yet |
+| 3. Add a host: the person gives an address or a descriptor URL, **or**, for a host with no descriptor, its door URL, its `server.crt` file and the operator's SHA-256 pin (section 4.5) | Desk fetched `/.well-known/ikigai/layers.json` over HTTPS and it parses within its bounds (`lib.rs:64-93`, plus `door` and `server_cert`, section 5.1), or the given `server.crt`'s DER SHA-256 equals the pin | the host's name in any list; no request to the door yet |
 | 4. Make this host's identity | `urn:iki:desk:identity:host:{h}` exists | any door connection |
 | 5. Show the fingerprint (trusted path) | the person pressed "I have it" | the next step |
 | 6. Choose: join public feeds (4.3), or enroll with an invite (4.2) | one of the two flows completed | every layer screen for this host |
@@ -349,6 +349,42 @@ whether it is private or absent (README:524-526).
 The same as 4.1 from step 3, then 4.2 or 4.3. A new host always gets a **new identity**
 (decision 7). The flow never offers to reuse the first host's certificate, and nothing from the
 first host is visible inside the second host's flow.
+
+### 4.5 What Desk keeps of ikigai-layers-client
+
+ikigai-layers-client is the participant tool people use today. Desk keeps these of its rules,
+so a person moving between the two meets the same behavior:
+
+- **A host with no descriptor.** The client enrolls with `--door`, `--server-cert` and `--pin`
+  (client README:33-37). Desk's add-a-host step accepts the same three: the door URL, the
+  `server.crt` file the operator sent, and the operator's SHA-256 pin. Colons and uppercase hex
+  are accepted. The pin is checked over the certificate's DER bytes, the client's convention
+  (client README:95-98), before any identity is made or any connection opened.
+- **Files, briefs and issues.** A layer's shapes may admit `File`, `Brief` and `Issue` entries
+  beside messages (client README:335-339). Desk shows a brief's title and repository, then its
+  body; an issue's severity and title, then its body; and a **file's name, size, media type and
+  digest, never its content** (client README:366-368). Saving a file is the person's act only
+  (an agent cannot save, section 11): Desk checks its size and SHA-256 against the entry and
+  writes nothing when either differs (client README:384-387); it refuses the same names the
+  client refuses (agent and shell configuration names, a leading dot, `:` and the characters
+  Windows forbids, a trailing dot or space, Windows device names, invisible characters; client
+  README:396-407), never replaces an existing file without asking, and writes to the downloads
+  directory by default. **A saved file is never opened or run by Desk**: there is no "Open"
+  button, only "Show in folder". A file's text is entry text: memory only, never cached on
+  disk (section 9).
+- **One certificate per actor.** The client makes one certificate set per actor, so a person and
+  their agent are told apart by the door, stamped separately and revocable separately (client
+  README:244-249). This bears on decision 12: an agent acting for a person is an actor of its
+  own.
+- **The pinned server certificate.** The client keeps the door's `server.crt` itself and accepts
+  exactly that certificate (client README:258-269). Desk keeps the pinned certificate's PEM in
+  the host atom, not only its hash, because ikigai-quic's `connect` takes the server certificate
+  as PEM (section 1). **On a changed server certificate** the client keeps its saved
+  certificate unless the person forces a change (client README:52-54, 91-93). Desk keeps the
+  host id `{h}` and the identity, refuses the connection, and asks the person on the trusted
+  path: "{host label}'s server certificate changed. Compare the new fingerprint with the one its
+  operator gives you." Accepting replaces only the pin; it is decision 15. Re-adding the host
+  instead makes a new `{h}` and a new identity, so it forces a new enrollment or join.
 
 ## 5. Several sources in one window
 
@@ -516,7 +552,7 @@ fingerprint (README:537-541). Nothing Desk sends authorizes anyone who does not 
 | An entitlement's `onb:expires` passed, or one with no `onb:layerGrant` revoked it (README:393-395) | `urn:layers:me` lists nothing, or reads are Denied | "Your access to {host label} has ended. Ask its operator." Layers hidden; drafts kept, sealed |
 | The fingerprint is on `deny.txt` (README:551-553) | the handshake or every request is refused | the same sentence; Desk never retries automatically |
 | `public = true` taken off a feed (README:558-560) | that layer leaves the grant | the layer disappears from the list; its unread state is deleted |
-| The server certificate changed and no longer matches the pinned SHA-256 | the handshake fails | Denied, nothing sent; the person re-adds the host to accept a new pin |
+| The server certificate changed and no longer matches the pinned certificate | the handshake fails | Denied, nothing sent; the person is asked on the trusted path whether to accept the new certificate, keeping the host id and the identity (section 4.5, decision 15); re-adding the host instead makes a new identity and forces a new enrollment |
 
 Desk does not make a new certificate on its own. Rotating an identity is a person's action from
 the host's screen. It is followed by enrollment or join, because a new certificate is a new
