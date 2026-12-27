@@ -12,26 +12,41 @@ fn main() {
     use ikigai_ui_gpui::{descriptor_space, native::Screen, theme::Theme, worker::Worker};
     use std::sync::Arc;
 
+    // The ui-config options (ledger #5204), parsed, listed and refused as the HTML demo does
+    // them (`ikigai_ui_demo::command_from_args`): `--config-file`, `--config-default`,
+    // `--config-switch`, `--config-list`, and `--config NAME` (or `=NAME`), which opens this
+    // run's windows in that config (its entry screen, `home`, first).
+    const WHO: &str = "ikigai-ui-demo-native";
+    let command = ikigai_ui_demo::command_from_args(std::env::args().skip(1)).unwrap_or_else(|e| {
+        eprintln!("{WHO}: {e}");
+        std::process::exit(2)
+    });
+    if command.help {
+        print!(
+            "Usage: ikigai-ui-demo-native [ADDR [THEME [SCREEN...]]] [--size=WxH] [OPTIONS]\n\n\
+             Open the demo's windows, and its HTML door on ADDR (default 127.0.0.1:8080).\n\
+             THEME is one of the HTML chooser's themes (default auto); SCREEN names a window.\n\n\
+             {}  --size=WxH                every window's size in points\n  \
+             --help                    print this text and exit\n",
+            ikigai_ui_demo::CONFIG_OPTIONS
+        );
+        return;
+    }
+    let host = command.host().unwrap_or_else(|e| {
+        eprintln!("{WHO}: {e}");
+        std::process::exit(2)
+    });
+    if command.list {
+        std::process::exit(futures::executor::block_on(ikigai_ui_demo::run_list(
+            WHO, &host,
+        )));
+    }
+    // A window platform is needed from here on, not for `--help` or `--config-list`.
     ikigai_ui_gpui::native::require_window_platform(
         "cargo run -p ikigai-ui-gpui --features wayland,x11 --bin ikigai-ui-demo-native",
     );
-    // The ui-config flags (ledger #5204): `--config-default`, `--config-switch` and
-    // `--config-file`, as the HTML demo takes them, and `--config=NAME`, which opens this
-    // window set in that config (its entry screen, `home`, first).
-    let (policy, args) =
-        ikigai_ui_demo::policy_from_args(std::env::args().skip(1)).unwrap_or_else(|e| {
-            eprintln!("{e}");
-            std::process::exit(2)
-        });
-    let mut args = args;
-    let chosen = args
-        .iter()
-        .position(|a| a.starts_with("--config="))
-        .map(|at| args.remove(at)["--config=".len()..].to_string());
-    let host = ikigai_ui_demo::Host::new(policy).unwrap_or_else(|e| {
-        eprintln!("{}", e.0);
-        std::process::exit(2)
-    });
+    let chosen = command.select.clone();
+    let mut args = command.rest;
     let store = ikigai_ui_demo::Store::default();
     let root = Arc::new(Fallback::new(vec![
         Arc::new(descriptor_space()),
@@ -39,7 +54,7 @@ fn main() {
     ]));
     let kernel = Arc::new(ikigai_ui_demo::kernel(root));
     let web_kernel = kernel.clone();
-    let web_policy = host.configs.policy().clone();
+    let web_door = ikigai_ui_demo::door_for(&host);
     // `--size=WxH` (logical points, anywhere in the arguments) sets every window's size; the
     // screenshot script uses it so a capture is the same shape on every machine.
     let mut window_size = (820.0_f32, 760.0_f32);
@@ -80,15 +95,14 @@ fn main() {
             screens.insert(0, "home".into());
         }
     }
-    // The choice is a request's explicit value in an UNNAMED space, never in a space's name;
-    // one the host does not offer (switching off, or not shipped) stops the window at start.
-    let scope = match &chosen {
-        Some(config) => host.configs.request_scope(config).unwrap_or_else(|e| {
-            eprintln!("--config: {}", e.0);
-            std::process::exit(2)
-        }),
-        None => Scope::empty(),
-    };
+    // The selection is the host's value of `config` for this run (`Configs::select`): no value
+    // in any space's name, nothing written, and a person's stored choice still beats it. A
+    // default or a selection that does not load through the kernel stops the run, in words.
+    if let Err(e) = futures::executor::block_on(host.configs.check(&kernel)) {
+        eprintln!("{WHO}: {}", e.0);
+        std::process::exit(2)
+    }
+    let scope = Scope::empty();
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -102,7 +116,7 @@ fn main() {
                         web_kernel,
                         ikigai_ui_demo::cap(),
                         listener,
-                        ikigai_ui_demo::door_with(&web_policy),
+                        web_door,
                     )
                     .await
                     {

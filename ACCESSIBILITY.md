@@ -340,6 +340,24 @@ byte what it was (`demo/tests/switch_off.rs`). With switching on, this repositor
   (one task per screen, plain words, its own `step` element: the step counter) and `focus`
   (only the message form), each built from the core kinds the criteria below cover.
 
+- **The command-line list and refusals** (`--config-list`, `--config NAME`, on both demo hosts,
+  `ikigai_ui_demo::list_text` and `config::Configs::unavailable`): terminal text in plain words,
+  with no color, no escape sequences and no table drawing, so each line reads alone, line by
+  line, in a terminal's screen reader or braille display. The list is one config per line,
+  `name: Label. Summary.`, the default marked by the word "default" in parentheses after its
+  name; with switching off, a last line says so in a sentence. A config that does not load is
+  one sentence on stderr naming it and its reason. A refused selection is one sentence on
+  stderr that names the config and lists the ones that are available (or says switching is
+  off and names the default), and the exit status is 2. One line of each kind:
+
+  ```text
+  default (default): Default. Today's screens.
+  compact: Compact. The same tasks with less on each screen.
+  ikigai-ui demo: the ui-config `compact` does not load, so it is not listed: …
+  Switching is off (ui.config.switch = "off"): this host opens only `default`.
+  ikigai-ui demo: --config: the ui-config `sepia` is not one this host offers; the ones it offers are: default, compact, simplified, focus
+  ```
+
 | Check | Result | Evidence |
 |---|---|---|
 | The chooser has a label ("Layout"), on the preferences screen's one form | Pass | `demo/tests/configs.rs` (`switching_through_the_door_changes_the_entry_page`: `>Layout<`, one `data-ui-form`); `axe/layout.spec.mjs` finds it by its label |
@@ -354,6 +372,8 @@ byte what it was (`demo/tests/switch_off.rs`). With switching on, this repositor
 | `switch = "off"` leaves every demo page unchanged | Pass | `demo/tests/switch_off.rs`, snapshots written from main d6a12e5 |
 | The fallback sentence is shown when a stored choice no longer loads | Pass | `tests/config.rs` (`a_stored_choice_no_longer_shipped_falls_back_with_the_note`, `a_broken_chosen_file_falls_back_for_settings_and_screens_alike`) |
 | Screen reader (HEAR) on the chooser, the fallback sentence, `simplified` and `focus`, HTML face | Blocked | Nobody has run a screen reader on them. The informational `voiceover` job covers the gallery only |
+| The command-line list and refusals are plain text: no color, no escape sequences, no table drawing, one sentence or entry per line | Pass | `demo/tests/config_cli.rs` asserts the exact bytes of the list (four configs, switching off) and of each refusal, from the built HTML demo as a child process |
+| The command-line list and refusals in a terminal screen reader | Blocked | Nobody has run one over them |
 | Screen reader on the native face, every config | Blocked | GPUI 0.2.2 exposes no accessibility tree; every gpui HEAR check is blocked by the toolkit |
 | The native face draws each config in a window (visual, keyboard) | Blocked | No window opened for this review. The snapshot each window loads is checked headless: `gpui/tests/worker.rs` (`the_native_demo_opens_each_of_the_four_configs`) |
 

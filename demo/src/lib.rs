@@ -169,6 +169,17 @@ impl Host {
             configs,
         })
     }
+
+    /// This host with config `name` selected for one run ([`ikigai_ui::config::Configs::select`]):
+    /// pages open in it, nothing is written, the configured default is unchanged and a person may
+    /// still choose another. Refused in words when `name` is not available here.
+    pub fn select(&self, name: &str) -> Result<Self, ikigai_ui::ConfigError> {
+        let configs = self.configs.select(name)?;
+        Ok(Host {
+            preferences: ikigai_ui::preference::Preferences::new().offering(configs.clone()),
+            configs,
+        })
+    }
 }
 
 impl Default for Host {
@@ -1315,14 +1326,30 @@ pub fn door() -> EdgeConfig {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+/// [`door_with`] for `host`: the root shows the entry page also when a config other than the
+/// default is selected for the run (`--config NAME`), so the run opens in that config.
+pub fn door_for(host: &Host) -> EdgeConfig {
+    let policy = host.configs.policy();
+    match host.configs.selected() {
+        Some(c) if c != policy.default => door_with_root(HOME_PAGE.0),
+        _ => door_with(policy),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 /// [`door`] under a ui-config `policy` (ledger #5204): the root shows the entry page
 /// ([`HOME_PAGE`]) unless the policy is the default one, where it is the gallery as before.
 pub fn door_with(policy: &ikigai_ui::config::Policy) -> EdgeConfig {
-    let root = if *policy == ikigai_ui::config::Policy::default() {
+    door_with_root(if *policy == ikigai_ui::config::Policy::default() {
         "gallery"
     } else {
         HOME_PAGE.0
-    };
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// The door's routes with `/` on the page `root`.
+fn door_with_root(root: &str) -> EdgeConfig {
     EdgeConfig {
         routes: RouteTable::new(vec![
             route("/", &format!("{BASE}page:{root}")),
@@ -1384,42 +1411,99 @@ pub async fn serve_with(
         .check(&kernel)
         .await
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.0))?;
-    let door = door_with(host.configs.policy());
+    let door = door_for(&host);
     ikigai_web::serve_with_listener(Arc::new(kernel), cap(), listener, door).await
 }
 
-/// The host's ui-config policy from its command line (ledger #5204): `--config-file PATH` (the
-/// host's configuration, `[ui.config]` with `default` and `switch`), then `--config-default
-/// NAME` and `--config-switch off|shipped`, each over the file. Returns the policy and the
-/// arguments that are not these flags, in order.
-pub fn policy_from_args(
-    args: impl IntoIterator<Item = String>,
-) -> Result<(ikigai_ui::config::Policy, Vec<String>), String> {
-    let mut policy = ikigai_ui::config::Policy::default();
-    let mut rest = Vec::new();
+/// The five ui-config options both demo hosts take (ledger #5204), as their `--help` says them.
+/// One text, so the HTML demo and the native one never say them differently.
+pub const CONFIG_OPTIONS: &str = "\
+ui-config options:
+  --config-file PATH        read the host's configuration (a TOML file with ui.config.default
+                            and ui.config.switch)
+  --config-default NAME     the config a run opens in when a person has chosen none
+                            (ui.config.default)
+  --config-switch off|shipped
+                            whether a person may choose another config (ui.config.switch)
+  --config-list             print the configs that can be chosen here, one per line, and exit
+  --config NAME, --config=NAME
+                            open this run in config NAME; nothing is written and the
+                            configured default does not change
+";
+
+/// A demo host's command line (ledger #5204): its ui-config policy, a config selected for this
+/// run, whether to list the configs or print help, and every other argument, in order.
+#[derive(Debug, Clone, Default)]
+pub struct Command {
+    /// `--config-file`, then `--config-default` and `--config-switch` over it.
+    pub policy: ikigai_ui::config::Policy,
+    /// `--config NAME` or `--config=NAME`: the config this run opens in.
+    pub select: Option<String>,
+    /// `--config-list`: list the configs and exit.
+    pub list: bool,
+    /// `--help` or `-h`.
+    pub help: bool,
+    /// The arguments that are none of these, in order.
+    pub rest: Vec<String>,
+}
+
+impl Command {
+    /// The host this command line asks for: [`Host::new`] under its policy, with its selection
+    /// ([`Host::select`]). Refused in words: a policy whose default is not shipped, a selection
+    /// that is not available here (the sentence lists the ones that are).
+    pub fn host(&self) -> Result<Host, String> {
+        let host = Host::new(self.policy.clone()).map_err(|e| e.0)?;
+        match &self.select {
+            Some(name) => host.select(name).map_err(|e| format!("--config: {}", e.0)),
+            None => Ok(host),
+        }
+    }
+}
+
+/// Read a demo host's command line (ledger #5204). `--config-file PATH` (the host's
+/// configuration, `[ui.config]` with `default` and `switch`), then `--config-default NAME` and
+/// `--config-switch off|shipped`, each over the file; `--config NAME` (or `=NAME`), `--config-list`
+/// and `--help`. Every option with a value takes it as the next argument or after `=`.
+pub fn command_from_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
+    let mut command = Command::default();
     let mut flags: Vec<(String, String)> = Vec::new();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let (flag, inline) = match arg.split_once('=') {
-            Some((f, v)) if f.starts_with("--config-") => (f.to_string(), Some(v.to_string())),
+            Some((f, v)) if f.starts_with("--config") => (f.to_string(), Some(v.to_string())),
             _ => (arg.clone(), None),
         };
-        if !matches!(
-            flag.as_str(),
-            "--config-file" | "--config-default" | "--config-switch"
-        ) {
-            rest.push(arg);
-            continue;
+        match flag.as_str() {
+            "--help" | "-h" if inline.is_none() => command.help = true,
+            "--config-list" => {
+                if inline.is_some() {
+                    return Err("--config-list takes no value".into());
+                }
+                command.list = true
+            }
+            "--config-file" | "--config-default" | "--config-switch" | "--config" => {
+                let value = match inline {
+                    Some(v) => v,
+                    None => args.next().ok_or_else(|| format!("{flag} needs a value"))?,
+                };
+                if value.is_empty() {
+                    return Err(format!("{flag} needs a value"));
+                }
+                if flag == "--config" {
+                    if command.select.is_some() {
+                        return Err("--config is given twice: a run opens in one config".into());
+                    }
+                    command.select = Some(value);
+                } else {
+                    flags.push((flag, value));
+                }
+            }
+            _ => command.rest.push(arg),
         }
-        let value = match inline {
-            Some(v) => v,
-            None => args.next().ok_or_else(|| format!("{flag} needs a value"))?,
-        };
-        flags.push((flag, value));
     }
     if let Some((_, path)) = flags.iter().find(|(f, _)| f == "--config-file") {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-        policy =
+        command.policy =
             ikigai_ui::config::Policy::from_toml(&text).map_err(|e| format!("{path}: {}", e.0))?;
     }
     for (flag, value) in flags.iter().filter(|(f, _)| f != "--config-file") {
@@ -1427,7 +1511,108 @@ pub fn policy_from_args(
             "--config-default" => "ui.config.default",
             _ => "ui.config.switch",
         };
-        policy.set(key, value).map_err(|e| e.0)?;
+        command.policy.set(key, value).map_err(|e| e.0)?;
+    }
+    Ok(command)
+}
+
+/// The host's ui-config policy from its command line: [`command_from_args`]'s policy, and every
+/// argument that is not `--config-file`, `--config-default` or `--config-switch`, in order.
+pub fn policy_from_args(
+    args: impl IntoIterator<Item = String>,
+) -> Result<(ikigai_ui::config::Policy, Vec<String>), String> {
+    let mut policy = ikigai_ui::config::Policy::default();
+    let mut rest = Vec::new();
+    let mut own = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        let flag = arg.split_once('=').map_or(arg.as_str(), |(f, _)| f);
+        if matches!(
+            flag,
+            "--config-file" | "--config-default" | "--config-switch"
+        ) {
+            if !arg.contains('=') {
+                own.push(arg.clone());
+                if let Some(v) = args.next() {
+                    own.push(v);
+                }
+                continue;
+            }
+            own.push(arg);
+        } else {
+            rest.push(arg);
+        }
+    }
+    if !own.is_empty() {
+        policy = command_from_args(own)?.policy;
     }
     Ok((policy, rest))
+}
+
+/// The list's text (ledger #5204): one line per config, its name, label and summary, the
+/// default marked by the word "default"; with switching off, a last line that says so. Plain
+/// words, no color and no table drawing, so it reads line by line.
+pub fn list_text(
+    configs: &[ikigai_ui::config::Config],
+    policy: &ikigai_ui::config::Policy,
+) -> String {
+    let mut text = String::new();
+    for c in configs {
+        let mut line = c.name.clone();
+        if c.name == policy.default {
+            line.push_str(" (default)");
+        }
+        line.push_str(": ");
+        line.push_str(&c.label);
+        if !c.summary.is_empty() {
+            if !c.label.ends_with(['.', '!', '?']) {
+                line.push('.');
+            }
+            line.push(' ');
+            line.push_str(&c.summary);
+        }
+        text.push_str(&line);
+        text.push('\n');
+    }
+    if policy.switch != ikigai_ui::config::Switch::Shipped {
+        text.push_str(&format!(
+            "Switching is off (ui.config.switch = \"off\"): this host opens only `{}`.\n",
+            policy.default
+        ));
+    }
+    text
+}
+
+/// `--config-list` for `host`, read through `kernel` as a start reads the configs (a directory's
+/// file wins): the list's text for stdout, and one sentence for stderr per config that does not
+/// load, which is left out. Refused in words, as a start is, when the default does not load.
+pub async fn list(host: &Host, kernel: &Kernel) -> Result<(String, Vec<String>), String> {
+    let (loaded, broken) = host.configs.list(kernel).await.map_err(|e| e.0)?;
+    let warnings = broken
+        .into_iter()
+        .map(|(name, reason)| {
+            format!("the ui-config `{name}` does not load, so it is not listed: {reason}")
+        })
+        .collect();
+    Ok((list_text(&loaded, host.configs.policy()), warnings))
+}
+
+/// Run `--config-list` for `host` over its own kernel and store: print the list on stdout and
+/// each config that does not load on stderr, each line led by `who`; the process's exit code
+/// (0, or 2 when the default does not load). No server starts and no window opens.
+pub async fn run_list(who: &str, host: &Host) -> i32 {
+    let kernel = kernel(root_with(Store::default(), host));
+    match list(host, &kernel).await {
+        Ok((text, warnings)) => {
+            for w in warnings {
+                eprintln!("{who}: {w}");
+            }
+            print!("{text}");
+            0
+        }
+        Err(e) => {
+            eprintln!("{who}: {e}");
+            2
+        }
+    }
 }

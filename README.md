@@ -395,6 +395,42 @@ one ikigai-web door. It serves four pages in the shared shell:
     <img src="docs/screenshots/support-light.webp" width="480" alt="The support page: a table of each node kind against the gpui and html targets, html rendering every kind and gpui rendering some and falling back to text or a list for the rest; below it, the custom elements, expanded on both targets except the native disclosure and meter, and each target's capabilities.">
   </picture>
 
+### Choosing a ui-config from the command line (ledger #5204)
+
+Both demo hosts, the HTML one and the native one (`ikigai-ui-demo-native`), take the same five
+ui-config options, and `--help` names them: `--config-file PATH` (the host's TOML
+configuration, `[ui.config]` with `default` and `switch`), `--config-default NAME`,
+`--config-switch off|shipped`, `--config-list` and `--config NAME` (or `--config=NAME`).
+
+`--config-list` prints the configs that can be chosen here, one per line, and exits 0 without
+serving or opening a window. It reads the same file and flags a start would; a config whose
+file does not load is named on stderr with its reason and left out, and a default that does
+not load is refused as a start refuses it:
+
+```console
+$ cargo run -p ikigai-ui-demo -- --config-switch shipped --config-list
+default (default): Default. Today's screens.
+compact: Compact. The same tasks with less on each screen.
+simplified: Simplified. One task per screen, in plain words, with a step counter.
+focus: Focus. Only the current task: no counters or secondary panels.
+$ cargo run -p ikigai-ui-demo -- --config-list
+default (default): Default. Today's screens.
+Switching is off (ui.config.switch = "off"): this host opens only `default`.
+```
+
+`--config NAME` opens this run in a config for the run alone: nothing is written, the
+configured default does not change (the list still marks it), and a person may still choose
+another on the preferences screen, which wins over the selection. A name that is not available
+is refused at start, and the sentence lists the ones that are; with switching off, only the
+default may be named:
+
+```console
+$ cargo run -p ikigai-ui-demo -- --config-switch shipped --config simplified
+ikigai-ui demo on http://127.0.0.1:8080/ (the gallery, /page/elements, /page/contact, /page/support)
+$ cargo run -p ikigai-ui-demo -- --config-switch shipped --config sepia
+ikigai-ui demo: --config: the ui-config `sepia` is not one this host offers; the ones it offers are: default, compact, simplified, focus
+```
+
 ### The kernel debugger (ledger #4775)
 
 The front page's "Kernel debugger" link opens

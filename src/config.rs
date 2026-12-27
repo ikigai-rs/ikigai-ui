@@ -1106,6 +1106,9 @@ struct Inner {
     /// kernel ([`Configs::layer`], [`Configs::space`]), where a directory's file wins and its
     /// edit cuts what read it.
     compiled: BTreeMap<String, Config>,
+    /// The config an operator selected for this run alone ([`Configs::select`]): the host's
+    /// value of `config` in place of the default, written nowhere, the default unchanged.
+    selected: Option<String>,
 }
 
 /// A host's shipped configs and its policy. Cloning shares it.
@@ -1194,6 +1197,7 @@ impl Configs {
                 entry: entry.to_string(),
                 entry_host: entry_host.to_string(),
                 compiled,
+                selected: None,
             }),
         })
     }
@@ -1232,12 +1236,18 @@ impl Configs {
         self.inner.compiled.get(name).cloned()
     }
 
-    /// `stack` with the host's policy at [`Source::Host`]: `config` is the default, pinned when
-    /// switching is off (so the person's stored choice and a request's are ignored).
+    /// `stack` with the host's policy at [`Source::Host`]: `config` is the default (or the
+    /// config selected for this run, [`Configs::select`]), pinned when switching is off (so the
+    /// person's stored choice and a request's are ignored).
     pub fn host(&self, stack: Stack) -> Stack {
+        let host = self
+            .inner
+            .selected
+            .as_deref()
+            .unwrap_or(&self.inner.policy.default);
         let stack = stack
             .clone()
-            .set(Source::Host, setting::CONFIG, &self.inner.policy.default)
+            .set(Source::Host, setting::CONFIG, host)
             .unwrap_or(stack);
         if self.inner.policy.switch == Switch::Shipped {
             stack
@@ -1246,24 +1256,63 @@ impl Configs {
         }
     }
 
+    /// The refusal for an operator or a request naming config `name`, in words, when it is not
+    /// one a person may choose here; `None` when it is. The sentence lists the names that are.
+    pub fn unavailable(&self, name: &str) -> Option<ConfigError> {
+        if self.choosable().iter().any(|c| c == name) {
+            return None;
+        }
+        Some(ConfigError(match self.inner.policy.switch {
+            Switch::Shipped => format!(
+                "the ui-config `{name}` is not one this host offers; the ones it offers are: {}",
+                self.choosable().join(", ")
+            ),
+            _ => format!(
+                "the ui-config `{name}` cannot be chosen: switching is off \
+                 (ui.config.switch = \"off\"), so this host opens only `{}`",
+                self.inner.policy.default
+            ),
+        }))
+    }
+
+    /// These configs with `name` selected for this run alone: the host's value of `config`
+    /// (at [`Source::Host`]) is `name` in place of the default, so a page opens in it while a
+    /// person's own stored choice still wins over it. Nothing is written and the policy's
+    /// default is unchanged: the listing still marks it, and a choice that no longer loads
+    /// still falls back to it. Refused in words, as [`Configs::unavailable`] says, when `name`
+    /// is not a config a person may choose here (with switching off, anything but the default).
+    pub fn select(&self, name: &str) -> Result<Configs, ConfigError> {
+        if let Some(refusal) = self.unavailable(name) {
+            return Err(refusal);
+        }
+        let i = &self.inner;
+        Ok(Configs {
+            inner: Arc::new(Inner {
+                policy: i.policy.clone(),
+                shipped: i.shipped.clone(),
+                replaceable: i.replaceable.clone(),
+                entry: i.entry.clone(),
+                entry_host: i.entry_host.clone(),
+                compiled: i.compiled.clone(),
+                selected: Some(name.to_string()),
+            }),
+        })
+    }
+
+    /// The config selected for this run ([`Configs::select`]), if any.
+    pub fn selected(&self) -> Option<&str> {
+        self.inner.selected.as_deref()
+    }
+
     /// A scope that asks for config `name` as a request's explicit value: an UNNAMED space
     /// ([`setting::request_space`]) a host injects ahead of its named setting space, so the value
-    /// is in no space's name and is never served to a request without it. For an operator's
-    /// start-up choice (the native demo's `--config=NAME`): refused in words when `name` is not
-    /// a config a person may choose here, as switching off allows only the default.
+    /// is in no space's name and is never served to a request without it. Refused in words, as
+    /// [`Configs::unavailable`] says, when `name` is not a config a person may choose here. An
+    /// operator's choice for a whole run is [`Configs::select`] instead, which a person's
+    /// stored choice still beats.
     pub fn request_scope(&self, name: &str) -> Result<ikigai_core::Scope, ConfigError> {
-        if !self.choosable().iter().any(|c| c == name) {
-            return Err(ConfigError(match self.inner.policy.switch {
-                Switch::Shipped => format!(
-                    "the ui-config `{name}` is not one this host ships (it ships: {})",
-                    self.names().join(", ")
-                ),
-                _ => format!(
-                    "the ui-config `{name}` cannot be chosen: switching is off \
-                     (ui.config.switch = \"off\"), so this host opens only `{}`",
-                    self.inner.policy.default
-                ),
-            }));
+        if let Some(refusal) = self.unavailable(name) {
+            return Err(refusal);
         }
         let space = setting::request_space(&self.host(Stack::new()), &[(setting::CONFIG, name)])?;
         Ok(ikigai_core::Scope::empty().with(Arc::new(space)))
@@ -1293,9 +1342,14 @@ impl Configs {
         }
         let fell_back = chosen != default && active.is_none();
         let stack = if fell_back {
-            stack
+            let stack = stack
                 .unset(Source::Preference, setting::CONFIG)
-                .unset(Source::Request, setting::CONFIG)
+                .unset(Source::Request, setting::CONFIG);
+            // A run's selection that no longer loads falls back to the default too.
+            stack
+                .clone()
+                .set(Source::Host, setting::CONFIG, &default)
+                .unwrap_or(stack)
         } else {
             stack
         };
@@ -1313,27 +1367,60 @@ impl Configs {
 
     /// Read the default config through `kernel` (a directory's file wins over the compiled-in
     /// one), parse and validate it: an operator-named default that does not load stops the host
-    /// at start, the reason in words.
+    /// at start, the reason in words. A config selected for the run ([`Configs::select`]) is
+    /// read the same way and refused the same way.
     pub async fn check(&self, kernel: &Kernel) -> Result<(), ConfigError> {
         let name = self.inner.policy.default.clone();
-        let iri = Iri::parse(format!("{PREFIX}{name}{SOURCE_SUFFIX}"))
-            .map_err(|e| ConfigError(e.to_string()))?;
+        self.load(kernel, &name).await.map_err(|e| {
+            ConfigError(format!("the default ui-config `{name}` does not load: {e}"))
+        })?;
+        if let Some(name) = self.inner.selected.clone() {
+            self.load(kernel, &name).await.map_err(|e| {
+                ConfigError(format!(
+                    "the selected ui-config `{name}` does not load: {e}"
+                ))
+            })?;
+        }
+        Ok(())
+    }
+
+    /// The configs a person may choose here that load, read through `kernel` as a start reads
+    /// them ([`Configs::check`] first, so a default that does not load is refused as a start
+    /// refuses it), in the listing's order; and each one that does not load, by name, with its
+    /// reason in words. An operator's listing (the demo hosts' `--config-list`).
+    pub async fn list(
+        &self,
+        kernel: &Kernel,
+    ) -> Result<(Vec<Config>, Vec<(String, String)>), ConfigError> {
+        let default = self.inner.policy.default.clone();
+        self.load(kernel, &default).await.map_err(|e| {
+            ConfigError(format!(
+                "the default ui-config `{default}` does not load: {e}"
+            ))
+        })?;
+        let (mut loaded, mut broken) = (Vec::new(), Vec::new());
+        for name in self.choosable() {
+            match self.load(kernel, &name).await {
+                Ok(c) => loaded.push(c),
+                Err(reason) => broken.push((name, reason)),
+            }
+        }
+        Ok((loaded, broken))
+    }
+
+    /// Config `name` read through `kernel` from its source under the root capability, or why
+    /// it does not load, in words.
+    async fn load(&self, kernel: &Kernel, name: &str) -> Result<Config, String> {
+        let iri =
+            Iri::parse(format!("{PREFIX}{name}{SOURCE_SUFFIX}")).map_err(|e| e.to_string())?;
         let source = kernel
             .issue(
                 Request::new(Verb::Source, iri),
                 &ikigai_core::Capability::root(),
             )
             .await
-            .map_err(|e| {
-                ConfigError(format!("the default ui-config `{name}` does not load: {e}"))
-            })?;
-        self.read(&name, &source).map_err(|e| {
-            ConfigError(format!(
-                "the default ui-config `{name}` does not load: {}",
-                words_of(&e)
-            ))
-        })?;
-        Ok(())
+            .map_err(|e| e.to_string())?;
+        self.read(name, &source).map_err(|e| words_of(&e))
     }
 
     /// Parse and validate config `name` from its source's answer, with the host's checks
