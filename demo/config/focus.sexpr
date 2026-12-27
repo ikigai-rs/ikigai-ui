@@ -1,0 +1,10 @@
+; The focus ui-config (the same config as focus.outline).
+(config :name "focus" :label "Focus" :summary "Only the current task: no counters or secondary panels."
+  (setting :name "motion" :value "reduce")
+  (replace :screen "contact")
+  (screen :name "home"
+    (group :label "Write to us"
+      (urn:iki:ui:form:resource:urn:iki:uidemo:contact)))
+  (screen :name "contact"
+    (group :label "Write to us"
+      (urn:iki:ui:form:resource:urn:iki:uidemo:contact))))

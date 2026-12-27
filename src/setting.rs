@@ -33,8 +33,8 @@
 use std::sync::Arc;
 
 use ikigai_core::{
-    ArgSpec, Description, EndpointSpace, Error, Exact, FnEndpoint, Invocation, Iri, ReprType,
-    Representation, Request, Scope, Verb,
+    ArgSpec, AsyncFnEndpoint, Description, EndpointSpace, Error, Exact, FnEndpoint, Invocation,
+    InvokeFuture, Iri, ReprType, Representation, Request, Scope, Verb,
 };
 
 /// A setting's name is this plus `{name}`.
@@ -62,6 +62,13 @@ pub const ACCESS: &[(&str, &str, &[&str])] = &[
     ("spacing", "normal", &["normal", "wide"]),
     ("target-size", "standard", &["standard", "large"]),
 ];
+/// The active ui-config ([`crate::config`], ledger #5204): `urn:iki:ui:setting:name:config`,
+/// read through the stack like any setting. Its library default is [`CONFIG_DEFAULT`]; a host
+/// names its own default at [`Source::Host`] and pins it when switching is off. Not an
+/// accessibility setting.
+pub const CONFIG: &str = "config";
+/// The library's default ui-config.
+pub const CONFIG_DEFAULT: &str = "default";
 /// The stack's sources, in order, nearest last ([`Stack`]).
 pub const SOURCES: &[Source] = &[
     Source::Library,
@@ -82,9 +89,12 @@ pub fn is_accessibility(name: &str) -> bool {
     name == "theme" || ACCESS.iter().any(|(n, _, _)| *n == name)
 }
 
-/// Every setting name: [`NAMES`], then [`ACCESS`]'s.
+/// Every setting name: [`NAMES`], then [`ACCESS`]'s, then [`CONFIG`].
 pub fn all_names() -> impl Iterator<Item = &'static str> {
-    NAMES.into_iter().chain(ACCESS.iter().map(|(n, _, _)| *n))
+    NAMES
+        .into_iter()
+        .chain(ACCESS.iter().map(|(n, _, _)| *n))
+        .chain([CONFIG])
 }
 
 /// Whether `name` is a setting.
@@ -98,6 +108,7 @@ pub fn default_of(name: &str) -> Option<&'static str> {
         .iter()
         .map(|(n, v)| (*n, *v))
         .chain(ACCESS.iter().map(|(n, v, _)| (*n, *v)))
+        .chain([(CONFIG, CONFIG_DEFAULT)])
         .find(|(n, _)| *n == name)
         .map(|(_, v)| v)
 }
@@ -211,7 +222,7 @@ pub(crate) fn default_endpoint() -> FnEndpoint {
             .title("A UI setting's default")
             .summary(
                 "A setting a screen runs under (target, theme, locale, density, viewer, motion, \
-                 text-scale, spacing, target-size), its default as text. A host's \
+                 text-scale, spacing, target-size, config), its default as text. A host's \
                  screen space, injected ahead of the root, answers the names it binds instead.",
             )
             .verb(Verb::Source)
@@ -239,9 +250,9 @@ pub enum Source {
     Library,
     /// The host's configuration.
     Host,
-    /// The active ui-config's defaults. Empty until the ui-config resource exists: the place is
-    /// kept so it lands between the host and the person. Not the operator's configuration:
-    /// that is [`Source::Host`].
+    /// The active ui-config's setting defaults (ledger #5204,
+    /// [`crate::config::Configs::layer`]): after the host's configuration, before the person's
+    /// preference. Not the operator's configuration: that is [`Source::Host`].
     UiConfig,
     /// The person's own preference (a pair in `urn:iki:ui:preference:person:{p}`), or the
     /// value of the profile they chose, which a preference for one setting beats.
@@ -349,6 +360,15 @@ impl Stack {
         Ok(self)
     }
 
+    /// Remove what `source` says of `name`, if anything: a host drops a person's stored choice
+    /// of ui-config that no longer loads ([`crate::config::Configs::layer`]).
+    pub fn unset(mut self, source: Source, name: &str) -> Self {
+        if let Some(layer) = self.layers.get_mut(&source) {
+            layer.remove(name);
+        }
+        self
+    }
+
     /// Set each `(name, value)` of `settings` at `source` ([`Stack::set`]).
     pub fn set_all(
         self,
@@ -431,7 +451,12 @@ impl Stack {
         stack_space(
             id,
             self,
-            Arc::new(move |_: &Invocation<'_>, name: &str| me.resolve(name)),
+            Arc::new(
+                move |_: &Invocation<'_>, name: &'static str| -> AnswerFuture<'_> {
+                    let answer = me.resolve(name);
+                    Box::pin(async move { answer })
+                },
+            ),
         )
     }
 
@@ -515,8 +540,15 @@ pub fn request_space(
     Ok(space)
 }
 
-/// How a stack space answers setting `name` for one invocation.
-pub(crate) type Answer = Arc<dyn Fn(&Invocation<'_>, &str) -> Option<Resolved> + Send + Sync>;
+/// What an [`Answer`] gives: setting `name`'s resolution, once it has read what it reads.
+pub(crate) type AnswerFuture<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Option<Resolved>> + Send + 'a>>;
+
+/// How a stack space answers setting `name` for one invocation. Async, so an answer may read
+/// through the kernel (a ui-config's source, [`crate::config::Configs::layer`]) and the kernel
+/// records what it read as the answer's dependency.
+pub(crate) type Answer =
+    Arc<dyn for<'a, 'b> Fn(&'a Invocation<'b>, &'static str) -> AnswerFuture<'a> + Send + Sync>;
 
 /// A space named `id` binding every setting to `answer`, which runs when the setting is asked
 /// (so it may read live state and hang its answer from it). `stack` says which are pinned.
@@ -537,7 +569,7 @@ pub(crate) fn stack_space(
     Ok(space.named(name))
 }
 
-fn stacked(name: &'static str, pin: Option<Source>, answer: Answer) -> FnEndpoint {
+fn stacked(name: &'static str, pin: Option<Source>, answer: Answer) -> AsyncFnEndpoint {
     // Meta states what the host fixed (a pin and its source), never a person's value, nor
     // whether the person stated one: it is the same for every person.
     let summary = match pin {
@@ -559,12 +591,19 @@ fn stacked(name: &'static str, pin: Option<Source>, answer: Answer) -> FnEndpoin
     } else {
         "A UI setting"
     };
-    FnEndpoint::new("ui-setting-stack", move |inv: &Invocation<'_>| {
-        let value = answer(inv, name)
-            .ok_or_else(|| Error::NotFound(format!("{PREFIX}{name}")))?
-            .value;
-        Ok(Representation::new(ReprType::new(MEDIA_TYPE), value.into_bytes()).cacheable())
-    })
+    AsyncFnEndpoint::new(
+        "ui-setting-stack",
+        move |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+            let answer = answer.clone();
+            Box::pin(async move {
+                let value = answer(inv, name)
+                    .await
+                    .ok_or_else(|| Error::NotFound(format!("{PREFIX}{name}")))?
+                    .value;
+                Ok(Representation::new(ReprType::new(MEDIA_TYPE), value.into_bytes()).cacheable())
+            })
+        },
+    )
     .with_description(
         Description::new("ui-setting-stack")
             .title(title)

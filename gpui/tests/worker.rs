@@ -355,3 +355,41 @@ fn with_the_scene_feature_the_descriptor_claims_scene_and_keeps_its_replacement(
         "replacement":{"kind":"raw","properties":{"content":"<script>run()</script>"}}});
     assert!(Snapshot::from_face(&serde_json::to_vec(&raw).unwrap()).is_err());
 }
+
+/// The native demo opens each of the four ui-configs (ledger #5204): the entry screen `home`
+/// through the GPUI face, each config selected as the native binary's `--config NAME` selects
+/// it: `Host::select` (the host's value of `config` for the run, nothing written), a kernel
+/// over that host, and an empty scope.
+#[test]
+fn the_native_demo_opens_each_of_the_four_configs() {
+    let host = ikigai_ui_demo::Host::new(
+        ikigai_ui::config::Policy::new("default", ikigai_ui::config::Switch::Shipped).unwrap(),
+    )
+    .unwrap();
+    let mut labels = Vec::new();
+    for config in ["default", "compact", "simplified", "focus"] {
+        let host = host
+            .select(config)
+            .unwrap_or_else(|e| panic!("{config}: {}", e.0));
+        let root = Arc::new(Fallback::new(vec![
+            Arc::new(descriptor_space()),
+            ikigai_ui_demo::root_with(Default::default(), &host),
+        ]));
+        let kernel = Arc::new(ikigai_ui_demo::kernel(root));
+        futures::executor::block_on(host.configs.check(&kernel))
+            .unwrap_or_else(|e| panic!("{config}: {}", e.0));
+        let worker = Worker::new(
+            kernel,
+            Capability::scoped([ikigai_ui_demo::CONTACT_WRITE]),
+            Scope::empty(),
+        );
+        let snapshot = wait(&worker.load("home")).unwrap_or_else(|e| panic!("{config}: {e}"));
+        let root = snapshot.root();
+        let label = match root.properties.get("label") {
+            Some(model::Value::Text(t)) => t.clone(),
+            _ => String::new(),
+        };
+        labels.push(label);
+    }
+    assert_eq!(labels, ["Gallery", "Tasks", "Start here", "Write to us"]);
+}

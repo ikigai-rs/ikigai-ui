@@ -1,0 +1,14 @@
+# The compact ui-config: the same tasks with less on each screen. Its contact screen drops the
+# inbox panel; its entry is the list of tasks.
+config name=compact label="Compact" summary="The same tasks with less on each screen."
+  setting name=density value="compact"
+  replace screen=contact
+  screen name=home
+    group label="Tasks"
+      nav label="Tasks"
+        link label="Write to us" href="/page/contact"
+        link label="Lenses" href="/page/lenses"
+        link label="Preferences" href="/page/preferences"
+  screen name=contact
+    group label="Contact"
+      urn:iki:ui:form:resource:urn:iki:uidemo:contact

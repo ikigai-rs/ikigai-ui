@@ -989,3 +989,51 @@ async fn a_preferences_post_without_script_goes_back_to_the_page() {
     assert!(page.contains("value=\"reduce\" selected"), "{page}");
     assert!(page.contains("value=\"150\" selected"), "{page}");
 }
+
+/// The layout choice without script (ledger #5204): on a host with ui-config switching on, a
+/// no-script POST of `config=…` with the form's other pairs answers 303 back to the
+/// preferences page, and the pair is stored: the page shows it chosen, and the entry page
+/// follows it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_layout_post_without_script_goes_back_and_stores_the_pair() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let host = ikigai_ui_demo::Host::new(
+        ikigai_ui::config::Policy::new("default", ikigai_ui::config::Switch::Shipped).unwrap(),
+    )
+    .unwrap();
+    let prefs = host.preferences.clone();
+    tokio::spawn(ikigai_ui_demo::serve_with(listener, Store::default(), host));
+    // Wait for the door: `serve_with` checks the default config before it listens.
+    let before = call(addr, "GET", "/page/preferences", "").await;
+    assert!(before.contains(">Layout<"), "the Layout control: {before}");
+    let body = "motion=&text-scale=&spacing=&target-size=&theme=&profile=&config=focus";
+    let request = format!(
+        "POST /preference HTTP/1.1\r\nHost: {addr}\r\n\
+         Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).await.unwrap();
+    assert!(answer.starts_with("HTTP/1.1 303"), "{answer}");
+    let location = answer
+        .lines()
+        .find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.eq_ignore_ascii_case("location")
+                .then(|| v.trim().to_string())
+        })
+        .unwrap_or_else(|| panic!("no Location: {answer}"));
+    assert!(location.ends_with("/page/preferences"), "{location}");
+    // Stored: the one pair, in the demo person's one preferences resource.
+    let stored = prefs.of(ikigai_ui_demo::PERSON);
+    assert_eq!(
+        stored.iter().collect::<Vec<_>>(),
+        [(&"config".to_string(), &"focus".to_string())]
+    );
+    let page = call(addr, "GET", "/page/preferences", "").await;
+    assert!(page.contains("value=\"focus\" selected"), "{page}");
+}

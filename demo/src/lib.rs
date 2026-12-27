@@ -36,6 +36,18 @@ use ikigai_fn::html::{form_pairs, html_text};
 #[cfg(not(target_arch = "wasm32"))]
 use ikigai_web::{fixed_cap, CapFn, EdgeConfig, Route, RouteTable};
 
+macro_rules! config_artifact {
+    ($name:literal) => {
+        ikigai_ui::Artifact {
+            iri: concat!("urn:iki:ui:config:name:", $name, ":source"),
+            id: concat!("uidemo-config-", $name),
+            file: concat!("config/", $name, ".outline"),
+            media_type: ikigai_ui::config::OUTLINE,
+            bytes: include_bytes!(concat!("../config/", $name, ".outline")),
+        }
+    };
+}
+
 /// The contact resource: its Sink takes a message.
 pub const CONTACT: &str = "urn:iki:uidemo:contact";
 /// Every stored submission.
@@ -45,7 +57,7 @@ pub const SUBMISSION_ID: &str = "urn:iki:uidemo:submission:id:";
 /// What a write to [`CONTACT`] requires; the door grants it.
 pub const CONTACT_WRITE: &str = "urn:cap:uidemo:contact:write";
 /// What reading the submissions requires; the door does NOT grant it (who wrote what is not
-/// public, and sign-in comes later, #2169).
+/// public, and sign-in comes later, ledger #2169).
 pub const SUBMISSION_READ: &str = "urn:cap:uidemo:submission:read";
 /// The latest submission's sender, as a UI node: read only under [`SUBMISSION_READ`].
 pub const INBOX: &str = "urn:iki:uidemo:inbox";
@@ -64,7 +76,7 @@ pub const PAGES: [(&str, &str); 5] = [
     ("support", "Support"),
 ];
 /// The demo's one workspace (ledger #3967): one fixed person, as there is no sign-in yet
-/// (#2169). Its atom ([`WORKSPACE_ATOM`]) tiles the example lenses over the contact graph.
+/// (ledger #2169). Its atom ([`WORKSPACE_ATOM`]) tiles the example lenses over the contact graph.
 pub const WORKSPACE: &str = "urn:iki:ui:workspace:person:urn:person:demo:name:contacts";
 /// The workspace atom: the contact list beside a tab list of the dashboard and the table, each
 /// pane following `graph`.
@@ -105,6 +117,77 @@ pub const PREFERENCES_PAGE: (&str, &str) = ("preferences", "Preferences");
 pub const PREFERENCE_PATH: &str = "/preference";
 /// The demo person's preferences screen.
 pub const PREFERENCES_SCREEN: &str = "urn:iki:ui:screen:name:preferences";
+/// The entry page (ledger #5204): the active ui-config's entry screen, `urn:iki:ui:screen:name:home`.
+/// The door's root shows it when the host's ui-config policy is not the default one; with the
+/// default policy (switching off, the `default` config) the root is the gallery, as before.
+pub const HOME_PAGE: (&str, &str) = ("home", "Home");
+/// The host's entry screen, which shows the active config's `home`, else the gallery.
+pub const ENTRY_SCREEN: &str = "home";
+/// The host screens a ui-config may replace.
+pub const REPLACEABLE: [&str; 1] = ["contact"];
+/// The demo's four ui-configs, each an outline compiled in, or `config/{c}.outline` under
+/// [`DIR`], which wins. Each has an s-expression twin under `demo/config/` that a test holds
+/// equal to it.
+pub const CONFIGS: [ikigai_ui::Artifact; 4] = [
+    config_artifact!("default"),
+    config_artifact!("compact"),
+    config_artifact!("simplified"),
+    config_artifact!("focus"),
+];
+/// The s-expression form of each of [`CONFIGS`], by name.
+pub const CONFIG_SEXPRS: [(&str, &str); 4] = [
+    ("default", include_str!("../config/default.sexpr")),
+    ("compact", include_str!("../config/compact.sexpr")),
+    ("simplified", include_str!("../config/simplified.sexpr")),
+    ("focus", include_str!("../config/focus.sexpr")),
+];
+
+/// The demo's ui-configs under `policy` (ledger #5204), refused in words when the policy's
+/// default is not one of them or does not load.
+pub fn configs(
+    policy: ikigai_ui::config::Policy,
+) -> Result<ikigai_ui::config::Configs, ikigai_ui::ConfigError> {
+    ikigai_ui::config::Configs::new(&CONFIGS, &REPLACEABLE, ENTRY_SCREEN, "gallery", policy)
+}
+
+/// What one demo host holds beside its store: its ui-configs and policy, and every person's
+/// preferences, offered those configs.
+#[derive(Debug, Clone)]
+pub struct Host {
+    /// The ui-configs and the policy.
+    pub configs: ikigai_ui::config::Configs,
+    /// The preferences, offering the configs a person may choose.
+    pub preferences: ikigai_ui::preference::Preferences,
+}
+
+impl Host {
+    /// A host under `policy`.
+    pub fn new(policy: ikigai_ui::config::Policy) -> Result<Self, ikigai_ui::ConfigError> {
+        let configs = configs(policy)?;
+        Ok(Host {
+            preferences: ikigai_ui::preference::Preferences::new().offering(configs.clone()),
+            configs,
+        })
+    }
+
+    /// This host with config `name` selected for one run ([`ikigai_ui::config::Configs::select`]):
+    /// pages open in it, nothing is written, the configured default is unchanged and a person may
+    /// still choose another. Refused in words when `name` is not available here.
+    pub fn select(&self, name: &str) -> Result<Self, ikigai_ui::ConfigError> {
+        let configs = self.configs.select(name)?;
+        Ok(Host {
+            preferences: ikigai_ui::preference::Preferences::new().offering(configs.clone()),
+            configs,
+        })
+    }
+}
+
+impl Default for Host {
+    /// The host as it was before ui-configs: the `default` config, switching off.
+    fn default() -> Self {
+        Host::new(Default::default()).expect("the demo's configs load")
+    }
+}
 const NAV_SCRIPT_PATH: &str = "/demo-nav.js";
 const HTML: &str = "text/html; charset=utf-8";
 const JSON: &str = "application/json";
@@ -367,9 +450,9 @@ pub type Layouts = Arc<Mutex<Versions>>;
 pub type Versions = std::collections::BTreeMap<String, Vec<Vec<u8>>>;
 
 /// What a write to the demo's workspace requires (design section 1): the person's own
-/// partition. The door grants it, as the demo has one fixed person and no sign-in (#2169).
+/// partition. The door grants it, as the demo has one fixed person and no sign-in (ledger #2169).
 pub const WORKSPACE_WRITE: &str = "urn:cap:ui:workspace:write:person:urn:person:demo";
-/// The demo's one viewer (no sign-in yet, #2169): every copy is saved in this partition.
+/// The demo's one viewer (no sign-in yet, ledger #2169): every copy is saved in this partition.
 pub const PERSON: &str = "urn:person:demo";
 /// Another person's workspace shared with the demo's viewer (ledger #3954, decision 5): a
 /// read grant and no write, so the viewer's first change makes their own copy. The door never
@@ -760,7 +843,7 @@ fn page_name(inv: &Invocation<'_>) -> Result<(&'static str, &'static str), Error
     PAGES
         .iter()
         .copied()
-        .chain(std::iter::once(PREFERENCES_PAGE))
+        .chain([PREFERENCES_PAGE, HOME_PAGE])
         .find(|(n, _)| *n == name)
         .ok_or_else(|| Error::NotFound(format!("no demo page `{name}`")))
 }
@@ -829,6 +912,7 @@ fn fragment_parts(name: &str) -> (&'static str, &'static str, Option<&'static st
             None,
         ),
         "contact" => ("<h1>Contact</h1>", "urn:iki:ui:html:screen:contact", None),
+        "home" => ("<h1>Home</h1>", "urn:iki:ui:html:screen:home", None),
         "preferences" => (
             "<h1>Preferences</h1>\n<p>Each setting you state holds on every screen: neither this host nor a request overrides it. A preference is yours alone.</p>",
             "urn:iki:ui:html:screen:preferences",
@@ -866,8 +950,50 @@ fn support_body<'a>(name: &str, inner: &'a [u8]) -> &'a [u8] {
 /// The demo's one image: the gallery's image example names `/img/lighthouse.jpg`.
 const LIGHTHOUSE: &[u8] = include_bytes!("../assets/lighthouse.jpg");
 
+/// The link the header carries beside the theme chooser when a person may switch ui-config
+/// (ledger #5204): to the preferences screen, whose one form holds the layout choice.
+pub const LAYOUT_LINK: &str =
+    "<a class=\"ui-layout-link\" href=\"/page/preferences\">Layout and preferences</a>";
+
 /// The demo pages' own names: a header, titles and fragments under [`BASE`].
 pub fn site() -> EndpointSpace {
+    site_with(false)
+}
+
+/// [`site`], with the layout link beside the theme chooser when `switching`.
+pub fn site_with(switching: bool) -> EndpointSpace {
+    let space = site_space();
+    if !switching {
+        return space;
+    }
+    space.bind(
+        UriTemplate::parse(format!("{}uidemo:{{theme}}", ikigai_ui::CHOOSER_OVERRIDE))
+            .expect("a template"),
+        FnEndpoint::new("uidemo-chooser", |inv: &Invocation<'_>| {
+            let theme = inv.bindings.get("theme").unwrap_or_default();
+            let chooser = ikigai_ui::theme_chooser(theme)
+                .ok_or_else(|| Error::NotFound(format!("no theme `{theme}`")))?;
+            Ok(html(format!("{chooser}\n{LAYOUT_LINK}").into_bytes()).cacheable())
+        })
+        .with_description(
+            Description::new("uidemo-chooser")
+                .title("The demo's header chooser")
+                .summary("The theme chooser, and a link to the preferences screen where the layout is chosen.")
+                .verb(Verb::Source)
+                .verb(Verb::Meta)
+                .input(
+                    ArgSpec::new("theme")
+                        .summary("the theme selected")
+                        .class(XSD_STRING)
+                        .binding()
+                        .one_of(ikigai_ui::THEMES),
+                )
+                .output(HTML),
+        ),
+    )
+}
+
+fn site_space() -> EndpointSpace {
     let header = PAGES
         .iter()
         .map(|(name, title)| (page_href(name), *title, *name == "gallery"))
@@ -1056,7 +1182,42 @@ pub async fn prefixes(kernel: &Kernel) -> Result<ikigai_core::Scope, ikigai_core
 pub fn preferences(prefs: ikigai_ui::preference::Preferences) -> EndpointSpace {
     use ikigai_ui::preference;
     let store = prefs.clone();
+    let settings = prefs.clone();
     EndpointSpace::new()
+        // The demo person's chosen ui-config (ledger #5204), through the setting stack: the
+        // host's policy and their stored choice, hanging from their one preferences resource so
+        // a save recomputes every page that read it. Where the choice is not available here
+        // (its file no longer loads), the host's screens show the default and say so. One fixed
+        // person and no sign-in (ledger #2169), as the preferences screen below; a host with
+        // people injects `Preferences::scope` per person instead.
+        .bind(
+            Exact::new(format!(
+                "{}{}",
+                ikigai_ui::setting::PREFIX,
+                ikigai_ui::setting::CONFIG
+            )),
+            FnEndpoint::new("uidemo-setting-config", move |inv: &Invocation<'_>| {
+                inv.depends_on(preference::name(PERSON)?);
+                let value = settings
+                    .stack(PERSON, ikigai_ui::setting::Stack::new())
+                    .resolve(ikigai_ui::setting::CONFIG)
+                    .map(|r| r.value)
+                    .unwrap_or_default();
+                Ok(Representation::new(
+                    ReprType::new(ikigai_ui::setting::MEDIA_TYPE),
+                    value.into_bytes(),
+                )
+                .cacheable())
+            })
+            .with_description(
+                Description::new("uidemo-setting-config")
+                    .title("The active ui-config")
+                    .summary("The demo person's active ui-config, through the setting stack.")
+                    .verb(Verb::Source)
+                    .verb(Verb::Meta)
+                    .output(ikigai_ui::setting::MEDIA_TYPE),
+            ),
+        )
         .bind(
             UriTemplate::parse(format!("{}{{p}}", preference::PREFIX)).expect("a template"),
             prefs.endpoint(),
@@ -1066,7 +1227,12 @@ pub fn preferences(prefs: ikigai_ui::preference::Preferences) -> EndpointSpace {
             FnEndpoint::new("uidemo-preferences-screen", move |inv: &Invocation<'_>| {
                 // Hang from the person's one preferences resource: a Sink or Delete cuts it.
                 inv.depends_on(preference::name(PERSON)?);
-                let node = preference::screen_at(PERSON, &store.of(PERSON), Some(PREFERENCE_PATH))?;
+                let node = preference::screen_offering(
+                    PERSON,
+                    &store.of(PERSON),
+                    Some(PREFERENCE_PATH),
+                    &store.config_choices(),
+                )?;
                 Ok(Representation::new(
                     ReprType::new(ikigai_ui::model::MEDIA_TYPE),
                     serde_json::to_vec(&node).map_err(|e| Error::Endpoint(e.to_string()))?,
@@ -1087,6 +1253,13 @@ pub fn preferences(prefs: ikigai_ui::preference::Preferences) -> EndpointSpace {
 /// The root space: ikigai-ui, the page family, the site, the service, the screens' sources,
 /// and last ikigai-ui's screens, each compiled from its source.
 pub fn root(store: Store) -> Arc<dyn Space> {
+    root_with(store, &Host::default())
+}
+
+/// [`root`] for `host`: its ui-configs (ledger #5204) and its preferences, offering them. With
+/// switching allowed, the header carries a link to the preferences screen beside the theme
+/// chooser, where the layout is chosen.
+pub fn root_with(store: Store, host: &Host) -> Arc<dyn Space> {
     let family = ikigai_ui::Pages::new("uidemo", BASE)
         .lenses(true)
         .workspaces(true)
@@ -1097,13 +1270,18 @@ pub fn root(store: Store) -> Arc<dyn Space> {
         .expect("a valid family");
     #[allow(unused_mut)]
     let mut spaces: Vec<Arc<dyn Space>> = vec![
-        Arc::new(preferences(ikigai_ui::preference::Preferences::new())),
+        Arc::new(preferences(host.preferences.clone())),
+        Arc::new(
+            host.configs
+                .space(DIR)
+                .expect("the demo's configs are a valid set"),
+        ),
         Arc::new(ikigai_ui::space()),
         // The kernel debugger (ledger #4775): six lenses over the kernel's readouts and the
         // `debug` workspace, its selection starting on the demo's own contact service.
         Arc::new(debugger().0),
         Arc::new(family),
-        Arc::new(site()),
+        Arc::new(site_with(host.configs.offers_choice())),
         Arc::new(service(store)),
         Arc::new(screens()),
         // The example lenses over the contact graph, and the SPARQL store they run on (#3518).
@@ -1144,9 +1322,37 @@ fn route(pattern: &str, iri_template: &str) -> Route {
 /// artifacts (where the shell links them), and the html target's submit rule
 /// (`/resolution/iri/{+iri}`, [`ikigai_ui::target::SUBMIT`]).
 pub fn door() -> EdgeConfig {
+    door_with(&Default::default())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// [`door_with`] for `host`: the root shows the entry page also when a config other than the
+/// default is selected for the run (`--config NAME`), so the run opens in that config.
+pub fn door_for(host: &Host) -> EdgeConfig {
+    let policy = host.configs.policy();
+    match host.configs.selected() {
+        Some(c) if c != policy.default => door_with_root(HOME_PAGE.0),
+        _ => door_with(policy),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// [`door`] under a ui-config `policy` (ledger #5204): the root shows the entry page
+/// ([`HOME_PAGE`]) unless the policy is the default one, where it is the gallery as before.
+pub fn door_with(policy: &ikigai_ui::config::Policy) -> EdgeConfig {
+    door_with_root(if *policy == ikigai_ui::config::Policy::default() {
+        "gallery"
+    } else {
+        HOME_PAGE.0
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// The door's routes with `/` on the page `root`.
+fn door_with_root(root: &str) -> EdgeConfig {
     EdgeConfig {
         routes: RouteTable::new(vec![
-            route("/", &format!("{BASE}page:gallery")),
+            route("/", &format!("{BASE}page:{root}")),
             route(NAV_SCRIPT_PATH, &format!("{BASE}nav.js")),
             route("/page/{name}", &format!("{BASE}page:{{name}}")),
             // A lensed view as a page in the shell (ledger #3538), the IRI one segment.
@@ -1189,4 +1395,192 @@ pub fn cap() -> CapFn {
 /// Serve the demo on `listener` until it fails.
 pub async fn serve(listener: tokio::net::TcpListener, store: Store) -> std::io::Result<()> {
     ikigai_web::serve_with_listener(Arc::new(kernel(root(store))), cap(), listener, door()).await
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// Serve the demo for `host` on `listener` until it fails. The host's default ui-config is read
+/// through the kernel first (a directory's file wins): one that does not load stops the host,
+/// the reason in words, before it listens.
+pub async fn serve_with(
+    listener: tokio::net::TcpListener,
+    store: Store,
+    host: Host,
+) -> std::io::Result<()> {
+    let kernel = kernel(root_with(store, &host));
+    host.configs
+        .check(&kernel)
+        .await
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.0))?;
+    let door = door_for(&host);
+    ikigai_web::serve_with_listener(Arc::new(kernel), cap(), listener, door).await
+}
+
+/// The five ui-config options both demo hosts take (ledger #5204), as their `--help` says them.
+/// One text, so the HTML demo and the native one never say them differently.
+pub const CONFIG_OPTIONS: &str = "\
+ui-config options:
+  --config-file PATH        read the host's configuration (a TOML file with ui.config.default
+                            and ui.config.switch)
+  --config-default NAME     the config a run opens in when a person has chosen none
+                            (ui.config.default)
+  --config-switch off|shipped
+                            whether a person may choose another config (ui.config.switch)
+  --config-list             print the configs that can be chosen here, one per line, and exit
+  --config NAME, --config=NAME
+                            open this run in config NAME; nothing is written and the
+                            configured default does not change
+";
+
+/// A demo host's command line (ledger #5204): its ui-config policy, a config selected for this
+/// run, whether to list the configs or print help, and every other argument, in order.
+#[derive(Debug, Clone, Default)]
+pub struct Command {
+    /// `--config-file`, then `--config-default` and `--config-switch` over it.
+    pub policy: ikigai_ui::config::Policy,
+    /// `--config NAME` or `--config=NAME`: the config this run opens in.
+    pub select: Option<String>,
+    /// `--config-list`: list the configs and exit.
+    pub list: bool,
+    /// `--help` or `-h`.
+    pub help: bool,
+    /// The arguments that are none of these, in order.
+    pub rest: Vec<String>,
+}
+
+impl Command {
+    /// The host this command line asks for: [`Host::new`] under its policy, with its selection
+    /// ([`Host::select`]). Refused in words: a policy whose default is not shipped, a selection
+    /// that is not available here (the sentence lists the ones that are).
+    pub fn host(&self) -> Result<Host, String> {
+        let host = Host::new(self.policy.clone()).map_err(|e| e.0)?;
+        match &self.select {
+            Some(name) => host.select(name).map_err(|e| format!("--config: {}", e.0)),
+            None => Ok(host),
+        }
+    }
+}
+
+/// Read a demo host's command line (ledger #5204). `--config-file PATH` (the host's
+/// configuration, `[ui.config]` with `default` and `switch`), then `--config-default NAME` and
+/// `--config-switch off|shipped`, each over the file; `--config NAME` (or `=NAME`), `--config-list`
+/// and `--help`. Every option with a value takes it as the next argument or after `=`.
+pub fn command_from_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
+    let mut command = Command::default();
+    let mut flags: Vec<(String, String)> = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        let (flag, inline) = match arg.split_once('=') {
+            Some((f, v)) if f.starts_with("--config") => (f.to_string(), Some(v.to_string())),
+            _ => (arg.clone(), None),
+        };
+        match flag.as_str() {
+            "--help" | "-h" if inline.is_none() => command.help = true,
+            "--config-list" => {
+                if inline.is_some() {
+                    return Err("--config-list takes no value".into());
+                }
+                command.list = true
+            }
+            "--config-file" | "--config-default" | "--config-switch" | "--config" => {
+                let value = match inline {
+                    Some(v) => v,
+                    None => args.next().ok_or_else(|| format!("{flag} needs a value"))?,
+                };
+                if value.is_empty() {
+                    return Err(format!("{flag} needs a value"));
+                }
+                if flag == "--config" {
+                    if command.select.is_some() {
+                        return Err("--config is given twice: a run opens in one config".into());
+                    }
+                    command.select = Some(value);
+                } else {
+                    flags.push((flag, value));
+                }
+            }
+            _ => command.rest.push(arg),
+        }
+    }
+    if let Some((_, path)) = flags.iter().find(|(f, _)| f == "--config-file") {
+        let shown = ikigai_ui::config::repeat(path);
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{shown}: {e}"))?;
+        command.policy =
+            ikigai_ui::config::Policy::from_toml(&text).map_err(|e| format!("{shown}: {}", e.0))?;
+    }
+    for (flag, value) in flags.iter().filter(|(f, _)| f != "--config-file") {
+        let key = match flag.as_str() {
+            "--config-default" => "ui.config.default",
+            _ => "ui.config.switch",
+        };
+        command.policy.set(key, value).map_err(|e| e.0)?;
+    }
+    Ok(command)
+}
+
+/// The list's text (ledger #5204): one line per config, its name, label and summary, the
+/// default marked by the word "default"; with switching off, a last line that says so. Plain
+/// words, no color and no table drawing, so it reads line by line.
+pub fn list_text(
+    configs: &[ikigai_ui::config::Config],
+    policy: &ikigai_ui::config::Policy,
+) -> String {
+    let mut text = String::new();
+    for c in configs {
+        let mut line = c.name.clone();
+        if c.name == policy.default {
+            line.push_str(" (default)");
+        }
+        line.push_str(": ");
+        line.push_str(&c.label);
+        if !c.summary.is_empty() {
+            if !c.label.ends_with(['.', '!', '?']) {
+                line.push('.');
+            }
+            line.push(' ');
+            line.push_str(&c.summary);
+        }
+        text.push_str(&line);
+        text.push('\n');
+    }
+    if policy.switch != ikigai_ui::config::Switch::Shipped {
+        text.push_str(&format!(
+            "Switching is off (ui.config.switch = \"off\"): this host opens only `{}`.\n",
+            policy.default
+        ));
+    }
+    text
+}
+
+/// `--config-list` for `host`, read through `kernel` as a start reads the configs (a directory's
+/// file wins): the list's text for stdout, and one sentence for stderr per config that does not
+/// load, which is left out. Refused in words, as a start is, when the default does not load.
+pub async fn list(host: &Host, kernel: &Kernel) -> Result<(String, Vec<String>), String> {
+    let (loaded, broken) = host.configs.list(kernel).await.map_err(|e| e.0)?;
+    let warnings = broken
+        .into_iter()
+        .map(|(name, reason)| {
+            format!("the ui-config `{name}` does not load, so it is not listed: {reason}")
+        })
+        .collect();
+    Ok((list_text(&loaded, host.configs.policy()), warnings))
+}
+
+/// Run `--config-list` for `host` over its own kernel and store: print the list on stdout and
+/// each config that does not load on stderr, each line led by `who`; the process's exit code
+/// (0, or 2 when the default does not load). No server starts and no window opens.
+pub async fn run_list(who: &str, host: &Host) -> i32 {
+    let kernel = kernel(root_with(Store::default(), host));
+    match list(host, &kernel).await {
+        Ok((text, warnings)) => {
+            for w in warnings {
+                eprintln!("{who}: {w}");
+            }
+            print!("{text}");
+            0
+        }
+        Err(e) => {
+            eprintln!("{who}: {e}");
+            2
+        }
+    }
 }

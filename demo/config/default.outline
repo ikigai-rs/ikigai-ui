@@ -1,0 +1,3 @@
+# The default ui-config: today's screens. It replaces nothing and has no entry screen of its
+# own, so the host's entry shows the host's own home, the gallery.
+config name=default label="Default" summary="Today's screens."
