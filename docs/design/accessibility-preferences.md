@@ -132,15 +132,16 @@ shell script a change applies at once and the button is hidden (`src/lib.rs:416-
 - **A signed-in page's header** holds no form. It shows the current theme, read from the
   person's space, as text ("Theme: High contrast"), and a link, "Preferences", to the
   preferences screen. That screen is one POST form to `urn:iki:ui:preference:person:{p}`
-  holding every setting a person sets, with one Save. A write replaces every pair (section 7,
-  rule 1), so a header form holding only the theme would erase the person's text scale,
-  motion and every other value each time it was saved; the header therefore posts nothing.
-  With no script, Save writes the whole set and the door answers 303 to the page named in the
-  route's `redirect` (ikigai-web 0.7.0 README, "A form POST's success page"); a host binds the
-  preferences route with one. **What this costs** a person who changes theme often: a link,
-  a choice and a Save, on another page, where today it is one choice in the header. Whether
-  a write may instead set only the names it gives, which would let the header post the theme
-  alone, is decision 27.
+  holding every setting a person sets, with one Save. A write sets only the names it gives
+  (section 7, rule 1; decision 27, decided 2026-12-27), so a header form holding only the
+  theme would change the theme alone and keep the person's text scale, motion and every other
+  value. The header may therefore post the theme alone; it does not yet: a one-setting theme
+  form in the header is later work, not built with decision 27. With no script, Save writes
+  every name the form holds and the door answers 303 to the page named in the route's
+  `redirect` (ikigai-web 0.7.0 README, "A form POST's success page"); a host binds the
+  preferences route with one. **What this costs** a person who changes theme often, until the
+  header form is built: a link, a choice and a Save, on another page, where today it is one
+  choice in the header.
 - **`?theme=` in an existing link** no longer sets anything. The page endpoint keeps `theme`
   as a declared input for one purpose: a request that carries it is answered with a 301 to the
   same URL without it, and the page then renders the person's own value (or `auto`). The
@@ -520,28 +521,35 @@ held. What no rule here can hide is said plainly at the end.
      Section 6's file keeps its own bound, 8 KiB.
    - **What a field means.** An HTML `<select>` always submits its selected option, so the
      no-script form sends every setting it holds, and "Not set" is sent as `setting=` with an
-     empty value. So: **an empty value means no stated value for that name.** A body in which
+     empty value. So: **an empty value removes that name's stored value.** A body in which
      every setting's value is empty is the person choosing "Not set" for all of them, and
-     stores the empty set. A body with no field that is a setting name (an empty body, or
-     only a submit button's unnamed field) is refused `InvalidArgument` and stores nothing:
-     it is never a clear. Delete on the resource is the clear. A field whose name is not a
-     setting a person sets, or a name given twice, or a value outside the setting's closed
-     list, refuses the whole body; nothing is stored.
-   - **A write replaces every pair.** The stored set becomes exactly the body's nonempty
-     pairs: a setting absent from the body, or sent empty, has no stated value afterwards.
-     This is what the setting stack builds; whether a write should instead set only the
-     names it gives is open, decision 27, and until it is decided this document says
-     replace. Import is the one exception, and it is still one write: the host reads the
-     stored set, lays the file's known pairs over it (section 6), and stores the result
-     whole.
+     removes every value the form holds. A body with no field that is a setting name (an
+     empty body, or only a submit button's unnamed field) changes nothing and says so in
+     words ("Nothing was changed: no preference was named."): it is never a clear. Delete on
+     the resource is the clear. A field whose name is not a setting a person sets, or a name
+     given twice, or a value outside the setting's closed list, refuses the whole body;
+     nothing is stored, and the refusal quotes no value from the body.
+   - **A write sets only the names it gives** (decision 27, decided 2026-12-27). A name
+     with a value sets it; a name with an empty value removes it; every stored name the body
+     leaves out stays as it is. That includes a stored name this version does not know
+     (written by a newer version, or a `config` from a host that no longer offers configs):
+     an unrelated save never drops it. A client that sends every name (the preferences form
+     always does) stores exactly what a replace stored. The read of the stored set and the
+     write of the merged one are one step, so two saves that name different settings, sent
+     at once, both land (`tests/preference_merge.rs`). Import is still one write: the host
+     reads the stored set, lays the file's known pairs over it (section 6), and stores the
+     result.
    - **No guard against two tabs in the first build.** A no-script form cannot send
      `If-Match`, and ikigai-web's README says `If-Match` narrows a lost update but cannot
      prevent one, and a field that is not a setting name refuses the body (above), so the
-     first build has no conditional write. What two tabs then lose: each Save replaces the
-     whole set with the form as it was drawn, so when two tabs save one after the other, the
-     later save restores every value the earlier one changed to what the later tab showed
-     when it was drawn. The earlier change is lost, silently. A guard (a version that the
-     Sink checks inside the write) is the builder's item, not designed here.
+     first build has no conditional write. What two tabs then lose: the preferences form
+     sends every name it holds, as it was drawn, so when two tabs of that form save one after
+     the other, the later save restores every value the earlier one changed to what the later
+     tab showed when it was drawn. The earlier change is lost, silently. Two clients that each
+     send only the names they change (a header's theme form and the preferences form's
+     motion, say) no longer lose each other's change: each sets only its own names (decision
+     27). A guard (a version that the Sink checks inside the write) is the builder's item,
+     not designed here.
    - **Removing one value.** Each control on the preferences screen has a first option
      "Not set", whose value is empty. Saving with it chosen leaves that setting with no
      stated value, so the stack falls through to the layers below (and a pin or a
@@ -558,8 +566,9 @@ held. What no rule here can hide is said plainly at the end.
    **What decision 12 costs**, accepted with it: an agent's read covers every setting the
    person stated, not only the ones it honors (section 8), because there is no finer
    resource to delegate; one change to any setting cuts every screen that read any of them
-   (rule 6); and every save sends the whole set, so with no guard in the first build two
-   tabs can lose one another's change (above).
+   (rule 6); and the preferences form sends every name it holds, so with no guard in the first
+   build two tabs of that form can lose one another's change (above). A client that sends
+   fewer names erases nothing it left out (decision 27).
 2. **No preference value in a URL, query or path.** Today's `theme=` (section 1) goes: the
    page endpoint stops taking `theme` as an argument (`src/lib.rs:1670-1678`), and the shell
    stops reading it from the URL (`assets/shell.js:131-134`). A signed-in person chooses a
@@ -802,7 +811,7 @@ today and what moving either way would cost.
 
 The `src/` lines in the PR 120 cells are at 40edf64 on its branch, not on main.
 
-## 12. DECISIONS FOR BRIAN
+## 12. Decisions for the owner
 
 1. **Name space for preferences.** Should each preference be a setting name under
    `urn:iki:ui:setting:name:`, widening `src/setting.rs:32`, or live in a sub-namespace?
@@ -859,7 +868,8 @@ The `src/` lines in the PR 120 cells are at 40edf64 on its branch, not on main.
     does not reveal which setting was set. The note's atom per setting goes away; the note
     and the setting stack change to match, in that work (section 7, rules 1 and 4). Its costs,
     accepted: an agent's read covers every setting, one change cuts every screen that read
-    any of them, and a save sends the whole set (section 7, rule 1).
+    any of them, and the preferences form's save sends every name it holds (section 7, rule
+    1); since decision 27 a save changes only the names it sends.
 13. **No preference in a URL, and the signed-out person with no script.** **Recommend:** drop
     `theme=` from the page's arguments and the shell's URL reading. A signed-out person with no
     script then cannot choose an explicit value and keeps the device's `auto`; that is the
@@ -959,8 +969,15 @@ The `src/` lines in the PR 120 cells are at 40edf64 on its branch, not on main.
     capability scope instead of `acts_as`, and a delegated read covers every setting
     (decision 12).
 27. **A write replaces every pair, or sets only the names it gives (an empty value removing
-    that name).** Open; the owner has been asked, and until an answer this document says
-    replace (section 7, rule 1), which is what the setting stack builds. **Replace** costs
+    that name).** **Decided (2026-12-27): saving one preference changes only that one.** A
+    Sink sets only the names in its body and keeps every stored name it leaves out, one this
+    version does not know included; a name with an empty value removes that name's value; a
+    body that names nothing changes nothing and says so in words, and Delete still clears the
+    whole set; a body with one bad name or value writes nothing; the read and the write are
+    one step (section 7, rule 1; ledger #5284, `src/preference.rs`,
+    `tests/preference_merge.rs`). What the header's one-setting theme form (section 3) needs
+    is then in place; the form itself is later work. The analysis as it was put to the owner
+    follows. **Replace** costs
     this: any client that sends a partial set erases the rest, so no screen may post fewer
     settings than the person has, and the header cannot hold a one-setting theme form
     (section 3); two tabs that save at once lose the earlier save whole (section 7, rule 1).

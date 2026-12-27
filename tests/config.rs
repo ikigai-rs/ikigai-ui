@@ -1223,3 +1223,39 @@ fn a_broken_chosen_file_falls_back_for_settings_and_screens_alike() {
     assert_eq!(label(&home()), "Calm home");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Decision 27, rule 6 (ledger #5284): a stored name this version does not know is kept by an
+/// unrelated save. Alice chose a layout while the host offered configs; the host then offers
+/// none (`config` is no name a person sets there), and her theme save keeps the stored `config`.
+#[test]
+fn a_save_keeps_a_stored_name_this_host_does_not_know() {
+    let store = Preferences::new();
+    let all = configs(policy("plain", Switch::Shipped));
+    let offering = store.clone().offering(all.clone());
+    sink(
+        &host(&all, &offering, None),
+        ALICE,
+        "config calm\nmotion reduce",
+    )
+    .unwrap();
+    // The same store on a host offering no configs.
+    let off = configs(policy("plain", Switch::Off));
+    let kernel = host(&off, &store, None);
+    sink(&kernel, ALICE, "theme high-contrast").unwrap();
+    let held = store.of(ALICE);
+    assert_eq!(held["config"], "calm", "kept: {held:?}");
+    assert_eq!(held["motion"], "reduce", "kept: {held:?}");
+    assert_eq!(held["theme"], "high-contrast");
+    // A body naming it there is still refused whole, and the stored set stays.
+    assert!(sink(&kernel, ALICE, "config bold\nmotion auto").is_err());
+    assert_eq!(store.of(ALICE), held);
+    // An empty value for a known name removes only that name; the unknown one stays.
+    sink(&kernel, ALICE, "motion").unwrap();
+    assert_eq!(
+        store.of(ALICE).into_iter().collect::<Vec<_>>(),
+        [
+            ("config".to_string(), "calm".to_string()),
+            ("theme".to_string(), "high-contrast".to_string())
+        ]
+    );
+}
