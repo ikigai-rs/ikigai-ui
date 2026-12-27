@@ -405,7 +405,10 @@ configuration, `[ui.config]` with `default` and `switch`), `--config-default NAM
 `--config-list` prints the configs that can be chosen here, one per line, and exits 0 without
 serving or opening a window. It reads the same file and flags a start would; a config whose
 file does not load is named on stderr with its reason and left out, and a default that does
-not load is refused as a start refuses it:
+not load is refused as a start refuses it. With `--config NAME` also given, `--config-list` is
+still a list and nothing else: it lists the same configs, the default still marked (a
+selection does not change the default), and it exits 0 without opening one; a NAME that is not
+available is refused first, as a start refuses it, with exit 2 and no list:
 
 ```console
 $ cargo run -p ikigai-ui-demo -- --config-switch shipped --config-list

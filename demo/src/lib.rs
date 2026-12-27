@@ -1502,9 +1502,10 @@ pub fn command_from_args(args: impl IntoIterator<Item = String>) -> Result<Comma
         }
     }
     if let Some((_, path)) = flags.iter().find(|(f, _)| f == "--config-file") {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        let shown = ikigai_ui::config::repeat(path);
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{shown}: {e}"))?;
         command.policy =
-            ikigai_ui::config::Policy::from_toml(&text).map_err(|e| format!("{path}: {}", e.0))?;
+            ikigai_ui::config::Policy::from_toml(&text).map_err(|e| format!("{shown}: {}", e.0))?;
     }
     for (flag, value) in flags.iter().filter(|(f, _)| f != "--config-file") {
         let key = match flag.as_str() {
@@ -1514,39 +1515,6 @@ pub fn command_from_args(args: impl IntoIterator<Item = String>) -> Result<Comma
         command.policy.set(key, value).map_err(|e| e.0)?;
     }
     Ok(command)
-}
-
-/// The host's ui-config policy from its command line: [`command_from_args`]'s policy, and every
-/// argument that is not `--config-file`, `--config-default` or `--config-switch`, in order.
-pub fn policy_from_args(
-    args: impl IntoIterator<Item = String>,
-) -> Result<(ikigai_ui::config::Policy, Vec<String>), String> {
-    let mut policy = ikigai_ui::config::Policy::default();
-    let mut rest = Vec::new();
-    let mut own = Vec::new();
-    let mut args = args.into_iter();
-    while let Some(arg) = args.next() {
-        let flag = arg.split_once('=').map_or(arg.as_str(), |(f, _)| f);
-        if matches!(
-            flag,
-            "--config-file" | "--config-default" | "--config-switch"
-        ) {
-            if !arg.contains('=') {
-                own.push(arg.clone());
-                if let Some(v) = args.next() {
-                    own.push(v);
-                }
-                continue;
-            }
-            own.push(arg);
-        } else {
-            rest.push(arg);
-        }
-    }
-    if !own.is_empty() {
-        policy = command_from_args(own)?.policy;
-    }
-    Ok((policy, rest))
 }
 
 /// The list's text (ledger #5204): one line per config, its name, label and summary, the

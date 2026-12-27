@@ -348,7 +348,11 @@ byte what it was (`demo/tests/switch_off.rs`). With switching on, this repositor
   name; with switching off, a last line says so in a sentence. A config that does not load is
   one sentence on stderr naming it and its reason. A refused selection is one sentence on
   stderr that names the config and lists the ones that are available (or says switching is
-  off and names the default), and the exit status is 2. One line of each kind:
+  off and names the default), and the exit status is 2. A name or value repeated from the
+  command line or a file, and a reason a config does not load, carry no control character
+  raw: each is escaped as `\u{1b}`, so no escape sequence reaches the terminal, and a config's
+  `label` or `summary` holding one is refused at validation with its line. One line of each
+  kind:
 
   ```text
   default (default): Default. Today's screens.
@@ -372,7 +376,7 @@ byte what it was (`demo/tests/switch_off.rs`). With switching on, this repositor
 | `switch = "off"` leaves every demo page unchanged | Pass | `demo/tests/switch_off.rs`, snapshots written from main d6a12e5 |
 | The fallback sentence is shown when a stored choice no longer loads | Pass | `tests/config.rs` (`a_stored_choice_no_longer_shipped_falls_back_with_the_note`, `a_broken_chosen_file_falls_back_for_settings_and_screens_alike`) |
 | Screen reader (HEAR) on the chooser, the fallback sentence, `simplified` and `focus`, HTML face | Blocked | Nobody has run a screen reader on them. The informational `voiceover` job covers the gallery only |
-| The command-line list and refusals are plain text: no color, no escape sequences, no table drawing, one sentence or entry per line | Pass | `demo/tests/config_cli.rs` asserts the exact bytes of the list (four configs, switching off) and of each refusal, from the built HTML demo as a child process |
+| The command-line list and refusals are plain text: no color, no escape sequences, no table drawing, one sentence or entry per line | Pass | `demo/tests/config_cli.rs`. Asserted byte for byte: the list for the four shipped configs and the list with switching off (from the built HTML demo as a child process), the list under a configuration file (in process); the refusals of an unknown name, of a selection with switching off, of a `--config` name holding an escape character and of a `--config-file` whose `default` holds one (each the whole of the child's stderr). Asserted by their start, their line and the absence of any control character but newlines, not byte for byte, because they repeat a parser's reason: a config that does not load in the list, a default that does not load (also asserted equal to the start's refusal), a selected config that does not load at start. A config's `label` or `summary` holding a control character is refused byte for byte in both written forms (`tests/config.rs`) |
 | The command-line list and refusals in a terminal screen reader | Blocked | Nobody has run one over them |
 | Screen reader on the native face, every config | Blocked | GPUI 0.2.2 exposes no accessibility tree; every gpui HEAR check is blocked by the toolkit |
 | The native face draws each config in a window (visual, keyboard) | Blocked | No window opened for this review. The snapshot each window loads is checked headless: `gpui/tests/worker.rs` (`the_native_demo_opens_each_of_the_four_configs`) |

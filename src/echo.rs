@@ -45,16 +45,25 @@ fn separator(c: char) -> bool {
 
 /// `name` as a refusal repeats it: bounded to [`ECHO`] characters and escaped.
 pub(crate) fn echo(name: &str) -> String {
+    let bounded: String = name.chars().take(ECHO).collect();
+    let mut shown = escape(&bounded);
+    if name.chars().nth(ECHO).is_some() {
+        shown.push('…');
+    }
+    shown
+}
+
+/// `text` escaped as [`echo`] escapes a name, but not bounded: for a reason in words that may
+/// repeat what a file said (a config's refusal), so it keeps all its words and still carries
+/// no control character to a terminal or a log.
+pub(crate) fn escape(text: &str) -> String {
     let mut shown = String::new();
-    for c in name.chars().take(ECHO) {
+    for c in text.chars() {
         if c.is_control() || format(c) || separator(c) {
             shown.push_str(&format!("\\u{{{:x}}}", c as u32));
         } else {
             shown.push(c);
         }
-    }
-    if name.chars().nth(ECHO).is_some() {
-        shown.push('…');
     }
     shown
 }

@@ -65,7 +65,10 @@ fn main() {
             .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
             .filter(|&(w, h): &(f32, f32)| w >= 200.0 && h >= 200.0)
             .unwrap_or_else(|| {
-                eprintln!("{flag}: expected --size=WIDTHxHEIGHT in points, each at least 200");
+                eprintln!(
+                    "{}: expected --size=WIDTHxHEIGHT in points, each at least 200",
+                    ikigai_ui::config::repeat(&flag)
+                );
                 std::process::exit(2)
             });
     }
@@ -78,7 +81,8 @@ fn main() {
         None => Theme::Auto,
         Some(name) => Theme::parse(&name).unwrap_or_else(|| {
             eprintln!(
-                "unknown theme {name}: expected one of {:?}",
+                "unknown theme {}: expected one of {:?}",
+                ikigai_ui::config::repeat(&name),
                 ikigai_ui::THEMES
             );
             std::process::exit(2)

@@ -255,6 +255,26 @@ fn a_config_carrying_style_or_script_is_refused_at_its_line() {
 }
 
 #[test]
+fn a_config_label_or_summary_holding_a_control_character_is_refused_at_its_line_in_both_forms() {
+    let want = "a config's `label` and `summary` hold no control character";
+    for (label, summary) in [("Com\u{1b}[2Jpact", "Less."), ("Compact", "Le\u{7}ss.")] {
+        let outline =
+            format!("# a config\nconfig name=x label=\"{label}\" summary=\"{summary}\"\n");
+        assert_eq!(
+            refusal("x", &outline),
+            format!("urn:iki:ui:config:name:x line 2: {want}"),
+            "{outline:?}"
+        );
+        let sexpr = format!("(config :name \"x\" :label \"{label}\" :summary \"{summary}\")");
+        assert_eq!(
+            refusal_sexpr("x", &sexpr),
+            format!("urn:iki:ui:config:name:x form 1: {want}"),
+            "{sexpr:?}"
+        );
+    }
+}
+
+#[test]
 fn a_config_declaring_authority_is_refused_at_its_line() {
     let want =
         "a config declares no authority: what it shows composes under the viewer's capability";

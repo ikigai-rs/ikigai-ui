@@ -104,6 +104,7 @@ use ikigai_core::{
 };
 use ikigai_sexpr::Sexpr;
 
+use crate::echo::{echo, escape};
 use crate::model::{self, Node, Value};
 use crate::screen::{Head, Line, Outline};
 use crate::setting::{self, Source, Stack};
@@ -524,6 +525,14 @@ fn header_config(
             unit,
             at,
             "a config has a `label` a person is shown",
+        ));
+    }
+    if config.label.chars().any(char::is_control) || config.summary.chars().any(char::is_control) {
+        return Err(refuse(
+            name,
+            unit,
+            at,
+            "a config's `label` and `summary` hold no control character",
         ));
     }
     Ok(config)
@@ -971,6 +980,14 @@ fn check_line(config: &Config, line: &Line) -> Result<(), String> {
 
 // --- host policy -------------------------------------------------------------------------
 
+/// `text` as this module's refusals repeat a name or value they were given: at most 120
+/// characters, then `…`, each control character, invisible format character and line or
+/// paragraph separator escaped as `\u{…}`. A host that repeats an operator's argument in its
+/// own sentence (a path, a flag) uses it, so no terminal text it prints carries one raw.
+pub fn repeat(text: &str) -> String {
+    echo(text)
+}
+
 /// Whether a person may switch config: `ui.config.switch`. The design names more values
 /// (configs from elsewhere), so a match on it keeps a wildcard arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -990,7 +1007,8 @@ impl Switch {
             "off" => Ok(Switch::Off),
             "shipped" => Ok(Switch::Shipped),
             other => Err(ConfigError(format!(
-                "ui.config.switch is `off` or `shipped`, not `{other}`"
+                "ui.config.switch is `off` or `shipped`, not `{}`",
+                echo(other)
             ))),
         }
     }
@@ -1044,7 +1062,8 @@ impl Policy {
             "ui.config.default" => {
                 if !segment_ok(value) {
                     return Err(ConfigError(format!(
-                        "ui.config.default is a config's name, not `{value}`"
+                        "ui.config.default is a config's name, not `{}`",
+                        echo(value)
                     )));
                 }
                 self.default = value.to_string();
@@ -1052,7 +1071,8 @@ impl Policy {
             "ui.config.switch" => self.switch = Switch::parse(value)?,
             other => {
                 return Err(ConfigError(format!(
-                    "`{other}` is not a ui-config key (ui.config.default, ui.config.switch)"
+                    "`{}` is not a ui-config key (ui.config.default, ui.config.switch)",
+                    echo(other)
                 )))
             }
         }
@@ -1069,7 +1089,7 @@ impl Policy {
         let doc: toml::Table = text.parse().map_err(|e: toml::de::Error| {
             ConfigError(format!(
                 "the host's configuration is not TOML: {}",
-                e.message()
+                escape(e.message())
             ))
         })?;
         let mut policy = Policy::default();
@@ -1175,10 +1195,11 @@ impl Configs {
             let config = parse(name, a.bytes, a.media_type).map_err(|e| {
                 ConfigError(format!(
                     "the ui-config `{name}` does not load: {}",
-                    words_of(&e)
+                    escape(&words_of(&e))
                 ))
             })?;
-            host_checks(&config, &replaceable, entry).map_err(|e| ConfigError(words_of(&e)))?;
+            host_checks(&config, &replaceable, entry)
+                .map_err(|e| ConfigError(escape(&words_of(&e))))?;
             compiled.insert(name.to_string(), config);
         }
         if !compiled.contains_key(&policy.default) {
@@ -1264,12 +1285,14 @@ impl Configs {
         }
         Some(ConfigError(match self.inner.policy.switch {
             Switch::Shipped => format!(
-                "the ui-config `{name}` is not one this host offers; the ones it offers are: {}",
+                "the ui-config `{}` is not one this host offers; the ones it offers are: {}",
+                echo(name),
                 self.choosable().join(", ")
             ),
             _ => format!(
-                "the ui-config `{name}` cannot be chosen: switching is off \
+                "the ui-config `{}` cannot be chosen: switching is off \
                  (ui.config.switch = \"off\"), so this host opens only `{}`",
+                echo(name),
                 self.inner.policy.default
             ),
         }))
@@ -1419,8 +1442,8 @@ impl Configs {
                 &ikigai_core::Capability::root(),
             )
             .await
-            .map_err(|e| e.to_string())?;
-        self.read(name, &source).map_err(|e| words_of(&e))
+            .map_err(|e| escape(&e.to_string()))?;
+        self.read(name, &source).map_err(|e| escape(&words_of(&e)))
     }
 
     /// Parse and validate config `name` from its source's answer, with the host's checks

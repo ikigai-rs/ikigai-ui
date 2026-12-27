@@ -96,22 +96,22 @@ fn an_unknown_operator_default_stops_the_host_in_words() {
 #[test]
 fn the_flags_and_the_host_configuration_pick_the_policy() {
     let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    let (p, rest) = ikigai_ui_demo::policy_from_args(args(&[
+    let c = ikigai_ui_demo::command_from_args(args(&[
         "127.0.0.1:0",
         "--config-default",
         "focus",
         "--config-switch=shipped",
     ]))
     .unwrap();
-    assert_eq!(p, Policy::new("focus", Switch::Shipped).unwrap());
-    assert_eq!(rest, ["127.0.0.1:0"]);
+    assert_eq!(c.policy, Policy::new("focus", Switch::Shipped).unwrap());
+    assert_eq!(c.rest, ["127.0.0.1:0"]);
     let file = std::env::temp_dir().join(format!("uidemo-config-{}.toml", std::process::id()));
     std::fs::write(
         &file,
         "[ui.config]\ndefault = \"simplified\"\nswitch = \"off\"\n",
     )
     .unwrap();
-    let (p, _) = ikigai_ui_demo::policy_from_args(args(&[
+    let c = ikigai_ui_demo::command_from_args(args(&[
         "--config-file",
         file.to_str().unwrap(),
         "--config-switch",
@@ -119,12 +119,12 @@ fn the_flags_and_the_host_configuration_pick_the_policy() {
     ]))
     .unwrap();
     assert_eq!(
-        p,
+        c.policy,
         Policy::new("simplified", Switch::Shipped).unwrap(),
         "a flag over the file"
     );
     std::fs::remove_file(&file).unwrap();
-    assert!(ikigai_ui_demo::policy_from_args(args(&["--config-switch", "any"])).is_err());
+    assert!(ikigai_ui_demo::command_from_args(args(&["--config-switch", "any"])).is_err());
 }
 
 async fn call(addr: std::net::SocketAddr, method: &str, target: &str, body: &str) -> String {

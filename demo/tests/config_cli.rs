@@ -316,3 +316,119 @@ fn a_run_with_a_selection_opens_in_it_and_leaves_the_config_file_unchanged() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Whether `text` holds a control character other than its newlines (ledger #5204, third
+/// round: terminal text carries none raw).
+fn controls_but_newlines(text: &str) -> Vec<char> {
+    text.chars()
+        .filter(|&c| c.is_control() && c != '\n')
+        .collect()
+}
+
+#[test]
+fn a_config_name_holding_an_escape_is_refused_with_it_escaped() {
+    let (code, out, err) = demo(&[
+        "127.0.0.1:0",
+        "--config-switch",
+        "shipped",
+        "--config",
+        "sep\u{1b}[2Jia",
+    ]);
+    assert_eq!(code, 2);
+    assert_eq!(out, "");
+    assert_eq!(controls_but_newlines(&err), Vec::<char>::new(), "{err:?}");
+    assert_eq!(
+        err,
+        "ikigai-ui demo: --config: the ui-config `sep\\u{1b}[2Jia` is not one this host offers; \
+         the ones it offers are: default, compact, simplified, focus\n"
+    );
+}
+
+#[test]
+fn a_configuration_file_whose_default_holds_an_escape_is_refused_with_it_escaped() {
+    let dir = scratch("escape");
+    let file = dir.join("host.toml");
+    // TOML's `\u001b` is the escape character itself in the value read.
+    std::fs::write(&file, "[ui.config]\ndefault = \"sep\\u001b[2Jia\"\n").unwrap();
+    let path = file.to_str().unwrap();
+    for list in [false, true] {
+        let mut a = vec!["--config-file", path];
+        if list {
+            a.push("--config-list");
+        }
+        let (code, out, err) = demo(&a);
+        assert_eq!((code, out.as_str()), (2, ""), "{err}");
+        assert_eq!(controls_but_newlines(&err), Vec::<char>::new(), "{err:?}");
+        assert_eq!(
+            err,
+            format!(
+                "ikigai-ui demo: {path}: ui.config.default is a config's name, \
+                 not `sep\\u{{1b}}[2Jia`\n"
+            )
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_reason_for_a_config_that_does_not_load_carries_no_control_character() {
+    let host = Host::new(shipped()).unwrap();
+    let root = with_dir_file(
+        ikigai_ui_demo::root_with(Arc::default(), &host),
+        "compact",
+        "config name=compact label=\"Compact\"\n  screen name=home\n    mar\u{1b}[2Jquee\n",
+    );
+    let kernel = ikigai_ui_demo::kernel(root);
+    let (_, warnings) = block_on(ikigai_ui_demo::list(&host, &kernel)).unwrap();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(
+        controls_but_newlines(&warnings[0]),
+        Vec::<char>::new(),
+        "{:?}",
+        warnings[0]
+    );
+    assert!(warnings[0].contains("line 3"), "{}", warnings[0]);
+    // The same reason stops a start that selected it.
+    let selected = host.select("compact").unwrap();
+    let err = block_on(selected.configs.check(&kernel)).unwrap_err().0;
+    assert_eq!(controls_but_newlines(&err), Vec::<char>::new(), "{err:?}");
+}
+
+#[test]
+fn a_selected_config_that_does_not_load_stops_the_start() {
+    let host = Host::new(shipped()).unwrap().select("compact").unwrap();
+    let root = with_dir_file(
+        ikigai_ui_demo::root_with(Arc::default(), &host),
+        "compact",
+        BROKEN,
+    );
+    let kernel = ikigai_ui_demo::kernel(root);
+    let err = block_on(host.configs.check(&kernel)).unwrap_err().0;
+    assert!(
+        err.starts_with("the selected ui-config `compact` does not load: "),
+        "{err}"
+    );
+    assert!(err.contains("line 3") && err.contains("marquee"), "{err}");
+    // The default alone, unselected, still starts over the same kernel.
+    let plain = Host::new(shipped()).unwrap();
+    assert!(block_on(plain.configs.check(&kernel)).is_ok());
+}
+
+#[test]
+fn the_list_with_a_selection_lists_the_same_configs_and_refuses_an_unavailable_one_first() {
+    let (code, out, err) = demo(&[
+        "--config-switch",
+        "shipped",
+        "--config",
+        "focus",
+        "--config-list",
+    ]);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, SHIPPED_LIST, ""));
+    let (code, out, err) = demo(&[
+        "--config-switch",
+        "shipped",
+        "--config=sepia",
+        "--config-list",
+    ]);
+    assert_eq!((code, out.as_str(), err.as_str()), (2, "", UNKNOWN));
+}
