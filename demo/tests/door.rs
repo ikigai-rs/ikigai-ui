@@ -928,9 +928,12 @@ async fn the_preferences_page_saves_announces_and_shows_a_change() {
         !refused.contains("sideways"),
         "the value is never echoed: {refused}"
     );
-    // A body with no pair is refused, never a clear.
+    // A body with no pair changes nothing and says so, never a clear (decision 27).
     let empty = call(addr, "POST", "/preference", "").await;
-    assert!(!empty.starts_with("HTTP/1.1 200"), "{empty}");
+    assert!(
+        empty.contains("Nothing was changed: no preference was named."),
+        "{empty}"
+    );
     let kept = call(addr, "GET", "/page/preferences", "").await;
     assert!(kept.contains("value=\"reduce\" selected"), "{kept}");
 
@@ -1036,4 +1039,143 @@ async fn a_layout_post_without_script_goes_back_and_stores_the_pair() {
     );
     let page = call(addr, "GET", "/page/preferences", "").await;
     assert!(page.contains("value=\"focus\" selected"), "{page}");
+}
+
+/// Serve the demo for a host whose preferences share `prefs`' store, under `policy`.
+async fn serve_sharing(
+    prefs: &ikigai_ui::preference::Preferences,
+    policy: ikigai_ui::config::Policy,
+) -> std::net::SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let configs = ikigai_ui_demo::Host::new(policy).unwrap().configs;
+    let host = ikigai_ui_demo::Host {
+        preferences: prefs.clone().offering(configs.clone()),
+        configs,
+    };
+    tokio::spawn(ikigai_ui_demo::serve_with(listener, Store::default(), host));
+    // Wait for the door: `serve_with` checks the default config before it listens.
+    let page = call(addr, "GET", "/page/preferences", "").await;
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    addr
+}
+
+/// Decision 27 through the served preferences form (ledger #5284): saving one preference
+/// changes only that one. Each rule of the item, as the door's `/preference` takes a form body.
+#[tokio::test(flavor = "current_thread")]
+async fn saving_one_preference_through_the_form_changes_only_that_one() {
+    use ikigai_ui::config::{Policy, Switch};
+    let prefs = ikigai_ui::preference::Preferences::new();
+    let addr = serve_sharing(&prefs, Policy::new("default", Switch::Shipped).unwrap()).await;
+    let held = || {
+        prefs
+            .of(ikigai_ui_demo::PERSON)
+            .into_iter()
+            .map(|(n, v)| format!("{n} {v}"))
+            .collect::<Vec<_>>()
+    };
+    let post = |body: &'static str| call(addr, "POST", "/preference", body);
+
+    // Rule 1: a body sets only the names in it; every other stored name stays.
+    let saved = post("motion=reduce&text-scale=150&profile=calm&=").await;
+    assert!(saved.contains("Your preferences are saved."), "{saved}");
+    let saved = post("theme=high-contrast").await;
+    assert!(saved.contains("Your preferences are saved."), "{saved}");
+    assert_eq!(
+        held(),
+        [
+            "motion reduce",
+            "profile calm",
+            "text-scale 150",
+            "theme high-contrast"
+        ]
+    );
+    let page = call(addr, "GET", "/page/preferences", "").await;
+    for kept in ["reduce", "150", "calm", "high-contrast"] {
+        assert!(
+            page.contains(&format!("value=\"{kept}\" selected")),
+            "{kept}: {page}"
+        );
+    }
+
+    // Rule 2: "No preference" (the empty value) removes that name alone.
+    post("text-scale=").await;
+    assert_eq!(
+        held(),
+        ["motion reduce", "profile calm", "theme high-contrast"]
+    );
+
+    // Rule 3: a body naming nothing changes nothing and says so in words.
+    for body in ["", "="] {
+        let said = post(body).await;
+        assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+        assert!(
+            said.contains("Nothing was changed: no preference was named."),
+            "{said}"
+        );
+    }
+    assert_eq!(
+        held(),
+        ["motion reduce", "profile calm", "theme high-contrast"]
+    );
+
+    // Rule 4: one bad name or value writes nothing, and the refusal quotes no token of it.
+    for body in [
+        "spacing=wide&motion=zqxvalue",
+        "spacing=wide&zqxname=reduce",
+        "spacing=wide&config=zqxvalue",
+    ] {
+        let refused = post(body).await;
+        assert!(!refused.starts_with("HTTP/1.1 200"), "{refused}");
+        assert!(!refused.contains("zqx"), "quoted: {refused}");
+        assert!(!refused.contains("wide"), "quoted: {refused}");
+    }
+    assert_eq!(
+        held(),
+        ["motion reduce", "profile calm", "theme high-contrast"]
+    );
+
+    // Rule 5: two saves naming different settings, sent at once, both land.
+    let (a, b) = tokio::join!(post("spacing=wide"), post("target-size=large"));
+    assert!(a.contains("Your preferences are saved."), "{a}");
+    assert!(b.contains("Your preferences are saved."), "{b}");
+    assert_eq!(
+        held(),
+        [
+            "motion reduce",
+            "profile calm",
+            "spacing wide",
+            "target-size large",
+            "theme high-contrast"
+        ]
+    );
+
+    // An older client's body, which names every name the form holds, stores exactly its
+    // nonempty pairs, as a replace did.
+    post("motion=&text-scale=200&spacing=&target-size=&theme=&profile=&config=focus").await;
+    assert_eq!(held(), ["config focus", "text-scale 200"]);
+
+    // Rule 6: a stored name this host does not know is kept by an unrelated save. The same
+    // store on a host with config switching off, where `config` is not a name a person sets:
+    // its form does not hold `config`, and a save of the whole form keeps it.
+    let off = serve_sharing(&prefs, Policy::new("default", Switch::Off).unwrap()).await;
+    let page = call(off, "GET", "/page/preferences", "").await;
+    assert!(!page.contains(">Layout<"), "no layout choice: {page}");
+    let saved = call(
+        off,
+        "POST",
+        "/preference",
+        "motion=reduce&text-scale=200&spacing=&target-size=&theme=dark&profile=",
+    )
+    .await;
+    assert!(saved.contains("Your preferences are saved."), "{saved}");
+    assert_eq!(
+        held(),
+        [
+            "config focus",
+            "motion reduce",
+            "text-scale 200",
+            "theme dark"
+        ]
+    );
 }

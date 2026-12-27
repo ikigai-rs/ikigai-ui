@@ -4,8 +4,15 @@
 //!
 //! | Name | Kind | What it is |
 //! |---|---|---|
-//! | `urn:iki:ui:preference:person:{p}` | resource | person `p`'s preferences, ONE resource: Source answers `name value` lines, Sink replaces the whole set, Delete clears it, Exists says whether any pair is stored; by that person only ([`Preferences`]) |
+//! | `urn:iki:ui:preference:person:{p}` | resource | person `p`'s preferences, ONE resource: Source answers `name value` lines, Sink sets only the names its body gives (an empty value removing one; decision 27), Delete clears it, Exists says whether any pair is stored; by that person only ([`Preferences`]) |
 //! | `urn:iki:ui:profile:name:{profile}` | list of names | a profile's setting values, one `name value` per line, from `assets/profile/` ([`PROFILES`]) |
+//!
+//! Saving one preference changes only that one (decision 27, ledger #5284): a Sink's body is a
+//! patch ([`parse_patch`]), merged into the stored set ([`merge`]) in one step under the
+//! store's lock. A name the body leaves out stays as stored, a stored name this version does
+//! not know (written by a newer version, or a `config` the host no longer offers) included; a
+//! name with an empty value ("No preference" on the form) removes that name; a body that names
+//! nothing changes nothing and says so; one bad name or value writes nothing.
 //!
 //! The pairs are the resource's BODY, never part of its name, so a write's name (in a trace or
 //! door line) never says which setting a person set. A stored `profile` pair names the profile
@@ -124,27 +131,75 @@ fn admits(setting: &str, value: &str) -> bool {
 /// One person's stated pairs, by setting.
 pub type Pairs = BTreeMap<String, String>;
 
-/// Check a Sink's body, all or nothing: at most [`MAX_BODY`] bytes (checked before it is
-/// parsed), `name value` lines ([`MEDIA_TYPE`], or no media type) or a form body ([`FORM`]),
-/// each name once and one a person sets ([`settable_names`]), each value admitted. An empty
-/// value states no preference for that name; a form field with no name (a submit button's) is
-/// no pair. A body with no pair is refused, never a clear.
-/// A refusal never repeats a token from the body it did not know: a name that is not one a
-/// person sets is refused without quoting it (it may be a value, `reduce motion`). The two
-/// refusals about a known setting (given twice, not one of its values) name the setting, so
-/// the person is told which control is in error, and never the value.
+/// What one Sink changes, by setting: `Some(value)` sets the name, `None` (the body's empty
+/// value) removes it. A name not in it is left as it is stored (decision 27).
+pub type Patch = BTreeMap<String, Option<String>>;
+
+/// `held` with `patch` laid over it: each name in `patch` set or removed, every other name in
+/// `held` kept, a name this version does not know included (decision 27, rule 6).
+pub fn merge(held: &mut Pairs, patch: &Patch) {
+    for (name, value) in patch {
+        match value {
+            Some(v) => {
+                held.insert(name.clone(), v.clone());
+            }
+            None => {
+                held.remove(name);
+            }
+        }
+    }
+}
+
+/// A body's stated pairs, as a replace of an empty set would store them: [`parse_patch`]'s
+/// set values, and a body with no pair refused. A screen reads a set this way; a Sink does not
+/// (it merges [`parse_patch_offering`]'s patch, decision 27).
 pub fn parse_body(content: &[u8], content_type: Option<&str>) -> Result<Pairs, Error> {
     parse_body_offering(content, content_type, &[])
 }
 
-/// [`parse_body`] where the host offers the ui-configs `configs` (ledger #5204): `config` is
-/// then a name a person sets, its value one of `configs`. With none offered (switching off),
-/// a body naming `config` is refused as any name a person does not set, never quoting it.
+/// [`parse_body`] where the host offers the ui-configs `configs` ([`parse_patch_offering`]).
 pub fn parse_body_offering(
     content: &[u8],
     content_type: Option<&str>,
     configs: &[String],
 ) -> Result<Pairs, Error> {
+    let patch = parse_patch_offering(content, content_type, configs)?;
+    if patch.is_empty() {
+        return Err(Error::InvalidArgument {
+            name: "content".into(),
+            detail: "no pair".into(),
+        });
+    }
+    Ok(patch
+        .into_iter()
+        .filter_map(|(n, v)| Some((n, v?)))
+        .collect())
+}
+
+/// Check a Sink's body, all or nothing: at most [`MAX_BODY`] bytes (checked before it is
+/// parsed), `name value` lines ([`MEDIA_TYPE`], or no media type) or a form body ([`FORM`]),
+/// each name once and one a person sets ([`settable_names`]), each value admitted. A name with
+/// a value sets it; a name with an empty value removes it (`None`); a name the body leaves out
+/// is not in the patch, so a Sink leaves it as stored ([`merge`], decision 27). A form field
+/// with no name (a submit button's) is no pair; a body with no pair is the empty patch, which
+/// changes nothing.
+/// A refusal never repeats a token from the body it did not know: a name that is not one a
+/// person sets is refused without quoting it (it may be a value, `reduce motion`). The two
+/// refusals about a known setting (given twice, not one of its values) name the setting, so
+/// the person is told which control is in error, and never the value.
+pub fn parse_patch(content: &[u8], content_type: Option<&str>) -> Result<Patch, Error> {
+    parse_patch_offering(content, content_type, &[])
+}
+
+/// [`parse_patch`] where the host offers the ui-configs `configs` (ledger #5204): `config` is
+/// then a name a person sets, its value one of `configs`. With none offered (switching off),
+/// a body naming `config` is refused as any name a person does not set, never quoting it (a
+/// `config` already stored is kept by a Sink all the same: [`merge`]).
+pub fn parse_patch_offering(
+    content: &[u8],
+    content_type: Option<&str>,
+    configs: &[String],
+) -> Result<Patch, Error> {
     let settable = |n: &str| settable(n) || (n == crate::setting::CONFIG && !configs.is_empty());
     let admits = |n: &str, v: &str| {
         if n == crate::setting::CONFIG {
@@ -194,11 +249,7 @@ pub fn parse_body_offering(
             )))
         }
     };
-    if pairs.is_empty() {
-        return Err(refuse("no pair: a clear is a Delete".into()));
-    }
-    let mut seen = std::collections::BTreeSet::new();
-    let mut stated = Pairs::new();
+    let mut stated = Patch::new();
     for (n, v) in pairs {
         if !settable(&n) {
             // Never quoted: what stands in the name's place may be a value (`reduce motion`).
@@ -206,16 +257,17 @@ pub fn parse_body_offering(
                 "a name in the body is not a setting a person sets".into(),
             ));
         }
-        if !seen.insert(n.clone()) {
+        if stated.contains_key(&n) {
             return Err(refuse(format!("`{n}` is given twice")));
         }
         if v.is_empty() {
+            stated.insert(n, None);
             continue;
         }
         if !admits(&n, &v) {
             return Err(refuse(format!("not a value of `{n}`")));
         }
-        stated.insert(n, v);
+        stated.insert(n, Some(v));
     }
     Ok(stated)
 }
@@ -394,8 +446,13 @@ impl Preferences {
     /// The endpoint a host binds at `urn:iki:ui:preference:person:{p}`.
     ///
     /// Source answers the stated pairs as `name value` lines ([`MEDIA_TYPE`]); Sink takes
-    /// `content` ([`parse_body`]) and REPLACES the whole set, answering one sentence ([`SAID`]);
-    /// Delete clears every pair; Exists says whether any pair is stored.
+    /// `content` ([`parse_patch`]) and changes ONLY the names it gives (decision 27): a value
+    /// sets that name, an empty value removes it, and every stored name the body leaves out,
+    /// one this version does not know included, stays as it is. It answers one sentence
+    /// ([`SAID`]): [`SAVED_SENTENCE`], or [`NOTHING_NAMED`] when the body names nothing (and
+    /// nothing is written). The read of the stored set and the write of the merged one are one
+    /// step under the store's lock. Delete clears every pair; Exists says whether any pair is
+    /// stored.
     ///
     /// Every verb requires `urn:cap:principal:*` (root holds every scope) and is
     /// existence-sensitive. Who answers what:
@@ -453,16 +510,23 @@ impl Preferences {
                         } else {
                             None
                         };
-                        parse_body_offering(&content, media.as_deref(), &store.config_choices())
+                        parse_patch_offering(&content, media.as_deref(), &store.config_choices())
                     })();
-                    let stated = parsed.inspect_err(|_| inv.nothing_written())?;
-                    let mut held = store.held();
-                    if stated.is_empty() {
-                        held.remove(&person);
-                    } else {
-                        held.insert(person, stated);
+                    let patch = parsed.inspect_err(|_| inv.nothing_written())?;
+                    if patch.is_empty() {
+                        inv.nothing_written();
+                        return Ok(said(NOTHING_NAMED));
                     }
-                    Ok(said("Your preferences are saved."))
+                    // The read of the stored set and the write of the merged one are one step:
+                    // the store's lock is held from one to the other, so two saves naming
+                    // different settings, sent at once, both land.
+                    let mut held = store.held();
+                    let mut mine = held.remove(&person).unwrap_or_default();
+                    merge(&mut mine, &patch);
+                    if !mine.is_empty() {
+                        held.insert(person, mine);
+                    }
+                    Ok(said(SAVED_SENTENCE))
                 }
                 Verb::Delete => {
                     store.held().remove(&person);
@@ -509,8 +573,10 @@ fn description() -> Description {
         .action(
             verb(
                 Verb::Sink,
-                "Replace every pair with the body's: `name value` lines, or a form body. An \
-                 empty value states no preference. Answers one sentence.",
+                "Set only the names the body gives: `name value` lines, or a form body. A \
+                 name with an empty value removes that name's value; every name the body \
+                 leaves out stays as stored. A body naming nothing changes nothing and says \
+                 so. One bad name or value writes nothing. Answers one sentence.",
             )
             .input(
                 ArgSpec::new("content")
@@ -542,6 +608,11 @@ fn said(sentence: &str) -> Representation {
         .into_bytes(),
     )
 }
+
+/// A Sink's sentence when it stored its patch.
+pub const SAVED_SENTENCE: &str = "Your preferences are saved.";
+/// A Sink's sentence when its body named no preference: nothing was changed.
+pub const NOTHING_NAMED: &str = "Nothing was changed: no preference was named.";
 
 /// What a Sink answers: one HTML sentence.
 pub const SAID: &str = "text/html; charset=utf-8";
@@ -589,8 +660,9 @@ pub fn screen(person: &str, stated: &Pairs) -> Result<Node, Error> {
 /// posting to the person's preferences, with a choice per setting a person sets
 /// ([`settable_names`]: the accessibility settings, the theme, then the profile), each labeled
 /// by the setting and opening with [`NO_PREFERENCE`] (an empty value), the stated value
-/// selected, and one Save. Saving replaces every pair, so choosing "No preference" clears that
-/// one. `action` is a door path of the host's (`None`: the html face's submit rule).
+/// selected, and one Save. The form sends every name it holds, and a save changes only the
+/// names sent (decision 27), so choosing "No preference" clears that one and a stored name the
+/// form does not hold is kept. `action` is a door path of the host's (`None`: the html face's submit rule).
 ///
 /// Every setting on it is an accessibility setting ([`setting::is_accessibility`]), whose
 /// stated value neither a host's pin nor a request's value overrides, so each is always a

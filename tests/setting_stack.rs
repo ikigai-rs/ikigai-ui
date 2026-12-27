@@ -312,8 +312,8 @@ fn a_write_to_a_preference_refreshes_an_open_page() {
         b"normal",
         "the single preference beats the profile"
     );
-    // A write replaces the set: without `spacing`, the profile's own.
-    sink(&kernel, &alice, ALICE, "profile low-vision").unwrap();
+    // An empty value removes `spacing` alone (decision 27): the profile's own then holds.
+    sink(&kernel, &alice, ALICE, "spacing").unwrap();
     assert_eq!(read(&scope), b"wide", "the profile's own spacing");
 }
 
@@ -532,11 +532,12 @@ fn a_person_sets_only_what_is_theirs_to_set() {
     // Over 1024 bytes, refused before it is parsed.
     let big = format!("motion reduce\n{}", " ".repeat(preference::MAX_BODY));
     invalid(sink(&kernel, &alice, ALICE, &big), "over the body limit");
-    // A body with no pair is refused, never a clear: the stored set stays.
+    // A body with no pair changes nothing, never a clear: the stored set stays (decision 27,
+    // rule 3; `tests/preference_merge.rs` holds the sentence it answers).
     for empty in ["", "\n\n"] {
-        invalid(sink(&kernel, &alice, ALICE, empty), "no pair");
+        sink(&kernel, &alice, ALICE, empty).unwrap();
     }
-    invalid(sink_form(&kernel, &alice, ALICE, ""), "an empty form");
+    sink_form(&kernel, &alice, ALICE, "").unwrap();
     assert_eq!(value(&prefs, ALICE, "motion"), "reduce");
     // A media type preferences do not take.
     let r = req(Verb::Sink, &preference::name(ALICE).unwrap())
@@ -546,7 +547,7 @@ fn a_person_sets_only_what_is_theirs_to_set() {
         issue(&kernel, r, &alice),
         Err(Error::InvalidArgument { .. })
     ));
-    // A form body replaces the whole set; an empty value states no preference for that name.
+    // A form body sets the names it gives; an empty value removes that name's value.
     sink_form(&kernel, &alice, ALICE, "motion=&spacing=wide&profile=").unwrap();
     assert_eq!(value(&prefs, ALICE, "motion"), "auto");
     assert_eq!(value(&prefs, ALICE, "spacing"), "wide");
@@ -556,16 +557,16 @@ fn a_person_sets_only_what_is_theirs_to_set() {
         &alice,
     )
     .unwrap();
-    assert_eq!(got.bytes, b"spacing wide\n");
+    // The theme stated earlier, which this body leaves out, stays as stored.
+    assert_eq!(got.bytes, b"spacing wide\ntheme high-contrast\n");
     // The clicked submit button, which has no name, as htmx sends it: no pair, never refused.
     sink_form(&kernel, &alice, ALICE, "motion=reduce&spacing=&=").unwrap();
     assert_eq!(value(&prefs, ALICE, "motion"), "reduce");
-    invalid(
-        sink_form(&kernel, &alice, ALICE, "="),
-        "a nameless field alone",
-    );
-    // Every value empty: a set with no pair, so nothing is stored and Exists says so.
-    sink_form(&kernel, &alice, ALICE, "spacing=").unwrap();
+    // A nameless field alone names nothing: nothing changes.
+    sink_form(&kernel, &alice, ALICE, "=").unwrap();
+    assert_eq!(value(&prefs, ALICE, "motion"), "reduce");
+    // Every stored value removed: nothing is stored and Exists says so.
+    sink_form(&kernel, &alice, ALICE, "spacing=&motion=&theme=").unwrap();
     assert!(issue(
         &kernel,
         req(Verb::Exists, &preference::name(ALICE).unwrap()),
@@ -925,8 +926,8 @@ fn a_refused_write_never_cuts_another_persons_cache() {
     still("Bob's Delete");
     assert!(sink(&kernel, &alice, ALICE, "motion sideways").is_err());
     still("Alice's refused body");
-    assert!(sink(&kernel, &alice, ALICE, "").is_err());
-    still("Alice's empty body");
+    sink(&kernel, &alice, ALICE, "").unwrap();
+    still("Alice's empty body, which changes nothing");
     // A write that stores is still cut.
     sink(&kernel, &alice, ALICE, "motion auto").unwrap();
     assert!(!kernel.is_cached_in(&face(), &alice, &scope));

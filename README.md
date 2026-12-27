@@ -322,8 +322,9 @@ projects.
   host's pin (`setting::Stack`) nor a request value overrides their stated preference, or their
   profile's, and a request value (`setting::request_space`, `Preferences::request_space`) fills
   such a setting only where they stated none. A host can pin any other setting. A person's preferences are ONE resource,
-  `urn:iki:ui:preference:person:{p}`, whose body holds `name value` pairs (a Sink replaces the
-  whole set), readable and writable by that person only (`preference::Preferences`), and a profile, `urn:iki:ui:profile:name:{profile}`, sets several
+  `urn:iki:ui:preference:person:{p}`, whose body holds `name value` pairs (a Sink sets only the
+  names it gives, an empty value removing one, and keeps every other stored name: saving one
+  preference changes only that one; Delete clears the set), readable and writable by that person only (`preference::Preferences`), and a profile, `urn:iki:ui:profile:name:{profile}`, sets several
   at once. The demo host mounts the preferences screen at `/page/preferences`; no face reads the
   accessibility settings yet, so only their defaults hold. The library's space answers
   each with its default; a host builds a named screen space (`setting::screen_space`) and
