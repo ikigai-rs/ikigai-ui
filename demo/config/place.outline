@@ -1,0 +1,12 @@
+# The place ui-config (ledger #5313): one place at a time. The groups are the first row, each
+# with the sum of its counts; the second row holds the pages of the place you are in. It names
+# no "support" entry, so the host's Support page is under "More": no page is lost.
+config name=place label="One place at a time" summary="The places first, then the pages of the one you are in."
+  navigation form=place
+    group name=talk label="Write"
+      entry name=contact
+    group name=explore label="Explore"
+      entry name=gallery
+      entry name=lenses
+      entry name=elements
+      entry name=workspace

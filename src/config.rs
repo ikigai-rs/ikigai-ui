@@ -177,6 +177,45 @@ pub struct Replace {
     pub at: usize,
 }
 
+/// One entry a config's navigation names: the host's entry, by name alone (a config may not
+/// relabel an entry or change its address).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ArrangedEntry {
+    /// The host's entry's name.
+    pub name: String,
+    /// Where it is declared.
+    pub at: usize,
+}
+
+/// One group of a config's navigation: its name, its label (the host's when the config gives
+/// none and the host declares the group), its entries in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ArrangedGroup {
+    /// Its name.
+    pub name: String,
+    /// Its label, if the config gives one.
+    pub label: Option<String>,
+    /// Its entries, in order.
+    pub entries: Vec<ArrangedEntry>,
+    /// Where it is declared.
+    pub at: usize,
+}
+
+/// A config's `navigation` part (ledger #5313): the form, the groups in order with their
+/// labels, and the entries in order ([`crate::navigation`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Arrangement {
+    /// The form.
+    pub form: crate::navigation::Form,
+    /// The groups, in order.
+    pub groups: Vec<ArrangedGroup>,
+    /// Where it is declared.
+    pub at: usize,
+}
+
 /// A config, read from either written form ([`parse`]). Built only by reading one: a config is
 /// data a host ships, never assembled in code.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,6 +235,8 @@ pub struct Config {
     pub screens: Vec<Part>,
     /// Its own custom elements.
     pub elements: Vec<Part>,
+    /// How it arranges the host's navigation, if it does.
+    pub navigation: Option<Arrangement>,
     /// What a position counts: `line` or `form`.
     pub unit: &'static str,
 }
@@ -237,6 +278,27 @@ impl Config {
                 .collect(),
             screens: self.screens.iter().map(part).collect(),
             elements: self.elements.iter().map(part).collect(),
+            navigation: self.navigation.as_ref().map(|a| Arrangement {
+                form: a.form,
+                at: 0,
+                groups: a
+                    .groups
+                    .iter()
+                    .map(|g| ArrangedGroup {
+                        name: g.name.clone(),
+                        label: g.label.clone(),
+                        at: 0,
+                        entries: g
+                            .entries
+                            .iter()
+                            .map(|e| ArrangedEntry {
+                                name: e.name.clone(),
+                                at: 0,
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            }),
             unit: "",
         }
     }
@@ -267,6 +329,14 @@ impl Config {
             "replaces": self.replaces.iter().map(|r| r.screen.clone()).collect::<Vec<_>>(),
             "screens": self.screens.iter().map(|p| format!("{PREFIX}{}:screen:name:{}", self.name, p.name)).collect::<Vec<_>>(),
             "elements": self.elements.iter().map(|p| format!("{PREFIX}{}:element:name:{}", self.name, p.name)).collect::<Vec<_>>(),
+            "navigation": self.navigation.as_ref().map(|a| serde_json::json!({
+                "form": a.form.word(),
+                "groups": a.groups.iter().map(|g| serde_json::json!({
+                    "name": g.name,
+                    "label": g.label,
+                    "entries": g.entries.iter().map(|e| e.name.clone()).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+            })),
         })
     }
 }
@@ -383,10 +453,10 @@ pub fn parse_outline(name: &str, bytes: &[u8]) -> Result<Config, Error> {
             let Some(section) = sections.last_mut() else {
                 return Err(r(at, "the indentation matches no line above it"));
             };
-            if !matches!(section.word.as_str(), "screen" | "element") {
+            if !matches!(section.word.as_str(), "screen" | "element" | "navigation") {
                 return Err(r(
                     at,
-                    "only a screen or an element has lines nested under it",
+                    "only a screen, an element or a navigation has lines nested under it",
                 ));
             }
             section.block.push((at, source.to_string()));
@@ -405,11 +475,190 @@ pub fn parse_outline(name: &str, bytes: &[u8]) -> Result<Config, Error> {
                     outline_body(name, &s.word, &part, &s.block, s.at)?,
                 ))
             }
+            "navigation" => {
+                navigation(
+                    &mut config,
+                    "line",
+                    s.at,
+                    &s.pairs,
+                    outline_groups(name, &s.block)?,
+                )?;
+                continue;
+            }
             _ => None,
         };
         section(&mut config, "line", s.at, &s.word, &s.pairs, body)?;
     }
     Ok(config)
+}
+
+/// One line (or form) nested in a navigation: its word, its pairs, where it is, and what is
+/// nested in it.
+struct NavLine {
+    word: String,
+    pairs: Vec<(String, String)>,
+    at: usize,
+    nested: Vec<NavLine>,
+}
+
+/// The lines nested under an outline's `navigation` line, as a tree by indentation.
+fn outline_groups(name: &str, block: &[(usize, String)]) -> Result<Vec<NavLine>, Error> {
+    let iri = format!("{PREFIX}{name}");
+    let mut out: Vec<NavLine> = Vec::new();
+    let mut indents: Vec<usize> = Vec::new();
+    for (at, source) in block {
+        let indent = source.len() - source.trim_start_matches(' ').len();
+        let trimmed = source.trim();
+        let (word, rest) = trimmed.split_once(' ').unwrap_or((trimmed, ""));
+        let line = NavLine {
+            word: word.to_string(),
+            pairs: words(&iri, *at, rest)?,
+            at: *at,
+            nested: Vec::new(),
+        };
+        let first = indents.is_empty();
+        while indents.last().is_some_and(|&i| i > indent) {
+            indents.pop();
+        }
+        if indents.is_empty() && !first {
+            return Err(refuse(
+                name,
+                "line",
+                *at,
+                "the indentation matches no line above it",
+            ));
+        }
+        if indents.last() != Some(&indent) {
+            indents.push(indent);
+        }
+        let depth = indents.len() - 1;
+        let mut list = &mut out;
+        for _ in 0..depth {
+            let Some(parent) = list.last_mut() else {
+                return Err(refuse(
+                    name,
+                    "line",
+                    *at,
+                    "the indentation matches no line above it",
+                ));
+            };
+            list = &mut parent.nested;
+        }
+        list.push(line);
+    }
+    Ok(out)
+}
+
+/// A config's `navigation` part, from either written form: `navigation form=…` holding
+/// `group name=… [label=…]` lines, each holding `entry name=…` lines.
+fn navigation(
+    config: &mut Config,
+    unit: &'static str,
+    at: usize,
+    pairs: &[(String, String)],
+    groups: Vec<NavLine>,
+) -> Result<(), Error> {
+    let name = config.name.clone();
+    let r = |at: usize, s: String| refuse(&name, unit, at, s);
+    let check = |at: usize, pairs: &[(String, String)]| -> Result<(), Error> {
+        for (k, v) in pairs {
+            if let Some(why) = forbidden_word(k) {
+                return Err(r(at, why.into()));
+            }
+            if forbidden_value(v) {
+                return Err(r(at, NO_STYLE.into()));
+            }
+        }
+        Ok(())
+    };
+    check(at, pairs)?;
+    if config.navigation.is_some() {
+        return Err(r(at, "a config has one navigation part".into()));
+    }
+    let form = match pairs {
+        [] => crate::navigation::Form::Bar,
+        [(k, v)] if k == "form" => crate::navigation::Form::parse(v).ok_or_else(|| {
+            r(
+                at,
+                format!(
+                    "`{}` is not a navigation form (bar, board, rail, place)",
+                    crate::echo::echo(v)
+                ),
+            )
+        })?,
+        _ => return Err(r(at, "a navigation is `navigation form=…`".into())),
+    };
+    let mut arrangement = Arrangement {
+        form,
+        groups: Vec::new(),
+        at,
+    };
+    for g in groups {
+        if let Some(why) = forbidden_word(&g.word) {
+            return Err(r(g.at, why.into()));
+        }
+        check(g.at, &g.pairs)?;
+        if g.word != "group" {
+            return Err(r(
+                g.at,
+                "a navigation holds groups: `group name=… label=…`".into(),
+            ));
+        }
+        let get = |key: &str| {
+            g.pairs
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.clone())
+        };
+        let known = g.pairs.iter().all(|(k, _)| k == "name" || k == "label");
+        let Some(group) = get("name").filter(|n| segment_ok(n) && known) else {
+            return Err(r(
+                g.at,
+                "a group is `group name=… label=…`, its name one segment of a-z, 0-9 and -".into(),
+            ));
+        };
+        let mut entries = Vec::new();
+        for e in g.nested {
+            if let Some(why) = forbidden_word(&e.word) {
+                return Err(r(e.at, why.into()));
+            }
+            check(e.at, &e.pairs)?;
+            if e.word != "entry" {
+                return Err(r(e.at, "a group holds entries: `entry name=…`".into()));
+            }
+            if !e.nested.is_empty() {
+                return Err(r(e.at, "an entry has nothing nested under it".into()));
+            }
+            match e.pairs.as_slice() {
+                [(k, v)] if k == "name" && segment_ok(v) => entries.push(ArrangedEntry {
+                    name: v.clone(),
+                    at: e.at,
+                }),
+                [(k, _)] if k == "name" => {
+                    return Err(r(
+                        e.at,
+                        "an entry's name is one segment of a-z, 0-9 and -".into(),
+                    ))
+                }
+                _ => {
+                    return Err(r(
+                        e.at,
+                        "a config may not relabel an entry or change its address: an entry is \
+                         `entry name=…`"
+                            .into(),
+                    ))
+                }
+            }
+        }
+        arrangement.groups.push(ArrangedGroup {
+            name: group,
+            label: get("label"),
+            entries,
+            at: g.at,
+        });
+    }
+    config.navigation = Some(arrangement);
+    Ok(())
 }
 
 /// The `key=value` pairs of a part line, as text.
@@ -488,6 +737,7 @@ fn header_config(
         replaces: Vec::new(),
         screens: Vec::new(),
         elements: Vec::new(),
+        navigation: None,
         unit,
     };
     for (k, v) in pairs {
@@ -612,7 +862,7 @@ fn section(
         "kind" => return Err(r("a config adds no kind".into())),
         other => {
             return Err(r(format!(
-                "`{other}` is not part of a config (setting, replace, screen, element)"
+                "`{other}` is not part of a config (setting, replace, screen, element, navigation)"
             )))
         }
     }
@@ -664,10 +914,16 @@ pub fn parse_sexpr(name: &str, bytes: &[u8]) -> Result<Config, Error> {
                 let outline = crate::sexpr::read(&part_iri, source.join("\n").as_bytes())?;
                 Some((part, outline))
             }
+            "navigation" => {
+                let at = form;
+                let groups = sexpr_groups(name, &body, &mut form)?;
+                navigation(&mut config, "form", at, &pairs, groups)?;
+                continue;
+            }
             _ if !body.is_empty() => {
                 return Err(r(
                     form,
-                    "only a screen or an element has forms nested in it",
+                    "only a screen, an element or a navigation has forms nested in it",
                 ))
             }
             _ => None,
@@ -675,6 +931,36 @@ pub fn parse_sexpr(name: &str, bytes: &[u8]) -> Result<Config, Error> {
         section(&mut config, "form", form, word, &pairs, body)?;
     }
     Ok(config)
+}
+
+/// The forms nested in an s-expression `navigation`, as a tree, each counted in reading order
+/// after the `navigation` form (`form` is the count so far).
+fn sexpr_groups(name: &str, body: &[&Sexpr], form: &mut usize) -> Result<Vec<NavLine>, Error> {
+    let mut out = Vec::new();
+    for item in body {
+        *form += 1;
+        let at = *form;
+        let Sexpr::List(parts) = item else {
+            return Err(refuse(name, "form", at, "a navigation's part is a list"));
+        };
+        let Some(Sexpr::Symbol(word)) = parts.first() else {
+            return Err(refuse(
+                name,
+                "form",
+                at,
+                "a navigation's part begins with its word",
+            ));
+        };
+        let (pairs, nested) = keywords(name, at, &parts[1..])?;
+        let nested = sexpr_groups(name, &nested, form)?;
+        out.push(NavLine {
+            word: word.clone(),
+            pairs,
+            at,
+            nested,
+        });
+    }
+    Ok(out)
 }
 
 /// A form's `:key value` pairs, and the lists among them.
@@ -797,6 +1083,7 @@ pub fn validate(config: &Config) -> Result<(), Error> {
             open.extend(line.replacement.as_deref());
         }
     }
+    navigation_checks(config, None)?;
     references(config, &[])
 }
 
@@ -1129,6 +1416,16 @@ struct Inner {
     /// The config an operator selected for this run alone ([`Configs::select`]): the host's
     /// value of `config` in place of the default, written nowhere, the default unchanged.
     selected: Option<String>,
+    /// The host's navigation, as a config's arrangement is checked against it: its entries'
+    /// and its groups' names ([`Configs::navigation`]). `None`: the host declares none.
+    navigation: Option<Declared>,
+}
+
+/// The names a host's navigation declares.
+#[derive(Debug, Clone, Default)]
+struct Declared {
+    entries: Vec<String>,
+    groups: Vec<String>,
 }
 
 /// A host's shipped configs and its policy. Cloning shares it.
@@ -1149,6 +1446,71 @@ impl std::fmt::Debug for Configs {
 /// A shipped config's name, from its artifact's IRI (`{PREFIX}{c}:source`).
 fn artifact_name(a: &Artifact) -> Option<&str> {
     a.iri.strip_prefix(PREFIX)?.strip_suffix(SOURCE_SUFFIX)
+}
+
+/// A config's navigation against the host's: an entry the host does not declare is refused,
+/// naming its line, and so is a group with no label that the host does not declare (it would
+/// have no name to show), and the group name `more`, which is the last group's.
+fn navigation_checks(config: &Config, host: Option<&Declared>) -> Result<(), Error> {
+    let Some(a) = &config.navigation else {
+        return Ok(());
+    };
+    let r = |at: usize, s: String| refuse(&config.name, config.unit, at, s);
+    let mut groups = Vec::new();
+    let mut entries = Vec::new();
+    for g in &a.groups {
+        if g.name == crate::navigation::MORE {
+            return Err(r(
+                g.at,
+                format!(
+                    "`{}` is the group of the entries a config leaves out; name this group \
+                     otherwise",
+                    crate::navigation::MORE
+                ),
+            ));
+        }
+        if groups.contains(&&g.name) {
+            return Err(r(g.at, format!("the group `{}` is declared twice", g.name)));
+        }
+        groups.push(&g.name);
+        if let Some(label) = &g.label {
+            if label.trim().is_empty() || label.chars().any(char::is_control) {
+                return Err(r(
+                    g.at,
+                    "a group's `label` is words, with no control character".into(),
+                ));
+            }
+        }
+        for e in &g.entries {
+            if entries.contains(&&e.name) {
+                return Err(r(e.at, format!("the entry `{}` is named twice", e.name)));
+            }
+            entries.push(&e.name);
+        }
+    }
+    let Some(host) = host else {
+        return Ok(());
+    };
+    for g in &a.groups {
+        if g.label.is_none() && !host.groups.contains(&g.name) {
+            return Err(r(
+                g.at,
+                format!(
+                    "the group `{}` is not one of the host's, so it has a `label`",
+                    g.name
+                ),
+            ));
+        }
+        for e in &g.entries {
+            if !host.entries.contains(&e.name) {
+                return Err(r(
+                    e.at,
+                    format!("the host declares no navigation entry `{}`", e.name),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A replacement of a screen the host did not mark replaceable, refused at its line; then the
@@ -1219,8 +1581,51 @@ impl Configs {
                 entry_host: entry_host.to_string(),
                 compiled,
                 selected: None,
+                navigation: None,
             }),
         })
+    }
+
+    /// These configs, for a host whose navigation is `navigation` (ledger #5313): each shipped
+    /// config's `navigation` part is checked against it (an entry the host does not declare is
+    /// refused, naming its line), and so is a directory's file when it is read. Refused in words,
+    /// as [`Configs::new`] refuses, so a host stops at start.
+    ///
+    /// A directory shared by two hosts: a config there that names an entry one host does not
+    /// declare does not load in THAT host (refused as any config that does not validate), so a
+    /// person who chose it there sees the host's default and the sentence [`FELL_BACK`]; in the
+    /// other host it loads. A page never fails over it.
+    pub fn navigation(
+        &self,
+        navigation: &crate::navigation::Navigation,
+    ) -> Result<Configs, ConfigError> {
+        let declared = Declared {
+            entries: navigation.names(),
+            groups: navigation.group_names(),
+        };
+        for config in self.inner.compiled.values() {
+            navigation_checks(config, Some(&declared))
+                .map_err(|e| ConfigError(escape(&words_of(&e))))?;
+        }
+        let i = &self.inner;
+        Ok(Configs {
+            inner: Arc::new(Inner {
+                policy: i.policy.clone(),
+                shipped: i.shipped.clone(),
+                replaceable: i.replaceable.clone(),
+                entry: i.entry.clone(),
+                entry_host: i.entry_host.clone(),
+                compiled: i.compiled.clone(),
+                selected: i.selected.clone(),
+                navigation: Some(declared),
+            }),
+        })
+    }
+
+    /// The active config's navigation arrangement for `inv` (the default's when the choice is
+    /// not available here), or `None` when it has none or no config loads.
+    pub async fn arrangement(&self, inv: &Invocation<'_>) -> Option<Arrangement> {
+        self.active(inv).await.ok()?.0.navigation
     }
 
     /// The policy.
@@ -1318,6 +1723,7 @@ impl Configs {
                 entry_host: i.entry_host.clone(),
                 compiled: i.compiled.clone(),
                 selected: Some(name.to_string()),
+                navigation: i.navigation.clone(),
             }),
         })
     }
@@ -1451,6 +1857,7 @@ impl Configs {
     pub fn read(&self, name: &str, source: &Representation) -> Result<Config, Error> {
         let config = parse(name, &source.bytes, &source.repr_type.media_type)?;
         host_checks(&config, &self.inner.replaceable, &self.inner.entry)?;
+        navigation_checks(&config, self.inner.navigation.as_ref())?;
         Ok(config)
     }
 

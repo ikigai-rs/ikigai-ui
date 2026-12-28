@@ -125,29 +125,70 @@ pub const HOME_PAGE: (&str, &str) = ("home", "Home");
 pub const ENTRY_SCREEN: &str = "home";
 /// The host screens a ui-config may replace.
 pub const REPLACEABLE: [&str; 1] = ["contact"];
-/// The demo's four ui-configs, each an outline compiled in, or `config/{c}.outline` under
+/// The demo's seven ui-configs, each an outline compiled in, or `config/{c}.outline` under
 /// [`DIR`], which wins. Each has an s-expression twin under `demo/config/` that a test holds
-/// equal to it.
-pub const CONFIGS: [ikigai_ui::Artifact; 4] = [
+/// equal to it. The last three (ledger #5313) arrange the navigation: `board`, `rail`, `place`.
+pub const CONFIGS: [ikigai_ui::Artifact; 7] = [
     config_artifact!("default"),
     config_artifact!("compact"),
     config_artifact!("simplified"),
     config_artifact!("focus"),
+    config_artifact!("board"),
+    config_artifact!("rail"),
+    config_artifact!("place"),
 ];
 /// The s-expression form of each of [`CONFIGS`], by name.
-pub const CONFIG_SEXPRS: [(&str, &str); 4] = [
+pub const CONFIG_SEXPRS: [(&str, &str); 7] = [
     ("default", include_str!("../config/default.sexpr")),
     ("compact", include_str!("../config/compact.sexpr")),
     ("simplified", include_str!("../config/simplified.sexpr")),
     ("focus", include_str!("../config/focus.sexpr")),
+    ("board", include_str!("../config/board.sexpr")),
+    ("rail", include_str!("../config/rail.sexpr")),
+    ("place", include_str!("../config/place.sexpr")),
 ];
 
-/// The demo's ui-configs under `policy` (ledger #5204), refused in words when the policy's
-/// default is not one of them or does not load.
+/// How many messages the contact service holds, as a whole number: the contact entry's count.
+pub const MESSAGE_COUNT: &str = "urn:iki:uidemo:count:name:message";
+/// How many example lenses the lenses page lists, as a whole number: the lenses entry's count.
+pub const LENS_COUNT: &str = "urn:iki:uidemo:count:name:lens";
+/// The "Go to" box's address: a plain GET form whose field `q` names a page.
+pub const GOTO_PATH: &str = "/goto";
+/// The page "Go to" shows when no page has the name asked for.
+pub const GOTO_PAGE: (&str, &str) = ("goto", "Go to");
+
+/// The demo's declared navigation (ledger #5313): its pages in two groups, two of them with a
+/// count, and a "Go to" box. Shown, arranged by the active ui-config, when a person may switch
+/// ui-config; with switching off the demo serves its hand-written header as before.
+pub fn navigation() -> ikigai_ui::navigation::Navigation {
+    use ikigai_ui::navigation::{Entry, Navigation};
+    Navigation::new(
+        &[("explore", "Explore"), ("talk", "Talk to us")],
+        vec![
+            Entry::new("gallery", "Gallery", &page_href("gallery"), "explore").page("gallery"),
+            Entry::new("elements", "Elements", &page_href("elements"), "explore").page("elements"),
+            Entry::new("lenses", "Lenses", &page_href(LENSES_PAGE), "explore")
+                .page(LENSES_PAGE)
+                .count(LENS_COUNT, "lenses to try"),
+            Entry::new("workspace", "Workspace", WORKSPACE_PATH, "explore")
+                .page_ending(&format!(":resource:{WORKSPACE}")),
+            Entry::new("contact", "Contact", &page_href("contact"), "talk")
+                .page("contact")
+                .count(MESSAGE_COUNT, "messages received"),
+            Entry::new("support", "Support", &page_href("support"), "talk").page("support"),
+        ],
+    )
+    .and_then(|n| n.goto("Go to", GOTO_PATH, "q"))
+    .expect("the demo's navigation holds together")
+}
+
+/// The demo's ui-configs under `policy` (ledger #5204), checked against its navigation (ledger
+/// #5313), refused in words when the policy's default is not one of them or does not load.
 pub fn configs(
     policy: ikigai_ui::config::Policy,
 ) -> Result<ikigai_ui::config::Configs, ikigai_ui::ConfigError> {
-    ikigai_ui::config::Configs::new(&CONFIGS, &REPLACEABLE, ENTRY_SCREEN, "gallery", policy)
+    ikigai_ui::config::Configs::new(&CONFIGS, &REPLACEABLE, ENTRY_SCREEN, "gallery", policy)?
+        .navigation(&navigation())
 }
 
 /// What one demo host holds beside its store: its ui-configs and policy, and every person's
@@ -843,7 +884,7 @@ fn page_name(inv: &Invocation<'_>) -> Result<(&'static str, &'static str), Error
     PAGES
         .iter()
         .copied()
-        .chain([PREFERENCES_PAGE, HOME_PAGE])
+        .chain([PREFERENCES_PAGE, HOME_PAGE, GOTO_PAGE])
         .find(|(n, _)| *n == name)
         .ok_or_else(|| Error::NotFound(format!("no demo page `{name}`")))
 }
@@ -871,6 +912,22 @@ fn gallery_links() -> String {
          </ul>\n</section>",
         page_href(LENSES_PAGE)
     )
+}
+
+/// The "Go to" page when no page has the name asked for: every page, by name.
+fn goto_fragment() -> String {
+    let mut body =
+        String::from("<h1>Go to</h1>\n<p>No page has that name. These are the pages:</p>\n<ul>\n");
+    for (name, title) in PAGES {
+        body.push_str(&format!(
+            "<li><a href=\"{}\">{title}</a></li>\n",
+            page_href(name)
+        ));
+    }
+    body.push_str(&format!(
+        "<li><a href=\"{WORKSPACE_PATH}\">Workspace</a></li>\n</ul>"
+    ));
+    body
 }
 
 async fn lenses_fragment(inv: &Invocation<'_>) -> Result<Representation, Error> {
@@ -960,13 +1017,85 @@ pub fn site() -> EndpointSpace {
     site_with(false)
 }
 
+/// The navigation's two counts (ledger #5313), each a whole number as JSON: how many messages
+/// the contact service holds ([`MESSAGE_COUNT`]; a number, never who wrote), and how many
+/// example lenses there are ([`LENS_COUNT`]); and the "Go to" box's answer ([`GOTO_PATH`]).
+pub fn counts(store: Store) -> EndpointSpace {
+    let count = |id: &str, summary: &str| {
+        Description::new(id)
+            .title(id)
+            .summary(summary)
+            .verb(Verb::Source)
+            .verb(Verb::Meta)
+            .output(JSON)
+    };
+    EndpointSpace::new()
+        .bind(
+            Exact::new(MESSAGE_COUNT),
+            FnEndpoint::new("uidemo-count-message", move |_: &Invocation<'_>| {
+                let n = store.lock().map_err(|_| Error::Endpoint("the store is poisoned".into()))?.len();
+                // Not cacheable: a new message changes it and nothing records that here.
+                Ok(Representation::new(ReprType::new(JSON), n.to_string().into_bytes()))
+            })
+            .with_description(count("uidemo-count-message", "How many messages the contact service holds.")),
+        )
+        .bind(
+            Exact::new(LENS_COUNT),
+            AsyncFnEndpoint::new("uidemo-count-lens", |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+                Box::pin(async move {
+                    let instance = Iri::parse(format!(
+                        "{}{}",
+                        ikigai_ui::lens::INSTANCE,
+                        ikigai_ui::scene::EXAMPLE_GRAPH
+                    ))
+                    .expect("an IRI");
+                    let registered = inv.issue(Request::new(Verb::Source, instance)).await?;
+                    let names: Vec<String> = serde_json::from_slice(&registered.bytes)
+                        .map_err(|e| invalid("lenses", format!("invalid contact lens list: {e}")))?;
+                    let n = ikigai_ui::lens::precedence(&[names]).len();
+                    Ok(Representation::new(ReprType::new(JSON), n.to_string().into_bytes()).cacheable())
+                })
+            })
+            .with_description(count("uidemo-count-lens", "How many example lenses the lenses page lists.")),
+        )
+        .bind(
+            Exact::new(format!("{BASE}goto")),
+            AsyncFnEndpoint::new("uidemo-goto", |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+                Box::pin(async move {
+                    let asked = inv.optional_str("q")?.unwrap_or_default().trim().to_lowercase();
+                    let found = PAGES.iter().find(|(name, title)| {
+                        !asked.is_empty() && (*name == asked || title.to_lowercase() == asked)
+                    });
+                    let name = found.map(|(n, _)| *n).unwrap_or(GOTO_PAGE.0);
+                    let mut request = Request::new(
+                        Verb::Source,
+                        Iri::parse(format!("{BASE}page:{name}")).expect("an IRI"),
+                    );
+                    if let Some(theme) = inv.optional_str("theme")? {
+                        request = request.with_arg("theme", ArgRef::Inline(theme.into()));
+                    }
+                    inv.issue(request).await
+                })
+            })
+            .with_description(
+                Description::new("uidemo-goto")
+                    .title("Go to")
+                    .summary("The page whose name is q (its name or its title, any case), else a page that lists every page.")
+                    .verb(Verb::Source)
+                    .verb(Verb::Meta)
+                    .input(ArgSpec::new("q").summary("a page's name").class(XSD_STRING).optional())
+                    .input(ArgSpec::new("theme").summary("the palette").class(XSD_STRING).optional())
+                    .output(HTML),
+            ),
+        )
+}
+
 /// [`site`], with the layout link beside the theme chooser when `switching`.
 pub fn site_with(switching: bool) -> EndpointSpace {
-    let space = site_space();
     if !switching {
-        return space;
+        return site_space(true);
     }
-    space.bind(
+    site_space(false).bind(
         UriTemplate::parse(format!("{}uidemo:{{theme}}", ikigai_ui::CHOOSER_OVERRIDE))
             .expect("a template"),
         FnEndpoint::new("uidemo-chooser", |inv: &Invocation<'_>| {
@@ -993,7 +1122,10 @@ pub fn site_with(switching: bool) -> EndpointSpace {
     )
 }
 
-fn site_space() -> EndpointSpace {
+/// The demo's own names; `header` keeps its hand-written header (switching off). Without it
+/// the header holds nothing of the demo's: the declared navigation draws the pages instead.
+fn site_space(header: bool) -> EndpointSpace {
+    let hand_written = header;
     let header = PAGES
         .iter()
         .map(|(name, title)| (page_href(name), *title, *name == "gallery"))
@@ -1007,7 +1139,11 @@ fn site_space() -> EndpointSpace {
             format!("<li><a href=\"{href}\"{alias}>{title}</a></li>")
         })
         .collect::<String>();
-    let header = format!("<nav aria-label=\"Site\"><ul role=\"list\">{header}</ul></nav>");
+    let header = if hand_written {
+        format!("<nav aria-label=\"Site\"><ul role=\"list\">{header}</ul></nav>")
+    } else {
+        String::new()
+    };
     EndpointSpace::new()
         .bind(
             Exact::new(format!("{BASE}header")),
@@ -1074,6 +1210,9 @@ fn site_space() -> EndpointSpace {
                         let (name, _) = page_name(inv)?;
                         if name == LENSES_PAGE {
                             return lenses_fragment(inv).await;
+                        }
+                        if name == GOTO_PAGE.0 {
+                            return Ok(html(goto_fragment().into_bytes()));
                         }
                         let (head, iri, face) = fragment_parts(name);
                         let mut request =
@@ -1260,9 +1399,13 @@ pub fn root(store: Store) -> Arc<dyn Space> {
 /// switching allowed, the header carries a link to the preferences screen beside the theme
 /// chooser, where the layout is chosen.
 pub fn root_with(store: Store, host: &Host) -> Arc<dyn Space> {
+    let switching = host.configs.offers_choice();
     let family = ikigai_ui::Pages::new("uidemo", BASE)
         .lenses(true)
         .workspaces(true)
+        // The declared navigation (ledger #5313), only where a person may choose a layout: with
+        // switching off the hand-written header holds, byte for byte.
+        .navigation(switching)
         // The demo has no look of its own, so it takes ikigai-ui's.
         .stylesheet("/ui/base.css")
         .script(NAV_SCRIPT_PATH)
@@ -1270,6 +1413,10 @@ pub fn root_with(store: Store, host: &Host) -> Arc<dyn Space> {
         .expect("a valid family");
     #[allow(unused_mut)]
     let mut spaces: Vec<Arc<dyn Space>> = vec![
+        Arc::new(ikigai_ui::navigation::space(
+            navigation(),
+            Some(host.configs.clone()),
+        )),
         Arc::new(preferences(host.preferences.clone())),
         Arc::new(
             host.configs
@@ -1281,7 +1428,8 @@ pub fn root_with(store: Store, host: &Host) -> Arc<dyn Space> {
         // `debug` workspace, its selection starting on the demo's own contact service.
         Arc::new(debugger().0),
         Arc::new(family),
-        Arc::new(site_with(host.configs.offers_choice())),
+        Arc::new(site_with(switching)),
+        Arc::new(counts(store.clone())),
         Arc::new(service(store)),
         Arc::new(screens()),
         // The example lenses over the contact graph, and the SPARQL store they run on (#3518).
@@ -1354,6 +1502,7 @@ fn door_with_root(root: &str) -> EdgeConfig {
         routes: RouteTable::new(vec![
             route("/", &format!("{BASE}page:{root}")),
             route(NAV_SCRIPT_PATH, &format!("{BASE}nav.js")),
+            route(GOTO_PATH, &format!("{BASE}goto")),
             route("/page/{name}", &format!("{BASE}page:{{name}}")),
             // A lensed view as a page in the shell (ledger #3538), the IRI one segment.
             route(

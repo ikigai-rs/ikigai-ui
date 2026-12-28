@@ -1,0 +1,12 @@
+# The rail ui-config (ledger #5313): the pages down the start side of the page, each with its
+# count; where the page is narrow, one "Pages" disclosure above it.
+config name=rail label="Side rail" summary="Pages down the side, with room for the page."
+  navigation form=rail
+    group name=explore label="Explore"
+      entry name=gallery
+      entry name=elements
+      entry name=lenses
+      entry name=workspace
+    group name=talk label="Write and ask"
+      entry name=contact
+      entry name=support

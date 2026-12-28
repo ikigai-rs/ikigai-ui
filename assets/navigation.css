@@ -1,0 +1,117 @@
+/* ikigai-ui: the page navigation's four forms (ledger #5313), linked from inside the
+ * navigation itself, so a page without one links nothing and serves what it served before.
+ * Every color is a token; every length is in rem or em, so text size moves it; no form needs
+ * a script. Every target is at least 24 by 24 CSS px (WCAG 2.2 SC 2.5.8). A count's number has
+ * a fixed width in tabular figures, so a count that changes does not move the links after it.
+ */
+
+.ui-nav {
+  padding: 0.5rem 1rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+}
+.ui-nav ul { list-style: none; margin: 0; padding: 0; }
+.ui-nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 1.5rem;
+  min-width: 1.5rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--radius);
+  text-decoration: none;
+  font-weight: 600;
+}
+.ui-nav a:hover { text-decoration: underline; }
+.ui-nav a[aria-current="page"],
+.ui-nav a[aria-current="true"] {
+  color: var(--fg);
+  background: var(--bg);
+  text-decoration: underline;
+  text-decoration-thickness: 0.15em;
+}
+.ui-nav-label { display: block; font-size: 0.875rem; color: var(--muted); font-weight: 600; }
+.ui-nav-count { font-weight: 400; color: var(--muted); }
+.ui-nav-number {
+  display: inline-block;
+  min-width: 2ch;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--fg);
+}
+.ui-nav-groups { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; }
+.ui-nav-group ul { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+
+/* bar: the groups on one line that wraps. */
+.ui-nav-bar .ui-nav-group { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; }
+
+/* board: the counted entries as tiles, the rest a plain line of links below. */
+.ui-nav-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr));
+  gap: 0.5rem;
+  margin-bottom: 0.5rem !important;
+}
+.ui-nav-tile {
+  display: flex !important;
+  flex-direction: column;
+  align-items: flex-start !important;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.5rem 0.75rem !important;
+  border: 1px solid var(--rule);
+  background: var(--bg);
+}
+.ui-nav-tile .ui-nav-number { font-size: 1.5rem; min-width: 0; text-align: start; }
+@media (max-width: 30em) {
+  .ui-nav-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ui-nav-tile .ui-nav-number { font-size: 1.125rem; }
+}
+
+/* rail: the groups in a column at the start side; where the page is narrow, one "Pages"
+ * disclosure above it. */
+.ui-nav-rail .ui-nav-group { margin-top: 0.75rem; }
+.ui-nav-rail .ui-nav-group ul { flex-direction: column; }
+.ui-nav-rail .ui-nav-group a { display: flex; justify-content: space-between; }
+.ui-nav-rail summary {
+  min-height: 1.5rem;
+  padding: 0.25rem 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+@media (min-width: 48em) {
+  body:has(> nav.ui-nav-rail) {
+    display: grid;
+    grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+  }
+  body:has(> nav.ui-nav-rail) > header,
+  body:has(> nav.ui-nav-rail) > #status { grid-column: 1 / -1; }
+  body:has(> nav.ui-nav-rail) > header { grid-row: 1; }
+  body:has(> nav.ui-nav-rail) > #status { grid-row: 2; }
+  body:has(> nav.ui-nav-rail) > nav.ui-nav-rail {
+    grid-column: 1;
+    grid-row: 3;
+    border-bottom: 0;
+    border-inline-end: 1px solid var(--rule);
+  }
+  body:has(> nav.ui-nav-rail) > main { grid-column: 2; grid-row: 3; margin: 0; }
+  .ui-nav-rail summary { display: none; }
+}
+
+/* place: the groups first, then the current group's entries. */
+.ui-nav-places { display: flex; flex-wrap: wrap; gap: 0.25rem 0.5rem; }
+.ui-nav-place .ui-nav-text { font-size: 1.0625rem; }
+.ui-nav-place + .ui-nav-group,
+.ui-nav-places + .ui-nav-group {
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--rule);
+}
+
+/* the "Go to" box. */
+.ui-nav-goto { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; margin-top: 0.5rem; }
+.ui-nav-goto input { min-height: 1.5rem; min-width: 0; max-width: 100%; font: inherit; }
+.ui-nav-goto button { min-height: 1.5rem; min-width: 1.5rem; font: inherit; }
