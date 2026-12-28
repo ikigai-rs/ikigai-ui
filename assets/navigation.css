@@ -75,7 +75,6 @@
 .ui-nav-rail .ui-nav-group { margin-top: 0.75rem; }
 .ui-nav-rail .ui-nav-group ul { flex-direction: column; }
 .ui-nav-rail .ui-nav-group a { display: flex; flex-wrap: wrap; justify-content: space-between; }
-.ui-nav-text { overflow-wrap: normal; word-break: keep-all; }
 .ui-nav-rail summary {
   min-height: 1.5rem;
   padding: 0.25rem 0;
