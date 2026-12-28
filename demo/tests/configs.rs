@@ -270,6 +270,43 @@ fn the_navigation_follows_the_active_config_and_switching_off_keeps_the_header()
     assert!(!page.contains("ui-nav"));
 }
 
+/// A fixed layout (ledger #5313, rework 4): switching off with `--config-default rail` serves the
+/// declared navigation in `rail`, not the hand-written header; the shipped default, which has no
+/// navigation part, keeps the header (and `switch_off.rs` holds those pages byte for byte).
+#[test]
+fn a_fixed_layout_with_a_navigation_part_draws_it_with_switching_off() {
+    for (default, form) in [("rail", "rail"), ("board", "board"), ("place", "place")] {
+        let host = Host::new(Policy::new(default, Switch::Off).unwrap()).unwrap();
+        assert!(host.configs.declares_navigation(), "{default}");
+        let kernel = ikigai_ui_demo::kernel(ikigai_ui_demo::root_with(Arc::default(), &host));
+        for name in ["gallery", "contact", "lenses", "support"] {
+            let page = page(&kernel, name, Scope::empty());
+            assert!(
+                page.contains(&format!(
+                    "<nav class=\"ui-nav ui-nav-{form}\" aria-label=\"Pages\">"
+                )),
+                "{default} {name}: {page}"
+            );
+            let header = page.split("</header>").next().unwrap();
+            assert!(!header.contains("aria-label=\"Site\""), "{default} {name}");
+            // Switching is off: still no layout link.
+            assert!(
+                !page.contains(ikigai_ui_demo::LAYOUT_LINK),
+                "{default} {name}"
+            );
+        }
+    }
+    // The four older configs have no navigation part: a fixed one keeps the header.
+    for default in ["default", "compact", "simplified", "focus"] {
+        let host = Host::new(Policy::new(default, Switch::Off).unwrap()).unwrap();
+        assert!(!host.configs.declares_navigation(), "{default}");
+        let kernel = ikigai_ui_demo::kernel(ikigai_ui_demo::root_with(Arc::default(), &host));
+        let page = page(&kernel, "contact", Scope::empty());
+        assert!(page.contains("<nav aria-label=\"Site\">"), "{default}");
+        assert!(!page.contains("ui-nav"), "{default}");
+    }
+}
+
 #[tokio::test]
 async fn the_go_to_box_opens_the_page_it_names_and_otherwise_lists_them() {
     let host = Host::new(shipped()).unwrap().select("rail").unwrap();

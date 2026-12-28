@@ -483,13 +483,21 @@ to its first entry with the sum of its counts, then the current group's entries)
 host offers and the config does not name is under a last group, "More", so no page is lost. A
 config may label a group but not relabel an entry or change its address; an entry the host does
 not declare is refused at validation, naming the line. A sum adds only counts with the same
-words; a group whose counts differ shows none. A count that cannot be read shows no number.
+words; a group whose counts differ, or that holds a count that could not be read, shows none
+(a part of the total is never shown as the total), and so does a sum that would overflow. A
+count that cannot be read shows no number. `rail` is sent closed: below 48em it is a "Pages"
+disclosure whose summary says the counts; from 48em, in a browser with `::details-content`,
+its content shows and the summary is hidden (elsewhere the disclosure stays, at every width).
+The native (GPUI) face reads the same arranged data and draws every form as `bar` does.
 
 The demo declares its six pages in two groups ("Explore" and "Talk to us"; Lenses and Contact
 with a count) and a "Go to" box (`/goto?q=`, the page whose name or title is `q`, else a page
 listing every page), and ships three more configs, `board`, `rail` and `place`. With switching
 on the preferences screen's Layout choice lists all seven, and `--config rail` opens a run in
-one. With switching off the demo serves its hand-written header, byte for byte as before:
+one. With switching off and a default config that has a `navigation` part
+(`--config-default rail`), the declared navigation is served in that fixed layout. With
+switching off and the shipped default, which has none, the demo serves its hand-written
+header, byte for byte as before:
 
 ```console
 $ cargo run -p ikigai-ui-demo -- --config-switch shipped --config rail

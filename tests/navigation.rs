@@ -460,7 +460,7 @@ fn place_reaches_every_page_through_its_group_s_first_entry() {
 }
 
 #[test]
-fn a_count_that_cannot_be_read_shows_no_number_and_a_sum_adds_only_one_meaning() {
+fn a_count_that_cannot_be_read_shows_no_number_and_leaves_no_sum() {
     let k = kernel("place");
     let json: serde_json::Value = serde_json::from_str(
         &read(&k, &format!("{}queue", navigation::ARRANGED), &viewer()).unwrap(),
@@ -480,15 +480,35 @@ fn a_count_that_cannot_be_read_shows_no_number_and_a_sum_adds_only_one_meaning()
     assert_eq!(entry("dashboard")["count"]["value"], 3);
     // "many" is not a whole number: no count at all, never 0.
     assert!(entry("broken")["count"].is_null());
-    // The two readable counts share their words, so they add.
-    assert_eq!(work["sum"]["value"], 5);
-    assert_eq!(work["sum"]["words"], "waiting on you");
+    // The work group holds a count that could not be read: no sum, so no part of the total is
+    // read as the total.
+    assert!(work["sum"].is_null(), "{work}");
     let html = read(&k, &format!("{}queue", navigation::HTML), &viewer()).unwrap();
     assert!(
-        html.contains("<span class=\"ui-nav-text\">Work</span> <span class=\"ui-nav-count\"><span class=\"ui-nav-number\">5</span> waiting on you</span>"),
+        html.contains("<span class=\"ui-nav-text\">Work</span></a>"),
         "{html}"
     );
     assert!(!html.contains(">0<"), "{html}");
+}
+
+#[test]
+fn a_sum_of_counts_with_the_same_words_adds_them() {
+    let group = navigation::Group {
+        name: "g".into(),
+        label: "G".into(),
+        entries: vec![
+            placed("a", Some((2, "waiting on you"))),
+            placed("b", Some((3, "waiting on you"))),
+            placed("c", None),
+        ],
+    };
+    assert_eq!(
+        group.sum(),
+        Some(navigation::Shown {
+            value: 5,
+            words: "waiting on you".into()
+        })
+    );
 }
 
 #[test]
@@ -504,6 +524,86 @@ fn a_sum_of_counts_with_different_words_is_not_shown() {
     assert_eq!(group.sum(), None);
 }
 
+#[test]
+fn a_sum_over_a_count_that_could_not_be_read_is_not_shown() {
+    // Two counts with the same words, one 3 and one unreadable: 3 would be read as the total.
+    let mut unread = placed("b", Some((0, "waiting on you")));
+    unread.count = None;
+    let group = navigation::Group {
+        name: "g".into(),
+        label: "G".into(),
+        entries: vec![placed("a", Some((3, "waiting on you"))), unread],
+    };
+    assert_eq!(group.sum(), None);
+}
+
+#[test]
+fn a_sum_that_overflows_is_not_shown() {
+    let group = navigation::Group {
+        name: "g".into(),
+        label: "G".into(),
+        entries: vec![
+            placed("a", Some((u64::MAX, "waiting on you"))),
+            placed("b", Some((1, "waiting on you"))),
+        ],
+    };
+    // No panic in a debug build, and no sum.
+    assert_eq!(group.sum(), None);
+}
+
+fn summed(counts: &[(&str, Option<u64>)]) -> String {
+    let nav = Navigation::new(
+        &[("work", "Work")],
+        vec![
+            Entry::new("a", "A", "/a", "work").count("urn:t:a", "waiting on you"),
+            Entry::new("b", "B", "/b", "work").count("urn:t:b", "waiting on you"),
+            Entry::new("c", "C", "/c", "work").count("urn:t:c", "new messages"),
+            Entry::new("d", "D", "/d", "work").count("urn:t:d", "new messages"),
+        ],
+    )
+    .unwrap();
+    let usable: Vec<&Entry> = nav.entries().iter().collect();
+    let arrangement = config::parse(
+        "rail",
+        b"config name=rail label=\"Rail\"\n  navigation form=rail\n",
+        config::OUTLINE,
+    )
+    .unwrap()
+    .navigation
+    .unwrap();
+    let readings = counts.iter().map(|(n, v)| (n.to_string(), *v)).collect();
+    let html = navigation::arrange(&nav, &usable, Some(&arrangement), "a", &readings).html();
+    let start = html.find("<summary>").unwrap();
+    let end = html.find("</summary>").unwrap();
+    html[start..end].to_string()
+}
+
+#[test]
+fn the_rail_s_summary_leaves_out_words_with_an_unreadable_or_overflowing_count() {
+    // Both readable: both meanings summed.
+    let all = summed(&[
+        ("a", Some(3)),
+        ("b", Some(1)),
+        ("c", Some(2)),
+        ("d", Some(0)),
+    ]);
+    assert!(all.contains("4 waiting on you"), "{all}");
+    assert!(all.contains("2 new messages"), "{all}");
+    // One "waiting on you" count unreadable: those words are left out, the others stay.
+    let one = summed(&[("a", Some(3)), ("b", None), ("c", Some(2)), ("d", Some(0))]);
+    assert!(!one.contains("waiting on you"), "{one}");
+    assert!(one.contains("2 new messages"), "{one}");
+    // An overflow is no sum either.
+    let over = summed(&[
+        ("a", Some(u64::MAX)),
+        ("b", Some(1)),
+        ("c", Some(2)),
+        ("d", Some(0)),
+    ]);
+    assert!(!over.contains("waiting on you"), "{over}");
+    assert!(over.contains("2 new messages"), "{over}");
+}
+
 fn placed(name: &str, count: Option<(u64, &str)>) -> navigation::Placed {
     navigation::Placed {
         name: name.into(),
@@ -511,6 +611,7 @@ fn placed(name: &str, count: Option<(u64, &str)>) -> navigation::Placed {
         href: format!("/{name}"),
         current: false,
         counted: count.is_some(),
+        words: count.map(|(_, w)| w.to_string()),
         count: count.map(|(value, words)| navigation::Shown {
             value,
             words: words.into(),

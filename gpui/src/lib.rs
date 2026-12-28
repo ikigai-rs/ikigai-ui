@@ -101,6 +101,7 @@ pub fn text<'a>(node: &'a Node, property: &str) -> Option<&'a str> {
     target_os = "windows"
 ))]
 pub mod native;
+pub mod navigation;
 #[cfg(all(
     feature = "scene",
     any(

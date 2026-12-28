@@ -23,11 +23,15 @@
   text-decoration: none;
   font-weight: 600;
 }
-.ui-nav a:hover { text-decoration: underline; }
+/* The underline is the label's only: a count's number and words are never underlined. */
+.ui-nav a:hover .ui-nav-text { text-decoration: underline; }
 .ui-nav a[aria-current="page"],
 .ui-nav a[aria-current="true"] {
   color: var(--fg);
   background: var(--bg);
+}
+.ui-nav a[aria-current="page"] .ui-nav-text,
+.ui-nav a[aria-current="true"] .ui-nav-text {
   text-decoration: underline;
   text-decoration-thickness: 0.15em;
 }
@@ -71,7 +75,10 @@
 }
 
 /* rail: the groups in a column at the start side; where the page is narrow, one "Pages"
- * disclosure above it. */
+ * disclosure above it, sent CLOSED so the page's own heading is near the top of a phone's
+ * screen. Where the page is wide, the disclosure's content shows whatever its open state and
+ * its summary is hidden, both only where ::details-content is supported: a browser without it
+ * keeps a working "Pages" disclosure at every width. */
 .ui-nav-rail .ui-nav-group { margin-top: 0.75rem; }
 .ui-nav-rail .ui-nav-group ul { flex-direction: column; }
 .ui-nav-rail .ui-nav-group a { display: flex; flex-wrap: wrap; justify-content: space-between; }
@@ -98,7 +105,12 @@
     border-inline-end: 1px solid var(--rule);
   }
   body:has(> nav.ui-nav-rail) > main { grid-column: 2; grid-row: 3; margin: 0; }
-  .ui-nav-rail summary { display: none; }
+}
+@supports selector(::details-content) {
+  @media (min-width: 48em) {
+    .ui-nav-pages::details-content { content-visibility: visible; display: block; }
+    .ui-nav-rail .ui-nav-pages > summary { display: none; }
+  }
 }
 
 /* place: the groups first, then the current group's entries. */

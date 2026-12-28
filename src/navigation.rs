@@ -27,8 +27,10 @@
 //! - [`Form::Board`]: the entries with a count are tiles across the top (one list, "Counts":
 //!   label, number, words); every group then lists the rest as a plain line of links.
 //! - [`Form::Rail`]: the groups in a column at the start side of the page, each entry with its
-//!   count, inside one `<details open>` whose summary ("Pages") is shown only where the page is
-//!   narrow, and says the counts.
+//!   count, inside one `<details>` named "Pages", sent CLOSED: where the page is narrow it is
+//!   a disclosure above the page whose summary says the counts; where it is wide (48em) and the
+//!   browser has `::details-content`, its content shows whatever the open state and the summary
+//!   is hidden. A browser without `::details-content` keeps the disclosure at every width.
 //! - [`Form::Place`]: the groups are the first row, each a link to its first entry with the
 //!   sum of its counts; the second row holds the entries of the current page's group.
 //!
@@ -36,7 +38,9 @@
 //! last group, "More" ([`MORE`]).
 //!
 //! **A sum adds only counts with the same meaning** (the same words). A group whose counts have
-//! different words shows no sum. A count that cannot be read (refused, not found, not a whole
+//! different words shows no sum; nor does a group holding a count that could not be read (its
+//! sum would be read as the total), nor a sum that overflows. The rail's summary leaves out the
+//! words of a count that could not be read the same way. A count that cannot be read (refused, not found, not a whole
 //! number) shows its entry without a number: never 0, never a broken page.
 //!
 //! **The current page.** The entry whose [`Entry::page`] is the page's name says so with
@@ -390,6 +394,8 @@ pub struct Placed {
     pub count: Option<Shown>,
     /// Whether it has a count at all (read or not).
     pub counted: bool,
+    /// Its count's words, when it has a count, read or not.
+    pub words: Option<String>,
 }
 
 /// One group, arranged.
@@ -409,20 +415,23 @@ impl Group {
         self.entries.iter().any(|e| e.current)
     }
 
-    /// The sum of its counts when every count it shows has the same words; `None` otherwise,
-    /// or when it shows none.
+    /// The sum of its counts, when every entry with a count could be read, every count has the
+    /// same words, and the addition does not overflow; `None` otherwise, or when it has no
+    /// count. A count that could not be read leaves no sum, so a person never reads part of the
+    /// total as the total.
     pub fn sum(&self) -> Option<Shown> {
-        let shown: Vec<&Shown> = self
-            .entries
-            .iter()
-            .filter_map(|e| e.count.as_ref())
-            .collect();
-        let first = shown.first()?;
-        if shown.iter().any(|s| s.words != first.words) {
-            return None;
+        let counted: Vec<&Placed> = self.entries.iter().filter(|e| e.counted).collect();
+        let first = counted.first()?.count.as_ref()?;
+        let mut value: u64 = 0;
+        for e in &counted {
+            let s = e.count.as_ref()?;
+            if s.words != first.words {
+                return None;
+            }
+            value = value.checked_add(s.value)?;
         }
         Some(Shown {
-            value: shown.iter().map(|s| s.value).sum(),
+            value,
             words: first.words.clone(),
         })
     }
@@ -455,6 +464,7 @@ pub fn arrange(
         href: e.href.clone(),
         current: e.current_on(page),
         counted: e.count.is_some(),
+        words: e.count.as_ref().map(|c| c.words.clone()),
         count: e.count.as_ref().and_then(|c| {
             counts.get(&e.name).copied().flatten().map(|value| Shown {
                 value,
@@ -593,7 +603,7 @@ impl Arranged {
                 out.push_str("</div>\n");
             }
             Form::Rail => {
-                out.push_str("<details class=\"ui-nav-pages\" open>\n<summary>");
+                out.push_str("<details class=\"ui-nav-pages\">\n<summary>");
                 out.push_str(LANDMARK);
                 let sums: Vec<String> = sums(&self.groups)
                     .into_iter()
@@ -644,20 +654,24 @@ impl Arranged {
     }
 }
 
-/// The sum of each meaning's counts across `groups`, in first-seen order.
+/// The sum of each meaning's counts across `groups`, in first-seen order. A meaning one of
+/// whose counts could not be read, or whose sum overflows, is left out.
 fn sums(groups: &[Group]) -> Vec<Shown> {
-    let mut out: Vec<Shown> = Vec::new();
-    for s in groups
-        .iter()
-        .flat_map(|g| g.entries.iter())
-        .filter_map(|e| e.count.as_ref())
-    {
-        match out.iter_mut().find(|o| o.words == s.words) {
-            Some(o) => o.value += s.value,
-            None => out.push(s.clone()),
+    // (words, the sum so far, or None once a count of these words is unreadable or overflows)
+    let mut out: Vec<(String, Option<u64>)> = Vec::new();
+    for e in groups.iter().flat_map(|g| g.entries.iter()) {
+        let Some(words) = e.words.as_ref() else {
+            continue;
+        };
+        let read = e.count.as_ref().map(|s| s.value);
+        match out.iter_mut().find(|(w, _)| w == words) {
+            Some((_, sum)) => *sum = sum.zip(read).and_then(|(a, b)| a.checked_add(b)),
+            None => out.push((words.clone(), read)),
         }
     }
-    out
+    out.into_iter()
+        .filter_map(|(words, value)| value.map(|value| Shown { value, words }))
+        .collect()
 }
 
 fn count_html(out: &mut String, s: &Shown) {

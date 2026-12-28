@@ -1656,6 +1656,25 @@ impl Configs {
         self.inner.policy.switch == Switch::Shipped && self.names().len() > 1
     }
 
+    /// Whether a host's pages show its declared navigation ([`crate::navigation`]): a person may
+    /// choose a layout ([`Configs::offers_choice`]), or the config this host opens in (the one
+    /// selected for the run, else the policy's default), as compiled in, has a `navigation`
+    /// part. A host whose default has none and that offers no choice serves its own header as
+    /// before, byte for byte.
+    pub fn declares_navigation(&self) -> bool {
+        let opens = self
+            .inner
+            .selected
+            .as_deref()
+            .unwrap_or(&self.inner.policy.default);
+        self.offers_choice()
+            || self
+                .inner
+                .compiled
+                .get(opens)
+                .is_some_and(|c| c.navigation.is_some())
+    }
+
     /// Config `name` as compiled in, if it is shipped: what the host was built with, not what
     /// a directory's file says now. An answer reads the config through the kernel instead.
     pub fn compiled(&self, name: &str) -> Option<Config> {

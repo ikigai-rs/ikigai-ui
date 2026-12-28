@@ -106,12 +106,17 @@ grant anything, or read what its viewer cannot.
   falls back to its default and says so (`FELL_BACK`); a page never fails over it.
 - `urn:iki:ui:navigation:arranged:page:{p}` (JSON) and `urn:iki:ui:html:navigation:page:{p}`
   (markup) are the composition, under the viewer's capability. A sum of counts adds only
-  counts with the same words; otherwise none is shown.
+  counts with the same words, and only when every count in it could be read and the addition
+  does not overflow; otherwise none is shown.
 - The shell splices `urn:iki:ui:navigation:family:{family}:page:{+name}` right after
-  `</header>`: nothing unless the family turned navigation on, so a host without it, and the
-  demo with switching off, serve byte for byte what they did. The host's header (who is signed
-  in, the trusted path) is untouched.
-- No atom. The native face does not draw it yet.
+  `</header>`: nothing unless the family turned navigation on. The demo turns it on when a
+  person may choose a layout, or when the config it opens in has a `navigation` part; a host
+  without it, and the demo with switching off and the shipped default, serve byte for byte
+  what they did. The host's header (who is signed in, the trusted path) is untouched.
+- `rail` is sent closed: a "Pages" disclosure where the page is narrow, its content always
+  shown from 48em where the browser has `::details-content`.
+- The native (GPUI) face reads the arranged JSON and draws every form as `bar`.
+- No atom.
 
 ## 4. Host policy
 

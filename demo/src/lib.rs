@@ -159,7 +159,8 @@ pub const GOTO_PAGE: (&str, &str) = ("goto", "Go to");
 
 /// The demo's declared navigation (ledger #5313): its pages in two groups, two of them with a
 /// count, and a "Go to" box. Shown, arranged by the active ui-config, when a person may switch
-/// ui-config; with switching off the demo serves its hand-written header as before.
+/// ui-config, or when the config the host opens in arranges one; otherwise the demo serves its
+/// hand-written header as before.
 pub fn navigation() -> ikigai_ui::navigation::Navigation {
     use ikigai_ui::navigation::{Entry, Navigation};
     Navigation::new(
@@ -1090,12 +1091,21 @@ pub fn counts(store: Store) -> EndpointSpace {
         )
 }
 
-/// [`site`], with the layout link beside the theme chooser when `switching`.
+/// [`site`], with the layout link beside the theme chooser when `switching`. Its hand-written
+/// header holds when neither switching is on nor the config the host opens in arranges a
+/// navigation ([`site_declared`]).
 pub fn site_with(switching: bool) -> EndpointSpace {
+    site_declared(switching, switching)
+}
+
+/// [`site`], with the layout link beside the theme chooser when `switching`, and the
+/// hand-written header left out when `declared`: the declared navigation draws the pages then.
+pub fn site_declared(switching: bool, declared: bool) -> EndpointSpace {
+    let space = site_space(!declared);
     if !switching {
-        return site_space(true);
+        return space;
     }
-    site_space(false).bind(
+    space.bind(
         UriTemplate::parse(format!("{}uidemo:{{theme}}", ikigai_ui::CHOOSER_OVERRIDE))
             .expect("a template"),
         FnEndpoint::new("uidemo-chooser", |inv: &Invocation<'_>| {
@@ -1122,7 +1132,7 @@ pub fn site_with(switching: bool) -> EndpointSpace {
     )
 }
 
-/// The demo's own names; `header` keeps its hand-written header (switching off). Without it
+/// The demo's own names; `header` keeps its hand-written header (no declared navigation). Without it
 /// the header holds nothing of the demo's: the declared navigation draws the pages instead.
 fn site_space(header: bool) -> EndpointSpace {
     let hand_written = header;
@@ -1400,12 +1410,15 @@ pub fn root(store: Store) -> Arc<dyn Space> {
 /// chooser, where the layout is chosen.
 pub fn root_with(store: Store, host: &Host) -> Arc<dyn Space> {
     let switching = host.configs.offers_choice();
+    // The declared navigation (ledger #5313) where a person may choose a layout, or where the
+    // config this host opens in arranges one (`--config-default rail` with switching off). The
+    // shipped default has no navigation part, so a host with switching off serves its
+    // hand-written header, byte for byte.
+    let declared = host.configs.declares_navigation();
     let family = ikigai_ui::Pages::new("uidemo", BASE)
         .lenses(true)
         .workspaces(true)
-        // The declared navigation (ledger #5313), only where a person may choose a layout: with
-        // switching off the hand-written header holds, byte for byte.
-        .navigation(switching)
+        .navigation(declared)
         // The demo has no look of its own, so it takes ikigai-ui's.
         .stylesheet("/ui/base.css")
         .script(NAV_SCRIPT_PATH)
@@ -1428,7 +1441,7 @@ pub fn root_with(store: Store, host: &Host) -> Arc<dyn Space> {
         // `debug` workspace, its selection starting on the demo's own contact service.
         Arc::new(debugger().0),
         Arc::new(family),
-        Arc::new(site_with(switching)),
+        Arc::new(site_declared(switching, declared)),
         Arc::new(counts(store.clone())),
         Arc::new(service(store)),
         Arc::new(screens()),

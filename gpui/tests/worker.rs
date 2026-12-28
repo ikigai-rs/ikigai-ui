@@ -393,3 +393,58 @@ fn the_native_demo_opens_each_of_the_four_configs() {
     }
     assert_eq!(labels, ["Gallery", "Tasks", "Start here", "Write to us"]);
 }
+
+/// The native face reads the host's declared navigation (ledger #5313): the same arranged data
+/// the HTML face draws, the groups in order with their labels, the counts with their words, the
+/// current page marked, "More" last for what the config leaves out; and nothing for a host that
+/// binds none.
+#[test]
+fn the_worker_reads_the_navigation_arranged_by_the_active_config() {
+    use ikigai_ui::config::{Policy, Switch};
+    let host = ikigai_ui_demo::Host::new(Policy::new("place", Switch::Off).unwrap()).unwrap();
+    assert!(host.configs.declares_navigation());
+    let root = Arc::new(Fallback::new(vec![
+        Arc::new(descriptor_space()),
+        ikigai_ui_demo::root_with(ikigai_ui_demo::Store::default(), &host),
+    ]));
+    let worker = Worker::new(
+        Arc::new(ikigai_ui_demo::kernel(root)),
+        Capability::root(),
+        Scope::empty(),
+    )
+    .with_navigation(true);
+    let nav = wait(&worker.navigation("contact")).unwrap().unwrap();
+    assert_eq!(nav.form, "place");
+    let labels: Vec<&str> = nav.groups.iter().map(|g| g.label.as_str()).collect();
+    assert_eq!(labels.last(), Some(&"More"), "{labels:?}");
+    let entries: Vec<_> = nav.groups.iter().flat_map(|g| g.entries.iter()).collect();
+    let contact = entries.iter().find(|e| e.label == "Contact").unwrap();
+    assert!(contact.current);
+    let count = contact.count.as_ref().expect("the contact entry's count");
+    assert_eq!(count.words, "messages received");
+    assert_eq!(
+        contact.text(),
+        format!("Contact {} messages received", count.value)
+    );
+    assert_eq!(entries.iter().filter(|e| e.current).count(), 1);
+    // Every page the HTML navigation offers is here too.
+    for label in [
+        "Gallery",
+        "Elements",
+        "Lenses",
+        "Workspace",
+        "Contact",
+        "Support",
+    ] {
+        assert!(entries.iter().any(|e| e.label == label), "{label}");
+    }
+
+    // A host that binds no navigation: none, and no error.
+    let bare = Worker::new(
+        Arc::new(Kernel::new(Arc::new(descriptor_space()))),
+        Capability::root(),
+        Scope::empty(),
+    );
+    assert_eq!(wait(&bare.navigation("contact")).unwrap(), None);
+    assert!(!bare.reads_navigation());
+}

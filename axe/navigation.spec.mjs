@@ -2,12 +2,16 @@
 // ui-configs (`board`, `rail`, `place`), each over its own demo door opened in it with
 // `--config-switch shipped --config {form}` (scripts/screenshots.sh starts them):
 //
-// 1. At 320, 768 and 1280 CSS px wide, with text at 100% and at 200%, no page scrolls sideways.
+// 1. At 320, 768 and 1280 CSS px wide, with text at 100% and at 200%, the navigation never
+//    overflows, and the lenses, support and contact pages do not scroll sideways (the contact
+//    page at 320 px and 200% text excepted: the form's own old defect, ACCESSIBILITY.md).
 // 2. Keyboard order matches reading order: Tab walks the navigation's controls in document order,
 //    after the header's and before the page's.
 // 3. axe (WCAG 2.2 AA tags) finds nothing, light and dark, at 320 and 1280.
 // 4. With scripts off, every page in the navigation is reachable by following its links.
 // 5. Every target in it is at least 24 by 24 CSS px, and nothing in it is a live region.
+// 7. rail: sent closed, at 320 px its summary says the counts; at 1280 px every entry is
+//    visible and reachable by Tab, scripts on and off.
 // 6. Screenshots at 320 and 1280, light and dark, to target/screenshots/navigation/ (uploaded with
 //    the `screenshots` artifact; never compared).
 import { test, expect } from "@playwright/test";
@@ -47,15 +51,14 @@ for (const [form, base] of Object.entries(FORMS)) {
             // content is wider is that page's, not the navigation's.
             const over = await nav.evaluate((n) => n.scrollWidth - n.clientWidth);
             expect(over, `${form} ${path} ${width}px ${scale}: nothing in the navigation overflows`).toBeLessThanOrEqual(1);
-            // The page as a whole, on the page whose own content is narrow (the form): the
-            // gallery's and the support matrix's own wide examples are theirs.
-            if (path === "/page/contact") {
-              // Recorded, not asserted: at 320 px and 200% text the contact page scrolls sideways
-              // by 153 px in every form while the navigation itself does not overflow (CI run
-              // 52218460791, PR 127); its cause is outside the navigation and not found here.
-              const by = await sideways(page);
-              if (by > 1) test.info().annotations.push({ type: "page-sideways", description: `${form} ${path} ${width}px ${scale}: ${by}px` });
-              console.log(`page-sideways ${form} ${path} ${width}px ${scale}: ${by}px`);
+            // The page as a whole: no sideways scroll on the lenses and support pages at every
+            // width and size, and on the contact page in every case but 320 px at 200% text.
+            // That one case is the contact form's own old defect (the same with the hand-written
+            // header, so not the navigation's): ACCESSIBILITY.md states it as a known limitation.
+            // The gallery's own wide examples are the gallery's.
+            const knownContact = path === "/page/contact" && width === 320 && scale === "200%";
+            if (path !== "/page/gallery" && !knownContact) {
+              expect(await sideways(page), `${form} ${path} ${width}px ${scale}: no sideways scroll`).toBeLessThanOrEqual(1);
             }
           }
         }
@@ -130,6 +133,51 @@ for (const [form, base] of Object.entries(FORMS)) {
       }
     });
   });
+
+  if (form === "rail") {
+    // The rail is sent closed: at 320 px it is one "Pages" disclosure whose summary says the
+    // counts, so the page's heading is near the top of a phone's screen.
+    test("rail: closed at 320 px, its summary saying the counts", async ({ page }) => {
+      await page.setViewportSize({ width: 320, height: 700 });
+      await page.goto(base + "/page/contact", { waitUntil: "networkidle" });
+      const details = page.locator('nav[aria-label="Pages"] details.ui-nav-pages');
+      await expect(details).toHaveCount(1);
+      expect(await details.evaluate((d) => d.open)).toBe(false);
+      const summary = details.locator("summary");
+      await expect(summary).toBeVisible();
+      await expect(summary).toContainText("Pages");
+      await expect(summary).toContainText("lenses to try");
+      await expect(page.locator('nav[aria-label="Pages"] a[href="/page/support"]')).toBeHidden();
+      const top = await page.locator("main h1").first().evaluate((h) => h.getBoundingClientRect().top);
+      expect(top, "the contact page's heading is near the top").toBeLessThan(350);
+    });
+
+    // At 1280 px every entry is shown and reachable by Tab, closed or not, scripts on and off.
+    for (const javaScriptEnabled of [true, false]) {
+      test(`rail: at 1280 px every entry is visible and reachable by Tab, scripts ${javaScriptEnabled ? "on" : "off"}`, async ({ browser }) => {
+        const context = await browser.newContext({ javaScriptEnabled, viewport: { width: 1280, height: 900 } });
+        const page = await context.newPage();
+        await page.goto(base + "/page/contact", { waitUntil: "load" });
+        expect(await page.locator("details.ui-nav-pages").evaluate((d) => d.open)).toBe(false);
+        await expect(page.locator("details.ui-nav-pages > summary")).toBeHidden();
+        const links = page.locator('nav[aria-label="Pages"] a[href]');
+        const hrefs = await links.evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+        expect(hrefs.length).toBeGreaterThanOrEqual(6);
+        for (let i = 0; i < hrefs.length; i += 1) await expect(links.nth(i)).toBeVisible();
+        const reached = new Set();
+        for (let i = 0; i < 80; i += 1) {
+          await page.keyboard.press("Tab");
+          const href = await page.evaluate(() => {
+            const a = document.activeElement;
+            return a && a.closest('nav[aria-label="Pages"]') ? a.getAttribute("href") : null;
+          });
+          if (href) reached.add(href);
+        }
+        for (const h of hrefs) expect([...reached], `Tab reaches ${h}`).toContain(h);
+        await context.close();
+      });
+    }
+  }
 
   test(`${form}: with scripts off, every page is reachable`, async ({ browser }) => {
     const context = await browser.newContext({ javaScriptEnabled: false });
