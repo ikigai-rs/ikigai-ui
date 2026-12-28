@@ -22,6 +22,15 @@
 //! - A value is a bare word or `"quoted"` (`\"` and `\\` escape). It is typed by the property
 //!   it sets: a heading's `level` is a number, a `required` a flag, everything else text. On an
 //!   element a bare integer is a number, a bare `true`/`false` a flag.
+//! - A SHORT ROW (ledger #5397) is a table row on one line: directly under a `table`, a line
+//!   that opens with `|` holds one cell per `|` and ends with `|`, then the row's own
+//!   `key=value` properties: `| Apples | 3 | label="Row 1" header=row`. It reads into exactly
+//!   the `group` of `text` cells the long form spells (`group label="Row 1" header=row`, then a
+//!   `text content=Apples` line per cell), and the long form stays valid; the two mix in one
+//!   table. A cell is plain text, trimmed; one that holds `|` or `"`, begins like `key=`, keeps
+//!   its outer spaces is `"quoted"`; a cell is never empty. A cell that is not plain text (a link, a
+//!   status) makes its whole row long: a short row takes no lines under it. A short row with
+//!   more or fewer cells than its table's first row is refused at its line.
 //! - `#` starts a comment line; `@prefixes <iri>`, before the first node, names the screen's
 //!   prefix table.
 //!
@@ -64,7 +73,7 @@
 //! through a prefix that hides its `screen:name:` is not seen as one; the kernel's own depth
 //! budget is its bound.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ikigai_core::{
@@ -330,6 +339,151 @@ pub(crate) fn pairs(screen: &str, number: usize, rest: &str) -> Result<Vec<(Stri
     Ok(properties)
 }
 
+/// A short row with a line indented under it.
+pub const NO_LINES_UNDER: &str =
+    "a short row takes no lines under it; write the row long to give a cell more than text";
+/// A short row anywhere but directly under a `table`.
+pub const NOT_UNDER_TABLE: &str = "a short row `| … |` belongs directly under a table";
+
+/// A short row (ledger #5397): `| cell | cell | key=value…`, read into exactly the `group` of
+/// `text` cells the long form spells, each cell its `content`. A cell is bare text up to the
+/// next `|`, trimmed, or `"quoted"` (`\"` and `\\` escape) to hold a `|` or a `"`, to begin
+/// like `key=` or to keep its outer spaces. The row's own properties follow the
+/// closing `|`.
+fn short_row(screen: &str, number: usize, text: &str) -> Result<Line, Error> {
+    let cell_line = |content: String| Line {
+        number,
+        head: Head::Kind("text"),
+        properties: vec![(
+            "content".to_string(),
+            Raw {
+                text: content,
+                quoted: true,
+            },
+        )],
+        children: Vec::new(),
+        replacement: None,
+    };
+    let mut cells: Vec<Line> = Vec::new();
+    // Just after a `|`.
+    let mut rest = &text[1..];
+    loop {
+        let after = rest.trim_start();
+        let n = cells.len() + 1;
+        if !cells.is_empty() && (after.is_empty() || starts_pair(after)) {
+            rest = after;
+            break;
+        }
+        if let Some(quoted) = after.strip_prefix('"') {
+            let mut content = String::new();
+            let mut chars = quoted.char_indices();
+            let mut end = None;
+            while let Some((i, c)) = chars.next() {
+                match c {
+                    '"' => {
+                        end = Some(i + 1);
+                        break;
+                    }
+                    '\\' => match chars.next() {
+                        Some((_, e @ ('"' | '\\'))) => content.push(e),
+                        _ => {
+                            return Err(at(
+                                screen,
+                                number,
+                                format!("cell {n}: only \\\" and \\\\ escape in a quoted cell"),
+                            ))
+                        }
+                    },
+                    c => content.push(c),
+                }
+            }
+            let Some(end) = end else {
+                return Err(at(
+                    screen,
+                    number,
+                    format!("cell {n}: the quote is not closed"),
+                ));
+            };
+            let Some(tail) = quoted[end..].trim_start().strip_prefix('|') else {
+                return Err(at(
+                    screen,
+                    number,
+                    format!("cell {n}: a quoted cell ends at its quote, then `|`"),
+                ));
+            };
+            cells.push(cell_line(content));
+            rest = tail;
+            continue;
+        }
+        let Some((bare, tail)) = after.split_once('|') else {
+            return Err(at(screen, number, "a short row ends with `|`"));
+        };
+        let bare = bare.trim_end();
+        if bare.is_empty() {
+            return Err(at(
+                screen,
+                number,
+                format!("cell {n} is empty; a cell holds text"),
+            ));
+        }
+        if bare.contains('"') {
+            return Err(at(
+                screen,
+                number,
+                format!("cell {n}: quote the whole cell to hold a `\"`"),
+            ));
+        }
+        cells.push(cell_line(bare.to_string()));
+        rest = tail;
+    }
+    Ok(Line {
+        number,
+        head: Head::Kind("group"),
+        properties: pairs(screen, number, rest)?,
+        children: cells,
+        replacement: None,
+    })
+}
+
+/// Whether `text` begins `key=`, a property after a short row's cells.
+fn starts_pair(text: &str) -> bool {
+    text.split_once('=').is_some_and(|(key, _)| word_ok(key))
+}
+
+/// Refuse a short row whose cells are more or fewer than its table's first row's.
+fn cell_counts(screen: &str, root: &Line, short_rows: &BTreeSet<usize>) -> Result<(), Error> {
+    let mut stack = vec![root];
+    while let Some(line) = stack.pop() {
+        stack.extend(line.children.iter());
+        if line.head != Head::Kind("table") {
+            continue;
+        }
+        let Some(first) = line
+            .children
+            .iter()
+            .find(|row| row.head == Head::Kind("group"))
+        else {
+            continue;
+        };
+        let want = first.children.len();
+        for row in &line.children {
+            let got = row.children.len();
+            if short_rows.contains(&row.number) && got != want {
+                return Err(at(
+                    screen,
+                    row.number,
+                    format!(
+                        "this row has {got} {}; the table's first row, line {}, has {want}",
+                        if got == 1 { "cell" } else { "cells" },
+                        first.number,
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Parse an outline, bounded ([`bound`]) and iteratively: the tree is built with an explicit
 /// stack of the lines still open, never by recursion.
 pub fn parse(screen: &str, bytes: &[u8]) -> Result<Outline, Error> {
@@ -338,6 +492,8 @@ pub fn parse(screen: &str, bytes: &[u8]) -> Result<Outline, Error> {
     let mut root: Option<Line> = None;
     // The lines still open, outermost first, each with its indentation.
     let mut open: Vec<(usize, Line)> = Vec::new();
+    // The line numbers of the short rows read so far.
+    let mut short_rows: BTreeSet<usize> = BTreeSet::new();
     for (i, source) in text.lines().enumerate() {
         let number = i + 1;
         if source.contains('\t') {
@@ -370,13 +526,18 @@ pub fn parse(screen: &str, bytes: &[u8]) -> Result<Outline, Error> {
                 format!("`{trimmed}` is not a directive"),
             ));
         }
-        let (head, properties) = tokens(screen, number, trimmed)?;
-        let line = Line {
-            number,
-            head,
-            properties,
-            children: Vec::new(),
-            replacement: None,
+        let short = trimmed.starts_with('|');
+        let line = if short {
+            short_row(screen, number, trimmed)?
+        } else {
+            let (head, properties) = tokens(screen, number, trimmed)?;
+            Line {
+                number,
+                head,
+                properties,
+                children: Vec::new(),
+                replacement: None,
+            }
         };
         // Close every open line at this indentation or deeper.
         let mut closed: Option<usize> = None;
@@ -409,6 +570,21 @@ pub fn parse(screen: &str, bytes: &[u8]) -> Result<Outline, Error> {
                 format!("nested past the bound of {MAX_NESTING}"),
             ));
         }
+        if let Some((_, parent)) = open.last() {
+            if short_rows.contains(&parent.number) {
+                return Err(at(screen, number, NO_LINES_UNDER));
+            }
+        }
+        if short
+            && !open
+                .last()
+                .is_some_and(|(_, p)| p.head == Head::Kind("table"))
+        {
+            return Err(at(screen, number, NOT_UNDER_TABLE));
+        }
+        if short {
+            short_rows.insert(number);
+        }
         open.push((indent, line));
     }
     while let Some((_, done)) = open.pop() {
@@ -418,6 +594,9 @@ pub fn parse(screen: &str, bytes: &[u8]) -> Result<Outline, Error> {
         }
     }
     let root = root.ok_or_else(|| at(screen, 0, "the outline has no node"))?;
+    if !short_rows.is_empty() {
+        cell_counts(screen, &root, &short_rows)?;
+    }
     Ok(Outline {
         prefixes,
         root,
