@@ -133,34 +133,6 @@ pub struct Workspace {
     pub selection: BTreeMap<String, String>,
 }
 
-#[cfg(test)]
-mod contract_tests {
-    use super::screen_endpoint;
-    use ikigai_core::{Arguments, Endpoint, Verb};
-
-    #[test]
-    fn workspace_screen_contract_covers_its_arguments() {
-        let description = screen_endpoint().describe();
-        let action = description
-            .action_specs()
-            .into_iter()
-            .find(|a| a.verb == Verb::Source)
-            .unwrap();
-        for name in ["maximize", "version", "at-version"] {
-            let input = action
-                .inputs
-                .iter()
-                .find(|input| input.name == name)
-                .unwrap_or_else(|| panic!("missing {name}"));
-            assert!(!input.required, "{name} must be optional");
-        }
-        assert!(action.inputs.iter().any(|input| input.name == "iri"));
-        assert!(
-            matches!(&action.arguments, Arguments::Open(summary) if summary.contains("select.{role}"))
-        );
-    }
-}
-
 /// A layout node.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum Layout {
@@ -3417,4 +3389,32 @@ fn version_forms(whole: &Whole<'_>, viewer: Viewer) -> Vec<Node> {
         out.push(copy_form);
     }
     out
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::screen_endpoint;
+    use ikigai_core::{Arguments, Endpoint, Verb};
+
+    #[test]
+    fn workspace_screen_contract_covers_its_arguments() {
+        let description = screen_endpoint().describe();
+        let action = description
+            .action_specs()
+            .into_iter()
+            .find(|a| a.verb == Verb::Source)
+            .unwrap();
+        for name in ["maximize", "version", "at-version"] {
+            let input = action
+                .inputs
+                .iter()
+                .find(|input| input.name == name)
+                .unwrap_or_else(|| panic!("missing {name}"));
+            assert!(!input.required, "{name} must be optional");
+        }
+        assert!(action.inputs.iter().any(|input| input.name == "iri"));
+        assert!(
+            matches!(&action.arguments, Arguments::Open(summary) if summary.contains("select.{role}"))
+        );
+    }
 }
