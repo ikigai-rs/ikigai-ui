@@ -28,7 +28,7 @@
 //!   label, number, words); every group then lists the rest as a plain line of links.
 //! - [`Form::Rail`]: the groups in a column at the start side of the page, each entry with its
 //!   count, inside one `<details>` named "Pages", sent CLOSED: where the page is narrow it is
-//!   a disclosure above the page whose summary says the counts; where it is wide (48em) and the
+//!   a disclosure above the page whose summary says the counts; where it is wide (48em of the page's own text size) and the
 //!   browser has `::details-content`, its content shows whatever the open state and the summary
 //!   is hidden. A browser without `::details-content` keeps the disclosure at every width.
 //! - [`Form::Place`]: the groups are the first row, each a link to its first entry with the

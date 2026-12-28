@@ -488,6 +488,7 @@ words; a group whose counts differ, or that holds a count that could not be read
 count that cannot be read shows no number. `rail` is sent closed: below 48em it is a "Pages"
 disclosure whose summary says the counts; from 48em, in a browser with `::details-content`,
 its content shows and the summary is hidden (elsewhere the disclosure stays, at every width).
+The 48em is the page's own text size, so 200% text needs a window twice as wide for the column.
 The native (GPUI) face reads the same arranged data and draws every form as `bar` does.
 
 The demo declares its six pages in two groups ("Explore" and "Talk to us"; Lenses and Contact

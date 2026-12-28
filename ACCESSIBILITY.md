@@ -407,7 +407,10 @@ A host that declares its pages (`ikigai_ui::navigation`) and turns it on for a p
   column at the start side whose content shows whatever the open state
   (`.ui-nav-pages::details-content`) and whose summary is hidden, both inside
   `@supports selector(::details-content)`: a browser without it keeps a working "Pages"
-  disclosure at every width. No script decides any of it.
+  disclosure at every width. "48em" is measured in the page's own text size (a container
+  query on the root, `@container ui-nav-page`), not a media query's, so at 768 px and 200%
+  text the rail is the disclosure and leaves the page its full width. No script decides any of
+  it.
 - **Targets** (links, the summary, the "Go to" field and button) are at least 24 by 24 CSS px.
 - **The host's own block** (who is signed in, sign-in, consent, step-up) stays in `<header>`:
   no form moves, hides or restyles it; the navigation is a sibling after it.
