@@ -62,6 +62,6 @@ node axe/screenshots.mjs "http://127.0.0.1:$port" "$out" ${check[@]+"${check[@]}
 (cd axe && DEMO_BASE="http://127.0.0.1:$port" node node_modules/@playwright/test/cli.js test -c workspace.config.mjs) || status=1
 (cd axe && DEMO_BASE="http://127.0.0.1:$layout_port" node node_modules/@playwright/test/cli.js test -c layout.config.mjs) || status=1
 (cd axe && NAV_BOARD="http://127.0.0.1:$board_port" NAV_RAIL="http://127.0.0.1:$rail_port" \
-  NAV_PLACE="http://127.0.0.1:$place_port" NAV_SHOTS="$shots" \
+  NAV_PLACE="http://127.0.0.1:$place_port" NAV_PLAIN="http://127.0.0.1:$port" NAV_SHOTS="$shots" \
   node node_modules/@playwright/test/cli.js test -c navigation.config.mjs) || status=1
 exit $status

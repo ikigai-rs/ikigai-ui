@@ -3,8 +3,9 @@
 // `--config-switch shipped --config {form}` (scripts/screenshots.sh starts them):
 //
 // 1. At 320, 768 and 1280 CSS px wide, with text at 100% and at 200%, the navigation never
-//    overflows, and the lenses, support and contact pages do not scroll sideways (the contact
-//    page at 320 px and 200% text excepted: the form's own old defect, ACCESSIBILITY.md).
+//    overflows; the lenses page never scrolls sideways; the contact page does not but at 320 px
+//    and 200% text; the support page scrolls no further than it does without the navigation
+//    (NAV_PLAIN, switching off), and not at all where that one does not (ACCESSIBILITY.md).
 // 2. Keyboard order matches reading order: Tab walks the navigation's controls in document order,
 //    after the header's and before the page's.
 // 3. axe (WCAG 2.2 AA tags) finds nothing, light and dark, at 320 and 1280.
@@ -28,6 +29,9 @@ const ALL = [
   "/page/gallery", "/page/elements", "/page/lenses", "/page/contact", "/page/support",
   "/workspace/urn:iki:ui:workspace:person:urn:person:demo:name:contacts",
 ];
+// The same demo with switching off: its hand-written header, no navigation.
+const PLAIN = process.env.NAV_PLAIN;
+if (!PLAIN) throw new Error("set NAV_PLAIN to a demo door with switching off (scripts/screenshots.sh does)");
 const SHOTS = process.env.NAV_SHOTS || "../target/screenshots/navigation";
 
 async function sideways(page) {
@@ -36,7 +40,8 @@ async function sideways(page) {
 
 for (const [form, base] of Object.entries(FORMS)) {
   test.describe(form, () => {
-    test(`${form}: no sideways scroll at 320, 768, 1280 px, text 100% and 200%`, async ({ page }) => {
+    test(`${form}: no sideways scroll at 320, 768, 1280 px, text 100% and 200%`, async ({ page, browser }) => {
+      const plain = await browser.newContext();
       for (const width of [320, 768, 1280]) {
         await page.setViewportSize({ width, height: 900 });
         for (const path of PAGES) {
@@ -51,18 +56,34 @@ for (const [form, base] of Object.entries(FORMS)) {
             // content is wider is that page's, not the navigation's.
             const over = await nav.evaluate((n) => n.scrollWidth - n.clientWidth);
             expect(over, `${form} ${path} ${width}px ${scale}: nothing in the navigation overflows`).toBeLessThanOrEqual(1);
-            // The page as a whole: no sideways scroll on the lenses and support pages at every
-            // width and size, and on the contact page in every case but 320 px at 200% text.
-            // That one case is the contact form's own old defect (the same with the hand-written
-            // header, so not the navigation's): ACCESSIBILITY.md states it as a known limitation.
-            // The gallery's own wide examples are the gallery's.
+            // The page as a whole. Lenses: no sideways scroll at every width and size. Contact:
+            // none in every case but 320 px at 200% text, the contact form's own older defect.
+            // Support: its five-column support matrix is wider than a narrow window whatever
+            // the header, so there the page may scroll only as far as the same page does
+            // without the navigation (the plain door, switching off, the hand-written header),
+            // and not at all wherever that one does not. ACCESSIBILITY.md lists both cases. The
+            // gallery's own wide examples are the gallery's.
+            if (path === "/page/gallery") continue;
+            const by = await sideways(page);
+            const where = `${form} ${path} ${width}px ${scale}`;
             const knownContact = path === "/page/contact" && width === 320 && scale === "200%";
-            if (path !== "/page/gallery" && !knownContact) {
-              expect(await sideways(page), `${form} ${path} ${width}px ${scale}: no sideways scroll`).toBeLessThanOrEqual(1);
+            if (knownContact || path === "/page/support") {
+              const plainPage = await plain.newPage();
+              await plainPage.setViewportSize({ width, height: 900 });
+              await plainPage.goto(PLAIN + path, { waitUntil: "networkidle" });
+              await plainPage.evaluate((s) => { document.documentElement.style.fontSize = s; }, scale);
+              const without = await sideways(plainPage);
+              await plainPage.close();
+              console.log(`page-sideways ${where}: ${by}px with the navigation, ${without}px without`);
+              expect(by, `${where}: no wider than without the navigation (${without}px)`).toBeLessThanOrEqual(without + 1);
+              if (without <= 1) expect(by, `${where}: no sideways scroll`).toBeLessThanOrEqual(1);
+            } else {
+              expect(by, `${where}: no sideways scroll`).toBeLessThanOrEqual(1);
             }
           }
         }
       }
+      await plain.close();
     });
 
     test(`${form}: keyboard order matches reading order`, async ({ page }) => {
