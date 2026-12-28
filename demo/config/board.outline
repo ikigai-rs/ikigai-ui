@@ -1,0 +1,12 @@
+# The board ui-config (ledger #5313): the pages with a count are tiles across the top, each with
+# its number and what it counts; the rest are a plain line of links below.
+config name=board label="Status board" summary="What is waiting, at a glance, above the pages."
+  navigation form=board
+    group name=explore
+      entry name=gallery
+      entry name=elements
+      entry name=lenses
+      entry name=workspace
+    group name=talk
+      entry name=contact
+      entry name=support

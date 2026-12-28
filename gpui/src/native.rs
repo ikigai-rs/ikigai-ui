@@ -151,6 +151,12 @@ pub struct Screen {
     /// Each disclosure's open state, by node path: the window's, not the model's. The model
     /// carries only the initial state (`open`), read once when the snapshot is installed.
     open: BTreeMap<String, bool>,
+    /// The host's declared navigation for the screen shown (ledger #5313), drawn as `bar` draws
+    /// it, in place of the window's two fixed links; `None` when the host shows none.
+    navigation: Option<crate::navigation::Navigation>,
+    navigation_loading: Option<Pending<Option<crate::navigation::Navigation>>>,
+    /// One focus per navigation entry, in reading order: first in the Tab order.
+    navigation_focus: Vec<gpui::FocusHandle>,
     /// The screen's own focus, held when no control is focused (a window just opened, or a
     /// screen just loaded and took the focused control with it), so Tab still reaches the
     /// first control from the keyboard.
@@ -209,6 +215,7 @@ impl Screen {
         })
         .detach();
         let loading = Some(worker.load(screen));
+        let navigation_loading = worker.reads_navigation().then(|| worker.navigation(screen));
         let root_focus = cx.focus_handle();
         window.focus(&root_focus);
         Self {
@@ -224,6 +231,9 @@ impl Screen {
             focus: BTreeMap::new(),
             tab_order: Vec::new(),
             open: BTreeMap::new(),
+            navigation: None,
+            navigation_loading,
+            navigation_focus: Vec::new(),
             root_focus,
             refocus: false,
             theme,
@@ -291,6 +301,9 @@ impl Screen {
 
     fn load(&mut self, name: &str, cx: &mut Context<Self>) {
         self.loading = Some(self.worker.load(name));
+        if self.worker.reads_navigation() {
+            self.navigation_loading = Some(self.worker.navigation(name));
+        }
         self.message = "Loading…".into();
         cx.notify();
     }
@@ -307,7 +320,14 @@ impl Screen {
 
     /// Whether the screen and its palette have both been read (nothing is in flight).
     pub fn settled(&self) -> bool {
-        self.loading.is_none() && self.palette_loading.is_none()
+        self.loading.is_none()
+            && self.palette_loading.is_none()
+            && self.navigation_loading.is_none()
+    }
+
+    /// The navigation drawn now ([`Worker::with_navigation`]), once read.
+    pub fn navigation(&self) -> Option<&crate::navigation::Navigation> {
+        self.navigation.as_ref()
     }
 
     /// Take what the worker has finished. The window's timer calls this every frame; a test
@@ -357,6 +377,18 @@ impl Screen {
             cx.notify();
         }
         let mut changed = false;
+        if let Some(result) = self.navigation_loading.as_ref().and_then(Pending::poll) {
+            self.navigation_loading = None;
+            // A navigation that cannot be read draws the window's fixed links: never a broken
+            // window.
+            self.navigation = result.ok().flatten();
+            let n = self
+                .navigation
+                .as_ref()
+                .map_or(0, |n| n.groups.iter().map(|g| g.entries.len()).sum());
+            self.navigation_focus = (0..n).map(|_| cx.focus_handle()).collect();
+            changed = true;
+        }
         for form in self.forms.values_mut() {
             if let Some(result) = form.pending.as_ref().and_then(Pending::poll) {
                 form.pending = None;
@@ -1213,6 +1245,96 @@ impl Screen {
         node_body(path).child(columns).into_any_element()
     }
 
+    /// The host's navigation (ledger #5313), as the HTML face's `bar` draws it, whatever form the
+    /// active ui-config picks: the groups in order on rows that wrap, each with its label, each
+    /// entry a link with its count in words after it, the current page's label underlined and
+    /// bold (never color alone). Each entry is in the Tab order, first, and Enter follows it.
+    fn navigation_bar(
+        &self,
+        navigation: &crate::navigation::Navigation,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let colors = self.colors;
+        let mut bar = div()
+            .id("navigation")
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap_x_6()
+            .gap_y_2()
+            .pb_2()
+            .border_b_1()
+            .border_color(colors.rule);
+        let mut i = 0;
+        for group in &navigation.groups {
+            let mut row = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_color(colors.muted)
+                        .text_size(px(14.))
+                        .child(self.render_text(group.label.clone())),
+                );
+            for entry in &group.entries {
+                let focus = self.navigation_focus.get(i).cloned();
+                i += 1;
+                let href = entry.href.clone();
+                let key_href = href.clone();
+                let mut label = div()
+                    .text_color(colors.accent)
+                    .child(self.render_text(entry.label.clone()));
+                if entry.current {
+                    label = label
+                        .text_color(colors.fg)
+                        .underline()
+                        .font_weight(gpui::FontWeight::BOLD);
+                }
+                let mut link = div()
+                    .id(("navigation-entry", i))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .min_h(px(24.))
+                    .min_w(px(24.))
+                    .p(px(2.))
+                    .border_2()
+                    .rounded_md()
+                    .border_color(transparent_black())
+                    .cursor_pointer()
+                    .child(label);
+                if let Some(count) = &entry.count {
+                    link = link.child(
+                        div()
+                            .text_color(colors.fg)
+                            .child(self.render_text(format!("{} {}", count.value, count.words))),
+                    );
+                }
+                if let Some(focus) = focus {
+                    link = link
+                        .track_focus(&focus)
+                        .focus(move |s| s.border_color(colors.focus));
+                }
+                row = row.child(
+                    link.on_key_down(cx.listener(
+                        move |this, event: &gpui::KeyDownEvent, _, cx| {
+                            if event.keystroke.key == "enter" {
+                                this.follow(&key_href, cx);
+                            }
+                        },
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| this.follow(&href, cx))),
+                );
+            }
+            bar = bar.child(row);
+        }
+        bar.into_any_element()
+    }
+
     /// Keep handles to the actual GPUI text layouts in window tests, so assertions inspect
     /// the text emitted by the renderer rather than reimplementing the model walk.
     fn render_text(&self, text: impl Into<gpui::SharedString>) -> gpui::StyledText {
@@ -1385,10 +1507,15 @@ impl Render for Screen {
             .gap_4()
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let order: Vec<gpui::FocusHandle> = this
-                    .tab_order
+                    .navigation_focus
                     .iter()
-                    .filter(|(path, _)| this.shown(path))
-                    .map(|(_, focus)| focus.clone())
+                    .cloned()
+                    .chain(
+                        this.tab_order
+                            .iter()
+                            .filter(|(path, _)| this.shown(path))
+                            .map(|(_, focus)| focus.clone()),
+                    )
                     .collect();
                 if event.keystroke.key == "tab" && !order.is_empty() {
                     let current = order.iter().position(|focus| focus.is_focused(window));
@@ -1405,8 +1532,10 @@ impl Render for Screen {
             }))
             .bg(self.colors.bg)
             .text_color(self.colors.fg)
-            .text_size(px(16.))
-            .child(
+            .text_size(px(16.));
+        body = match self.navigation.clone() {
+            Some(navigation) => body.child(self.navigation_bar(&navigation, cx)),
+            None => body.child(
                 div()
                     .flex()
                     .gap_4()
@@ -1424,8 +1553,9 @@ impl Render for Screen {
                             .child("Contact")
                             .on_click(cx.listener(|this, _, _, cx| this.load("contact", cx))),
                     ),
-            )
-            .child(self.message.clone());
+            ),
+        };
+        body = body.child(self.message.clone());
         if let Some(snapshot) = self.snapshot.clone() {
             body = body.child(self.walk(snapshot.root(), "/", None, cx));
         }
@@ -1526,6 +1656,65 @@ mod tests {
                 }
             });
         }
+    }
+
+    /// The host's declared navigation (ledger #5313) is drawn as `bar` draws it: each group's
+    /// label, each entry's label and its count in words, the current page's entry first in the
+    /// Tab order's run; a worker that reads none keeps the fixed links (the test above).
+    #[gpui::test]
+    fn the_declared_navigation_is_drawn_with_labels_and_counts_in_words(cx: &mut TestAppContext) {
+        use ikigai_ui::config::{Policy, Switch};
+        let host = ikigai_ui_demo::Host::new(Policy::new("rail", Switch::Off).unwrap()).unwrap();
+        let worker = Worker::new(
+            Arc::new(ikigai_ui_demo::kernel(Arc::new(Fallback::new(vec![
+                Arc::new(crate::descriptor_space()) as Arc<dyn ikigai_core::Space>,
+                ikigai_ui_demo::root_with(Default::default(), &host),
+            ])))),
+            Capability::root(),
+            Scope::empty(),
+        )
+        .with_navigation(true);
+        let (screen, cx) = cx
+            .add_window_view(|window, cx| Screen::new(worker, "contact", Theme::Light, window, cx));
+        settle(&screen, cx);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !screen.update(cx, |s, cx| {
+            s.poll(cx);
+            s.settled()
+        }) {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        cx.run_until_parked();
+        screen.read_with(cx, |s, _| {
+            let nav = s.navigation().expect("the navigation is read");
+            assert_eq!(nav.form, "rail");
+            let runs: Vec<String> = s
+                .rendered_text
+                .borrow()
+                .iter()
+                .map(|layout| layout.text().to_string())
+                .collect();
+            for g in &nav.groups {
+                assert!(runs.contains(&g.label), "{}: {runs:?}", g.label);
+                for e in &g.entries {
+                    assert!(runs.contains(&e.label), "{}: {runs:?}", e.label);
+                    if let Some(c) = &e.count {
+                        assert!(
+                            runs.contains(&format!("{} {}", c.value, c.words)),
+                            "{}: {runs:?}",
+                            e.label
+                        );
+                    }
+                }
+            }
+            assert!(
+                runs.iter().any(|r| r.ends_with("messages received")),
+                "{runs:?}"
+            );
+            let entries = nav.groups.iter().map(|g| g.entries.len()).sum::<usize>();
+            assert_eq!(s.navigation_focus.len(), entries);
+        });
     }
 
     #[gpui::test]

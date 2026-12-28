@@ -131,6 +131,7 @@ pub mod lens;
 pub mod map;
 pub mod meter;
 pub mod model;
+pub mod navigation;
 pub mod palette;
 pub mod preference;
 pub mod reference;
@@ -219,7 +220,7 @@ pub struct Artifact {
 
 /// The bundled shell artifacts a directory can override. The [`target`] descriptors have
 /// their own validated file-backed resources.
-pub const ARTIFACTS: [Artifact; 6] = [
+pub const ARTIFACTS: [Artifact; 7] = [
     scene::RENDERER,
     Artifact {
         iri: "urn:iki:ui:htmx",
@@ -255,6 +256,13 @@ pub const ARTIFACTS: [Artifact; 6] = [
         file: "base.css",
         media_type: CSS,
         bytes: include_bytes!("../assets/base.css"),
+    },
+    Artifact {
+        iri: navigation::CSS,
+        id: "ui-navigation-css",
+        file: "navigation.css",
+        media_type: CSS,
+        bytes: include_bytes!("../assets/navigation.css"),
     },
 ];
 
@@ -728,6 +736,10 @@ fn space_holding(renders: html::Renders) -> EndpointSpace {
         .bind(
             template(&format!("{CHOOSER}{{family}}:{{theme}}")),
             chooser_endpoint(),
+        )
+        .bind(
+            template(&format!("{}{{family}}:page:{{page}}", navigation::FAMILY)),
+            navigation::family_endpoint(),
         )
         .bind(
             template(&format!(
@@ -1434,6 +1446,7 @@ pub struct Pages {
     chooser: bool,
     lenses: bool,
     workspaces: bool,
+    navigation: bool,
 }
 
 impl Pages {
@@ -1449,7 +1462,17 @@ impl Pages {
             chooser: true,
             lenses: false,
             workspaces: false,
+            navigation: false,
         }
+    }
+
+    /// Whether the family's pages show the host's navigation ([`navigation`], ledger #5313),
+    /// arranged by the active ui-config, after `<header>`: off unless turned on. Off, the shell
+    /// splices nothing there, so a family serves byte for byte what it served before. On, the
+    /// host binds [`navigation::space`]; a family that turns it on without one draws none.
+    pub fn navigation(mut self, on: bool) -> Self {
+        self.navigation = on;
+        self
     }
 
     /// Whether the family serves lensed views as pages (ledger #3538): off unless turned on.
@@ -1530,6 +1553,7 @@ impl Pages {
             chooser,
             lenses,
             workspaces,
+            navigation: nav,
         } = self;
         if !family_ok(&family) {
             return Err(ConfigError(format!(
@@ -1600,6 +1624,12 @@ impl Pages {
             );
         // The chooser itself is [`space`]'s, for every family; turning it off binds the
         // family's override, which [`space`]'s chooser reads wherever this family sits.
+        if nav {
+            doors = doors.bind(
+                template(&format!("{}{family}:page:{{page}}", navigation::OVERRIDE)),
+                navigation::override_endpoint(&family),
+            );
+        }
         if !chooser {
             doors = doors.bind(
                 template(&format!("{CHOOSER_OVERRIDE}{family}:{{theme}}")),

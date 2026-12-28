@@ -117,6 +117,11 @@ fn conforms() {
         .pure("test-workspace-atom")
         // The header chooser with the layout link (ledger #5204): fixed markup per theme.
         .pure("uidemo-chooser")
+        // The host's declared navigation (ledger #5313): fixed host data, filtered by the
+        // caller's capability, which the kernel's cache keys on.
+        .pure("ui-navigation")
+        .pure("ui-navigation-entry")
+        .fixture(Fixture::new("ui-navigation-entry", Verb::Source).binding("e", "gallery"))
         // The ui-configs (ledger #5204): a config, and a screen and an element of the configs
         // that have them.
         .fixture(Fixture::new("ui-config", Verb::Source).binding("c", "default"))

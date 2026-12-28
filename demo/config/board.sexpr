@@ -1,0 +1,11 @@
+; The board ui-config (the same config as board.outline).
+(config :name "board" :label "Status board" :summary "What is waiting, at a glance, above the pages."
+  (navigation :form "board"
+    (group :name "explore"
+      (entry :name "gallery")
+      (entry :name "elements")
+      (entry :name "lenses")
+      (entry :name "workspace"))
+    (group :name "talk"
+      (entry :name "contact")
+      (entry :name "support"))))
