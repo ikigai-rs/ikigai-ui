@@ -1895,16 +1895,19 @@ pub(crate) fn screen_endpoint() -> ikigai_core::AsyncFnEndpoint {
             .input(
                 ArgSpec::new("maximize")
                     .summary("the pane key to maximize")
+                    .class("http://www.w3.org/2001/XMLSchema#string")
                     .optional(),
             )
             .input(
                 ArgSpec::new("version")
                     .summary("the version used by the layout form")
+                    .class("http://www.w3.org/2001/XMLSchema#unsignedLong")
                     .optional(),
             )
             .input(
                 ArgSpec::new("at-version")
                     .summary("the saved version to read")
+                    .class("http://www.w3.org/2001/XMLSchema#unsignedLong")
                     .optional(),
             )
             .open_arguments("select.{role} chooses an IRI for a workspace selection role")
