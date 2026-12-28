@@ -207,6 +207,45 @@ fn workspace_screen(kernel: &Kernel, select: &[(&str, &str)]) -> Result<Node, Er
     model::parse(&rep.bytes)
 }
 
+#[test]
+fn workspace_screen_bytes_stay_the_same() {
+    use sha2::{Digest, Sha256};
+    let (kernel, _) = workspace_host();
+    // Digests of the original screen bytes, captured before the contract change.
+    for (args, expected) in [
+        (
+            vec![],
+            "7e7e11f820dff90363fa3880ddb81acbd7fc2888c19cca234bcf6d1f66817853",
+        ),
+        (
+            vec![("select.item", "urn:test:chosen")],
+            "c91a59f3ec66dd78ebf92d1ae40fcf1c320f4359b262371d3f8138ccfb4baa94",
+        ),
+        (
+            vec![("maximize", "item"), ("version", "3")],
+            "bfffdcf378cdca97e097a4379ae4e7c82c5dd319bb2cf008ec0cb9700e534cad",
+        ),
+        (
+            vec![("at-version", "2")],
+            "7e7e11f820dff90363fa3880ddb81acbd7fc2888c19cca234bcf6d1f66817853",
+        ),
+    ] {
+        let mut request = Request::new(
+            Verb::Source,
+            Iri::parse(workspace::screen(WORKSPACE)).unwrap(),
+        );
+        for (name, value) in args {
+            request = request.with_arg(name, ArgRef::Inline(value.as_bytes().to_vec()));
+        }
+        let rep = block_on(kernel.issue(
+            request,
+            &Capability::scoped(["urn:cap:test:read", VIEWER_WRITE]),
+        ))
+        .unwrap();
+        assert_eq!(format!("{:x}", Sha256::digest(&rep.bytes)), expected);
+    }
+}
+
 /// A selection is a GET: composing a workspace with a new selection reads the atom and the
 /// following panes' content, and issues nothing but reads. The atom is not written, and no
 /// selected IRI is put into an action's arguments behind the form's back.
