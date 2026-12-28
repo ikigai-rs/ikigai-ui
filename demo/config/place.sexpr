@@ -1,0 +1,10 @@
+; The place ui-config (the same config as place.outline).
+(config :name "place" :label "One place at a time" :summary "The places first, then the pages of the one you are in."
+  (navigation :form "place"
+    (group :name "talk" :label "Write"
+      (entry :name "contact"))
+    (group :name "explore" :label "Explore"
+      (entry :name "gallery")
+      (entry :name "lenses")
+      (entry :name "elements")
+      (entry :name "workspace"))))

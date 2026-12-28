@@ -1,4 +1,4 @@
-//! The demo's four ui-configs (ledger #5204): both written forms read to one config, each
+//! The demo's seven ui-configs (ledger #5204): both written forms read to one config, each
 //! entry screen renders, switching through the door changes the one setting and the page, the
 //! header links to the layout choice only when switching is allowed, and the flags and the
 //! host's configuration pick the policy.
@@ -11,7 +11,15 @@ use ikigai_ui::config::{Policy, Switch};
 use ikigai_ui_demo::{Host, CONFIGS, CONFIG_SEXPRS, PERSON};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-const NAMES: [&str; 4] = ["default", "compact", "simplified", "focus"];
+const NAMES: [&str; 7] = [
+    "default",
+    "compact",
+    "simplified",
+    "focus",
+    "board",
+    "rail",
+    "place",
+];
 
 fn shipped() -> Policy {
     Policy::new("default", Switch::Shipped).unwrap()
@@ -19,7 +27,7 @@ fn shipped() -> Policy {
 
 #[test]
 fn both_written_forms_read_to_one_config_for_every_shipped_config() {
-    assert_eq!(CONFIGS.len(), 4);
+    assert_eq!(CONFIGS.len(), 7);
     for (artifact, (name, sexpr)) in CONFIGS.iter().zip(CONFIG_SEXPRS) {
         let outline =
             ikigai_ui::config::parse(name, artifact.bytes, ikigai_ui::config::OUTLINE).unwrap();
@@ -89,7 +97,7 @@ fn an_unknown_operator_default_stops_the_host_in_words() {
     assert_eq!(
         err.0,
         "the default ui-config `sepia` does not load: this host ships no config by that name \
-         (it ships: compact, default, focus, simplified)"
+         (it ships: board, compact, default, focus, place, rail, simplified)"
     );
 }
 
@@ -207,4 +215,116 @@ fn switch_off_has_no_chooser() {
     .with_arg("content", ArgRef::Inline(b"config focus".to_vec()));
     let refused = block_on(kernel.issue(r, &Capability::root())).unwrap_err();
     assert!(!refused.to_string().contains("focus"), "{refused}");
+}
+
+/// The demo's declared navigation (ledger #5313): with switching on, every page draws it in the
+/// active config's form (the four older configs have no navigation part, so `bar`); with
+/// switching off the hand-written header holds and no navigation is drawn.
+#[test]
+fn the_navigation_follows_the_active_config_and_switching_off_keeps_the_header() {
+    let host = Host::new(shipped()).unwrap();
+    let kernel = ikigai_ui_demo::kernel(ikigai_ui_demo::root_with(Arc::default(), &host));
+    for (config, form) in [
+        ("default", "bar"),
+        ("compact", "bar"),
+        ("board", "board"),
+        ("rail", "rail"),
+        ("place", "place"),
+    ] {
+        for name in ["gallery", "contact", "lenses", "support", "preferences"] {
+            let page = page(&kernel, name, in_config(config));
+            assert!(
+                page.contains(&format!(
+                    "<nav class=\"ui-nav ui-nav-{form}\" aria-label=\"Pages\">"
+                )),
+                "{config} {name}"
+            );
+            assert_eq!(
+                page.matches("aria-label=\"Pages\"").count(),
+                1,
+                "{config} {name}"
+            );
+            // The hand-written header is gone from the header (the gallery's own `nav` example
+            // may still say "Site" in the page).
+            let header = page.split("</header>").next().unwrap();
+            assert!(!header.contains("aria-label=\"Site\""), "{config} {name}");
+            if name != "preferences" {
+                assert!(page.contains("aria-current=\"page\""), "{config} {name}");
+            }
+        }
+    }
+    // The two counts: the messages held and the example lenses.
+    let board = page(&kernel, "gallery", in_config("board"));
+    assert!(board.contains("messages received</span>"), "{board}");
+    assert!(board.contains("lenses to try</span>"), "{board}");
+    // `place` leaves Support out, so it is under "More": no page is lost.
+    let place = page(&kernel, "support", in_config("place"));
+    assert!(
+        place.contains("<span class=\"ui-nav-label\" id=\"ui-nav-group-more\">More</span>"),
+        "{place}"
+    );
+    // Switching off: the hand-written header, no navigation.
+    let off = ikigai_ui_demo::kernel(ikigai_ui_demo::root(Arc::default()));
+    let page = page(&off, "gallery", Scope::empty());
+    assert!(page.contains("<nav aria-label=\"Site\">"));
+    assert!(!page.contains("ui-nav"));
+}
+
+/// A fixed layout (ledger #5313, rework 4): switching off with `--config-default rail` serves the
+/// declared navigation in `rail`, not the hand-written header; the shipped default, which has no
+/// navigation part, keeps the header (and `switch_off.rs` holds those pages byte for byte).
+#[test]
+fn a_fixed_layout_with_a_navigation_part_draws_it_with_switching_off() {
+    for (default, form) in [("rail", "rail"), ("board", "board"), ("place", "place")] {
+        let host = Host::new(Policy::new(default, Switch::Off).unwrap()).unwrap();
+        assert!(host.configs.declares_navigation(), "{default}");
+        let kernel = ikigai_ui_demo::kernel(ikigai_ui_demo::root_with(Arc::default(), &host));
+        for name in ["gallery", "contact", "lenses", "support"] {
+            let page = page(&kernel, name, Scope::empty());
+            assert!(
+                page.contains(&format!(
+                    "<nav class=\"ui-nav ui-nav-{form}\" aria-label=\"Pages\">"
+                )),
+                "{default} {name}: {page}"
+            );
+            let header = page.split("</header>").next().unwrap();
+            assert!(!header.contains("aria-label=\"Site\""), "{default} {name}");
+            // Switching is off: still no layout link.
+            assert!(
+                !page.contains(ikigai_ui_demo::LAYOUT_LINK),
+                "{default} {name}"
+            );
+        }
+    }
+    // The four older configs have no navigation part: a fixed one keeps the header.
+    for default in ["default", "compact", "simplified", "focus"] {
+        let host = Host::new(Policy::new(default, Switch::Off).unwrap()).unwrap();
+        assert!(!host.configs.declares_navigation(), "{default}");
+        let kernel = ikigai_ui_demo::kernel(ikigai_ui_demo::root_with(Arc::default(), &host));
+        let page = page(&kernel, "contact", Scope::empty());
+        assert!(page.contains("<nav aria-label=\"Site\">"), "{default}");
+        assert!(!page.contains("ui-nav"), "{default}");
+    }
+}
+
+#[tokio::test]
+async fn the_go_to_box_opens_the_page_it_names_and_otherwise_lists_them() {
+    let host = Host::new(shipped()).unwrap().select("rail").unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(ikigai_ui_demo::serve_with(listener, Arc::default(), host));
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let page = call(addr, "GET", "/goto?q=Support", "").await;
+    assert!(page.contains("<title>Support</title>"), "{page}");
+    assert!(
+        page.contains("href=\"/page/support\" aria-current=\"page\""),
+        "{page}"
+    );
+    let page = call(addr, "GET", "/goto?q=nowhere", "").await;
+    assert!(
+        page.contains("No page has that name. These are the pages:"),
+        "{page}"
+    );
+    let page = call(addr, "GET", "/", "").await;
+    assert!(page.contains("<nav class=\"ui-nav ui-nav-rail\""), "{page}");
 }

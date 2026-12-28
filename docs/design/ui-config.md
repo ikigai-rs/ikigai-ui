@@ -3,8 +3,10 @@
 Status: **decided 2026-12-22; partly built.** This is a design document. The
 setting stack of section 2 and a person's preferences are built (`setting::Stack`,
 `preference`, ledger #5203); the ui-config resource, the listing and the choice
-among shipped configs are built (`config`, ledger #5204, the demo host ships four);
-slots, flows, the inventory, supplied configs and trust are not.
+among shipped configs are built (`config`, ledger #5204); a config arranging the page's
+navigation is built (`navigation`, ledger #5313, section 3A; the demo host ships seven
+configs, three of them navigation layouts); slots, flows, the inventory, supplied configs and
+trust are not.
 
 A **ui-config** is a named arrangement of screens, slots, lenses, flows and setting
 defaults. A host ships one or more, one of them the default. A host that allows it
@@ -88,6 +90,33 @@ own repositories).
 
 It may not add a kind, ship stylesheet text or script, draw the trusted path,
 grant anything, or read what its viewer cannot.
+
+## 3A. Navigation (built, ledger #5313)
+
+- The HOST declares its pages once (`navigation::Navigation`): groups, entries (label, href,
+  group, an optional count: a resource whose answer is a whole number and the words that go
+  with it), the grants an entry needs, and an optional "Go to" box (a plain GET form, one
+  field). `urn:iki:ui:navigation` answers the entries the caller may use; one entry is
+  `urn:iki:ui:navigation:entry:name:{e}`.
+- A config's `navigation` part picks a form (`bar`, the default; `board`; `rail`; `place`),
+  the group order and labels and the entry order. It names entries only by name: it may not
+  relabel one or change its address. An entry it leaves out is drawn under a last group,
+  "More". An entry the host does not declare is refused at validation; a config in a directory
+  shared by two hosts that names an entry one of them lacks does not load in that one, which
+  falls back to its default and says so (`FELL_BACK`); a page never fails over it.
+- `urn:iki:ui:navigation:arranged:page:{p}` (JSON) and `urn:iki:ui:html:navigation:page:{p}`
+  (markup) are the composition, under the viewer's capability. A sum of counts adds only
+  counts with the same words, and only when every count in it could be read and the addition
+  does not overflow; otherwise none is shown.
+- The shell splices `urn:iki:ui:navigation:family:{family}:page:{+name}` right after
+  `</header>`: nothing unless the family turned navigation on. The demo turns it on when a
+  person may choose a layout, or when the config it opens in has a `navigation` part; a host
+  without it, and the demo with switching off and the shipped default, serve byte for byte
+  what they did. The host's header (who is signed in, the trusted path) is untouched.
+- `rail` is sent closed: a "Pages" disclosure where the page is narrow, its content always
+  shown from 72em (of the page's own text size) where the browser has `::details-content`.
+- The native (GPUI) face reads the arranged JSON and draws every form as `bar`.
+- No atom.
 
 ## 4. Host policy
 
@@ -181,6 +210,7 @@ caller must hold, or a condition on a resource.
 7. Sources, the trust check, safe mode and the source label.
 8. A theme shipped as token data.
 
-The demo host is done when it ships four ui-configs and every override in
+The demo host ships seven ui-configs (four arrangements of screens, three of navigation); it
+is done when every override in
 sections 3 to 5 works. A stand-alone layers desktop application is the second
 adopter; larger hosts follow.

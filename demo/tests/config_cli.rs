@@ -18,12 +18,15 @@ use ikigai_ui_demo::{command_from_args, Host};
 
 const DEMO: &str = env!("CARGO_BIN_EXE_ikigai-ui-demo");
 
-/// The list's exact text for the four shipped configs, switching on.
+/// The list's exact text for the seven shipped configs, switching on.
 const SHIPPED_LIST: &str = "\
 default (default): Default. Today's screens.
 compact: Compact. The same tasks with less on each screen.
 simplified: Simplified. One task per screen, in plain words, with a step counter.
 focus: Focus. Only the current task: no counters or secondary panels.
+board: Status board. What is waiting, at a glance, above the pages.
+rail: Side rail. Pages down the side, with room for the page.
+place: One place at a time. The places first, then the pages of the one you are in.
 ";
 
 /// The list with switching off: the default alone, and a line that says switching is off.
@@ -33,7 +36,7 @@ Switching is off (ui.config.switch = \"off\"): this host opens only `default`.
 ";
 
 const UNKNOWN: &str = "ikigai-ui demo: --config: the ui-config `sepia` is not one this host \
-offers; the ones it offers are: default, compact, simplified, focus\n";
+offers; the ones it offers are: default, compact, simplified, focus, board, rail, place\n";
 
 const OFF_REFUSED: &str = "ikigai-ui demo: --config: the ui-config `compact` cannot be chosen: \
 switching is off (ui.config.switch = \"off\"), so this host opens only `default`\n";
@@ -57,7 +60,7 @@ fn demo(a: &[&str]) -> (i32, String, String) {
 }
 
 #[test]
-fn the_list_names_the_four_shipped_configs_and_exits_0_without_serving() {
+fn the_list_names_the_seven_shipped_configs_and_exits_0_without_serving() {
     // An address that is in use would fail a start that listens: the list never listens.
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = taken.local_addr().unwrap().to_string();
@@ -98,7 +101,10 @@ fn the_list_reads_the_host_s_configuration_file() {
         "default: Default. Today's screens.\n\
          compact: Compact. The same tasks with less on each screen.\n\
          simplified: Simplified. One task per screen, in plain words, with a step counter.\n\
-         focus (default): Focus. Only the current task: no counters or secondary panels.\n"
+         focus (default): Focus. Only the current task: no counters or secondary panels.\n\
+         board: Status board. What is waiting, at a glance, above the pages.\n\
+         rail: Side rail. Pages down the side, with room for the page.\n\
+         place: One place at a time. The places first, then the pages of the one you are in.\n"
     );
 }
 
@@ -340,7 +346,7 @@ fn a_config_name_holding_an_escape_is_refused_with_it_escaped() {
     assert_eq!(
         err,
         "ikigai-ui demo: --config: the ui-config `sep\\u{1b}[2Jia` is not one this host offers; \
-         the ones it offers are: default, compact, simplified, focus\n"
+         the ones it offers are: default, compact, simplified, focus, board, rail, place\n"
     );
 }
 

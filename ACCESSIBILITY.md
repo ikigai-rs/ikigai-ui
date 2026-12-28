@@ -381,6 +381,81 @@ byte what it was (`demo/tests/switch_off.rs`). With switching on, this repositor
 | Screen reader on the native face, every config | Blocked | GPUI 0.2.2 exposes no accessibility tree; every gpui HEAR check is blocked by the toolkit |
 | The native face draws each config in a window (visual, keyboard) | Blocked | No window opened for this review. The snapshot each window loads is checked headless: `gpui/tests/worker.rs` (`the_native_demo_opens_each_of_the_four_configs`) |
 
+## The page's navigation and its four forms (ledger #5313)
+
+A host that declares its pages (`ikigai_ui::navigation`) and turns it on for a page family
+(`Pages::navigation(true)`) gets, right after the shell's `<header>`:
+
+- **One navigation landmark**, `<nav aria-label="Pages">`, whatever the form. Each group is a
+  list named by its visible label (`aria-labelledby`). The entry for the current page carries
+  `aria-current="page"` in every form; in `place`, the current group's link carries
+  `aria-current="true"`. The current entry's label is also underlined (the label only, not its
+  count), never marked by color alone.
+- **Counts in words.** A count is the number and the words that go with it, inside the link
+  ("Contact 2 messages received"), never a color or a badge alone. A count that cannot be read
+  shows no number (never 0), and a sum over it is not shown (neither a group's in `place` nor
+  its words in the `rail` summary), so a part of a total is never read as the total. A number has a fixed width in tabular figures, so a count that
+  changes does not move the links after it; nothing in the navigation is a live region, so a
+  count is never announced by itself and never moves focus.
+- **No script.** Every form is links and, in `rail` and `place`, a plain GET "Go to" form when
+  the host declares one. In `place`, a group is a link to its first entry, whose page shows the
+  group's entries.
+- **Reflow.** `bar` and `place` wrap; `board`'s tiles become two columns where the page is
+  narrow (30em); `rail` is one `<details>` named "Pages", sent CLOSED. Below 72em (a phone or a
+  tablet held upright, or 200% text) it is a disclosure above the page whose summary says each count's sum,
+  so a phone shows the page's own heading near the top, not every page first. From 72em it is a
+  column at the start side whose content shows whatever the open state
+  (`.ui-nav-pages::details-content`) and whose summary is hidden, both inside
+  `@supports selector(::details-content)`: a browser without it keeps a working "Pages"
+  disclosure at every width. "72em" is measured in the page's own text size (a container
+  query on the root, `@container ui-nav-page`), not a media query's, so at 1280 px and 200%
+  text the rail is the disclosure and leaves the page its full width. No script decides any of
+  it.
+- **Targets** (links, the summary, the "Go to" field and button) are at least 24 by 24 CSS px.
+- **The host's own block** (who is signed in, sign-in, consent, step-up) stays in `<header>`:
+  no form moves, hides or restyles it; the navigation is a sibling after it.
+- **The settings** `density`, `text-scale`, `spacing` and `target-size` apply as they do to every
+  screen: no face reads them yet (see "Settings for needs that are values"); the navigation's
+  lengths are in rem and em, so a browser's text size moves them.
+- **Known limitation: the contact page at 320 px and 200% text scrolls sideways** in every
+  form. That is the contact form's own older defect: it is the same with the hand-written
+  header and the navigation itself does not overflow there (`axe/navigation.spec.mjs` checks
+  the navigation's own width in that case too). The spec holds that case to the same page
+  without the navigation (153 px both, CI run 52228403164).
+- **Known limitation: the support page scrolls sideways** wherever its five-column support
+  matrix is wider than the window: at 320 px, at 768 px where the system font is wide (86 px
+  on Ubuntu, none on macOS), and at 768 and 1280 px with 200% text, the same with or without the navigation. That table is the support page's own, not the
+  navigation's. The spec checks each form scrolls no further than the page without it, and
+  not at all where that one does not. The lenses page does not scroll sideways at any width or size.
+- **The native (GPUI) face** reads `urn:iki:ui:navigation:arranged:page:{p}` and draws every
+  form, `bar`, `board`, `rail` and `place`, as `bar` does: the groups in order, each with its
+  label, each entry a link with its count in words after it, the current page's label
+  underlined and bold. Each entry is in the window's Tab order, first, and Enter follows it. It
+  draws only for a host whose HTML pages show the navigation
+  (`Configs::declares_navigation`); otherwise the window keeps its two fixed links. Known
+  limitation: an entry whose page the window has no route for (the demo's Workspace) opens a
+  page that says so.
+- **Unchanged when off.** A family that does not turn it on, and the demo with switching off,
+  serve byte for byte what they served before (`demo/tests/switch_off.rs` and the snapshots). The
+  demo with switching off and a default config that has a `navigation` part (`--config-default
+  rail`) draws it in that fixed layout (`demo/tests/configs.rs`,
+  `a_fixed_layout_with_a_navigation_part_draws_it_with_switching_off`).
+
+| Check | Result | Evidence |
+|---|---|---|
+| One landmark named "Pages", each group a named list, `aria-current="page"` in every form | Pass | `tests/navigation.rs` (`the_current_page_says_so_in_every_form_in_one_landmark_named_pages`), `demo/tests/configs.rs` (`the_navigation_follows_the_active_config_and_switching_off_keeps_the_header`) |
+| An entry the viewer may not use is absent, in the data and every form | Pass | `tests/navigation.rs` (`an_entry_the_viewer_may_not_use_is_absent_from_the_data_and_every_form`) |
+| axe on each form, light, dark and more contrast | Pass | `axe/check.mjs` over `/navigation-{bar,board,rail,place}.html` in the axe site (the `axe` job), and `axe/navigation.spec.mjs` (`{form}: axe finds nothing, light and dark, at 320 and 1280`) over three live demo doors in the `screenshots` job; Playwright 1.64.0, axe-core 4.13.0, Chromium |
+| No sideways scroll at 320, 768, 1024, 1152 and 1280 px, 100% and 200% text: the lenses page everywhere, the contact page but at 320 px and 200%; the support page no further than without the navigation, and none where that one has none | Pass | `axe/navigation.spec.mjs` (`{form}: no sideways scroll at 320, 768, 1024, 1152, 1280 px, text 100% and 200%`), the `screenshots` job |
+| The contact page at 320 px and 200% text | Fail | Known limitation, above: the contact form's own older defect, not the navigation's; 153 px with and without the navigation (CI run 52228403164) |
+| The support page at 320 px, at 768 px in a wide system font, and at 768 and 1280 px with 200% text | Fail | Known limitation, above: its support matrix is wider than the window, the same without the navigation (for example 534 px at 320 px, both; CI run 52228403164) |
+| Keyboard order matches reading order; with scripts off every page is reachable; 24 px targets; nothing announced by itself | Pass | `axe/navigation.spec.mjs` (`keyboard order matches reading order`, `with scripts off, every page is reachable`, `targets are 24 by 24 px and nothing is announced by itself`), the `screenshots` job |
+| `rail` closed at 320 px with its counts in the summary; at 1280 px every entry visible and reached by Tab, scripts on and off | Pass | `axe/navigation.spec.mjs` (`rail: closed at 320 px, its summary saying the counts`, `rail: at 1280 px every entry is visible and reachable by Tab, scripts on` and `scripts off`), the `screenshots` job |
+| Screen reader (HEAR) on each form, HTML face | Blocked | Nobody has run a screen reader on them; the informational `voiceover` job covers the gallery only |
+| The native (GPUI) face draws the navigation as `bar`, with labels, counts in words and the current page marked | Pass | `gpui/tests/worker.rs` (`the_worker_reads_the_navigation_arranged_by_the_active_config`: the groups in order, labels, counts and words, one current entry; run by CI). `gpui/src/native.rs` (`the_declared_navigation_is_drawn_with_labels_and_counts_in_words`: every group's and entry's label and each count with its words are in the drawn text runs, one focus handle per entry) is a window test on GPUI 0.2.2's test platform, macOS-only in the manifest, so CI does not run it; it passed on Linux on 2026-12-27 with GPUI's `test-support` taken for the run (all 27 window tests in `src/native.rs`). The current page is drawn bold and underlined in `fg`; that styling is not asserted by a test. |
+| The native face's navigation in a real window (visual) | Blocked | No real window was opened and looked at for this change; the check above draws on GPUI's test platform |
+| Screen reader on the native face's navigation | Blocked | GPUI 0.2.2 exposes no accessibility tree; every gpui HEAR check is blocked by the toolkit |
+
 ## Contributing
 
 Read this file before changing anything listed above, and keep the rules above. A page composed

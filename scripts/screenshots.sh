@@ -14,7 +14,10 @@
 # preferences.spec.mjs, ledger #5203: a change by keyboard said once, focus kept, the stored
 # value shown, which needs the demo's `/preference` route), and over a second door with
 # ui-config switching on, axe/layout.spec.mjs (ledger #5204: the layout chooser by keyboard,
-# said once, focus kept, the entry page following, axe on it). Either failing fails
+# said once, focus kept, the entry page following, axe on it), and over three more, each opened
+# in one navigation form, axe/navigation.spec.mjs (ledger #5313: sideways scroll at three widths
+# and two text sizes, keyboard order, axe, scripts off, target size, and the forms' screenshots in
+# target/screenshots/navigation). Either failing fails
 # the script; the screenshots are written first either way.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -37,8 +40,16 @@ demo=$!
 layout_port=$((port + 1))
 target/debug/ikigai-ui-demo "127.0.0.1:$layout_port" --config-switch shipped &
 layout=$!
-trap 'kill $demo $layout 2>/dev/null || true' EXIT
-for p in "$port" "$layout_port"; do
+# Three more, each opened in one navigation form (ledger #5313), for axe/navigation.spec.mjs.
+board_port=$((port + 2)); rail_port=$((port + 3)); place_port=$((port + 4))
+target/debug/ikigai-ui-demo "127.0.0.1:$board_port" --config-switch shipped --config board &
+board=$!
+target/debug/ikigai-ui-demo "127.0.0.1:$rail_port" --config-switch shipped --config rail &
+rail=$!
+target/debug/ikigai-ui-demo "127.0.0.1:$place_port" --config-switch shipped --config place &
+place=$!
+trap 'kill $demo $layout $board $rail $place 2>/dev/null || true' EXIT
+for p in "$port" "$layout_port" "$board_port" "$rail_port" "$place_port"; do
   for _ in $(seq 1 100); do
     curl -fsS -o /dev/null "http://127.0.0.1:$p/" && break
     sleep 0.2
@@ -46,7 +57,11 @@ for p in "$port" "$layout_port"; do
 done
 
 status=0
+shots="$PWD/target/screenshots/navigation"
 node axe/screenshots.mjs "http://127.0.0.1:$port" "$out" ${check[@]+"${check[@]}"} || status=$?
 (cd axe && DEMO_BASE="http://127.0.0.1:$port" node node_modules/@playwright/test/cli.js test -c workspace.config.mjs) || status=1
 (cd axe && DEMO_BASE="http://127.0.0.1:$layout_port" node node_modules/@playwright/test/cli.js test -c layout.config.mjs) || status=1
+(cd axe && NAV_BOARD="http://127.0.0.1:$board_port" NAV_RAIL="http://127.0.0.1:$rail_port" \
+  NAV_PLACE="http://127.0.0.1:$place_port" NAV_PLAIN="http://127.0.0.1:$port" NAV_SHOTS="$shots" \
+  node node_modules/@playwright/test/cli.js test -c navigation.config.mjs) || status=1
 exit $status

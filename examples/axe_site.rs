@@ -104,6 +104,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "urn:iki:ui:scene-renderer.js",
         ikigai_ui::TOKENS_CSS,
         ikigai_ui::BASE_CSS,
+        ikigai_ui::navigation::CSS,
     ] {
         let rep = common::source(&kernel, iri)?;
         let path = format!("/{}", iri.trim_start_matches("urn:iki:").replace(':', "/"));
@@ -217,6 +218,59 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
             files.push((
                 format!("/config-{name}.html"),
+                common::HTML.to_string(),
+                page.into_bytes(),
+            ));
+        }
+    }
+    // The page navigation in each of its four forms (ledger #5313), the demo's three shipped
+    // arrangements and the default `bar`, over the demo host's declared pages, two with a count,
+    // the contact page current: so axe checks every form under every media setting.
+    {
+        use ikigai_ui::navigation::{arrange, Entry, Navigation};
+        let nav = Navigation::new(
+            &[("explore", "Explore"), ("talk", "Talk to us")],
+            vec![
+                Entry::new("gallery", "Gallery", "/page/gallery", "explore").page("gallery"),
+                Entry::new("elements", "Elements", "/page/elements", "explore").page("elements"),
+                Entry::new("lenses", "Lenses", "/page/lenses", "explore")
+                    .page("lenses")
+                    .count("urn:iki:uidemo:count:name:lens", "lenses to try"),
+                Entry::new("workspace", "Workspace", "/workspace/demo", "explore")
+                    .page("workspace"),
+                Entry::new("contact", "Contact", "/page/contact", "talk")
+                    .page("contact")
+                    .count("urn:iki:uidemo:count:name:message", "messages received"),
+                Entry::new("support", "Support", "/page/support", "talk").page("support"),
+            ],
+        )?
+        .goto("Go to", "/goto", "q")?;
+        let counts: std::collections::BTreeMap<String, Option<u64>> = [
+            ("lenses".to_string(), Some(6)),
+            ("contact".to_string(), Some(2)),
+        ]
+        .into();
+        let usable: Vec<&Entry> = nav.entries().iter().collect();
+        for (form, source) in [
+            ("bar", None),
+            ("board", Some(include_str!("../demo/config/board.outline"))),
+            ("rail", Some(include_str!("../demo/config/rail.outline"))),
+            ("place", Some(include_str!("../demo/config/place.outline"))),
+        ] {
+            let arrangement = match source {
+                Some(text) => {
+                    ikigai_ui::config::parse(form, text.as_bytes(), ikigai_ui::config::OUTLINE)?
+                        .navigation
+                }
+                None => None,
+            };
+            let markup = arrange(&nav, &usable, arrangement.as_ref(), "contact", &counts).html();
+            let head = head.replacen("</header>", &format!("</header>{markup}"), 1);
+            let page = format!(
+                "{head}<main id=\"main\" tabindex=\"-1\">\n<h1>Navigation: {form}</h1>\n<p>The page navigation in the {form} form.</p>\n</main>{tail}"
+            );
+            files.push((
+                format!("/navigation-{form}.html"),
                 common::HTML.to_string(),
                 page.into_bytes(),
             ));

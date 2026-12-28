@@ -132,7 +132,9 @@ fn main() {
         });
     });
     let capability = Capability::root().attenuate([ikigai_ui_demo::CONTACT_WRITE]);
-    let worker = Worker::new(kernel, capability, scope);
+    // The host's declared navigation (ledger #5313), where its HTML pages show it.
+    let worker =
+        Worker::new(kernel, capability, scope).with_navigation(host.configs.declares_navigation());
     Application::new().run(move |cx: &mut App| {
         for screen in screens {
             let worker = worker.clone();

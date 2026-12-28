@@ -49,6 +49,7 @@ pub struct Worker {
     kernel: Arc<Kernel>,
     capability: Capability,
     scope: Scope,
+    navigation: bool,
 }
 impl Worker {
     /// Use the same authority and resolution corridor for loading and submitting.
@@ -57,7 +58,47 @@ impl Worker {
             kernel,
             capability,
             scope,
+            navigation: false,
         }
+    }
+
+    /// This worker, reading the host's declared navigation for each screen when `on` (ledger
+    /// #5313): a host turns it on where its HTML pages show it
+    /// (`ikigai_ui::config::Configs::declares_navigation`), so a host that shows none keeps its
+    /// windows as they were.
+    pub fn with_navigation(mut self, on: bool) -> Self {
+        self.navigation = on;
+        self
+    }
+
+    /// Whether this worker reads the navigation ([`Worker::with_navigation`]).
+    pub fn reads_navigation(&self) -> bool {
+        self.navigation
+    }
+
+    /// The navigation arranged for page `page`, `urn:iki:ui:navigation:arranged:page:{page}`,
+    /// read under the host's capability: `None` when the host binds no navigation.
+    pub fn navigation(&self, page: &str) -> Pending<Option<crate::navigation::Navigation>> {
+        let this = self.clone();
+        let page = page.to_string();
+        spawn(move || {
+            let iri =
+                Iri::parse(format!("{}{page}", ikigai_ui::navigation::ARRANGED)).map_err(|e| {
+                    Error::InvalidArgument {
+                        name: "page".into(),
+                        detail: e.to_string(),
+                    }
+                })?;
+            match futures::executor::block_on(this.kernel.issue_in(
+                Request::new(Verb::Source, iri),
+                &this.capability,
+                this.scope,
+            )) {
+                Ok(rep) => crate::navigation::Navigation::from_json(&rep.bytes).map(Some),
+                Err(Error::NotFound(_)) | Err(Error::Unresolved(_)) => Ok(None),
+                Err(other) => Err(other),
+            }
+        })
     }
 
     /// Resolve the GPUI target face completely before publishing a snapshot.

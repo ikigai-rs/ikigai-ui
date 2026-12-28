@@ -3,10 +3,11 @@
 //! none of GPUI's named colors. A color written here would escape the palettes' contrast floor
 //! and would not follow the theme.
 
-const SOURCES: [(&str, &str); 7] = [
+const SOURCES: [(&str, &str); 8] = [
     ("lib.rs", include_str!("../src/lib.rs")),
     ("main.rs", include_str!("../src/main.rs")),
     ("native.rs", include_str!("../src/native.rs")),
+    ("navigation.rs", include_str!("../src/navigation.rs")),
     ("input.rs", include_str!("../src/input.rs")),
     ("scene.rs", include_str!("../src/scene.rs")),
     ("theme.rs", include_str!("../src/theme.rs")),

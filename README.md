@@ -64,6 +64,7 @@ See [native capture requirements](gpui/README.md#readme-images) before running t
 | `urn:iki:ui:view:lens:{lens}:resource:{iri}` with a `construct` lens | a lens whose renderer is `construct` (ledger #3520) has no template: its read-only SPARQL CONSTRUCT builds the UI model as RDF in the model's own vocabulary (each node `a urn:iki:ui:kind:name:{kind}`, its properties `urn:iki:ui:property:name:{p}`, children `…:child` placed by an integer `…:order`), framed to the model's JSON by the model's context and validated and bounded exactly as any screen is; an IRI `href` links through the home mapping; past its bound (in nodes) it shows nothing and says so. `contact-dashboard` is the example: a table of counts by type and a line on the required fields |
 | `urn:iki:ui:config` | the ui-configs this caller may choose here (ledger #5204), JSON: each one's name, label, summary and whether it is the default; only those that load. With `ui.config.switch = "off"` (the default), the default alone. Bound by a host's `config::Configs::space` |
 | `urn:iki:ui:config:name:{c}` | one ui-config as JSON: its setting defaults, the host screens it replaces, its own screens and elements. A config is DATA (an outline or an s-expression datum), declares no authority, adds names only under its own, carries no style or script; refused at validation, `InvalidArgument`, with a sentence naming the line. NotFound for one this host does not offer |
+| `urn:iki:ui:navigation` | the host's page navigation (ledger #5313): the entries the caller may use, JSON; arranged by the active ui-config at `urn:iki:ui:navigation:arranged:page:{p}` (JSON) and `urn:iki:ui:html:navigation:page:{p}` (markup). Bound by a host's `navigation::space`; see "The page's navigation" below |
 | `urn:iki:ui:config:name:{c}:source` | a config's written form: compiled in, or the file `config/{c}.outline` under the host's UI directory, which wins; an edit to it cuts every page and setting that read it |
 | `urn:iki:ui:config:name:{c}:screen:name:{s}` | a config's own screen, compiled like any screen under the VIEWER's capability (one that names what the viewer may not read is refused for that viewer); `home` is what the host's entry screen shows under that config. Model JSON, `as=application/ld+json`, or `as=text/x-ikigai-ui-sexpr` |
 | `urn:iki:ui:config:name:{c}:element:name:{e}` | a config's own custom element, an expansion into kinds, usable only inside that config; its screens and elements naming each other may not cycle or chain past `config::MAX_CHAIN` |
@@ -417,6 +418,9 @@ default (default): Default. Today's screens.
 compact: Compact. The same tasks with less on each screen.
 simplified: Simplified. One task per screen, in plain words, with a step counter.
 focus: Focus. Only the current task: no counters or secondary panels.
+board: Status board. What is waiting, at a glance, above the pages.
+rail: Side rail. Pages down the side, with room for the page.
+place: One place at a time. The places first, then the pages of the one you are in.
 $ cargo run -p ikigai-ui-demo -- --config-list
 default (default): Default. Today's screens.
 Switching is off (ui.config.switch = "off"): this host opens only `default`.
@@ -432,7 +436,72 @@ default may be named:
 $ cargo run -p ikigai-ui-demo -- --config-switch shipped --config simplified
 ikigai-ui demo on http://127.0.0.1:8080/ (the gallery, /page/elements, /page/contact, /page/support)
 $ cargo run -p ikigai-ui-demo -- --config-switch shipped --config sepia
-ikigai-ui demo: --config: the ui-config `sepia` is not one this host offers; the ones it offers are: default, compact, simplified, focus
+ikigai-ui demo: --config: the ui-config `sepia` is not one this host offers; the ones it offers are: default, compact, simplified, focus, board, rail, place
+```
+
+### The page's navigation, arranged by a ui-config (ledger #5313)
+
+A host states once what its pages are, and the active ui-config says how they are arranged
+(`ikigai_ui::navigation`). The host builds a `Navigation`: its groups (name and label, in order)
+and its entries (name, label, href, group, optionally a count: the name of a resource whose
+answer is a whole number, and the words that go with it, "messages received"; optionally the
+grants the caller must hold, so an entry the viewer may not use is absent), and optionally a
+"Go to" box (a label and a plain GET form with one text field). It binds
+`navigation::space(navigation, Some(configs))`, checks its configs against it
+(`Configs::navigation`), and turns it on for a family with `Pages::navigation(true)`.
+
+| name | what it is |
+|---|---|
+| `urn:iki:ui:navigation` | the entries the caller may use, in the host's groups and order, JSON |
+| `urn:iki:ui:navigation:entry:name:{e}` | one entry, JSON; NotFound for a caller who may not use it |
+| `urn:iki:ui:navigation:arranged:page:{p}` | the entries in the active config's arrangement, page `p` current, counts read, JSON |
+| `urn:iki:ui:html:navigation:page:{p}` | the same, as markup: ONE `<nav aria-label="Pages">`, each group a list named by its label |
+| `urn:iki:ui:navigation:family:{family}:page:{p}` | what the shell splices right after `</header>`: the family's navigation when it turned it on, else nothing |
+| `urn:iki:ui:navigation.css` | the forms' stylesheet, linked from inside the navigation |
+
+A config arranges it with a `navigation` part, in both written forms:
+
+```text
+config name=rail label="Side rail" summary="Pages down the side, with room for the page."
+  navigation form=rail
+    group name=work label="Work"
+      entry name=dashboard
+      entry name=queue
+```
+
+```lisp
+(config :name "rail" :label "Side rail" :summary "Pages down the side, with room for the page."
+  (navigation :form "rail"
+    (group :name "work" :label "Work" (entry :name "dashboard") (entry :name "queue"))))
+```
+
+`form` is `bar` (groups on one line that wraps; the default, and what a config with no
+`navigation` part gets, in the host's own order), `board` (the entries with a count as tiles,
+then the rest as a plain line of links), `rail` (the groups in a column at the start side; a
+"Pages" disclosure above the page where it is narrow) or `place` (the groups first, each a link
+to its first entry with the sum of its counts, then the current group's entries). An entry the
+host offers and the config does not name is under a last group, "More", so no page is lost. A
+config may label a group but not relabel an entry or change its address; an entry the host does
+not declare is refused at validation, naming the line. A sum adds only counts with the same
+words; a group whose counts differ, or that holds a count that could not be read, shows none
+(a part of the total is never shown as the total), and so does a sum that would overflow. A
+count that cannot be read shows no number. `rail` is sent closed: below 72em it is a "Pages"
+disclosure whose summary says the counts; from 72em, in a browser with `::details-content`,
+its content shows and the summary is hidden (elsewhere the disclosure stays, at every width).
+The 72em is the page's own text size, so 200% text needs a window twice as wide for the column.
+The native (GPUI) face reads the same arranged data and draws every form as `bar` does.
+
+The demo declares its six pages in two groups ("Explore" and "Talk to us"; Lenses and Contact
+with a count) and a "Go to" box (`/goto?q=`, the page whose name or title is `q`, else a page
+listing every page), and ships three more configs, `board`, `rail` and `place`. With switching
+on the preferences screen's Layout choice lists all seven, and `--config rail` opens a run in
+one. With switching off and a default config that has a `navigation` part
+(`--config-default rail`), the declared navigation is served in that fixed layout. With
+switching off and the shipped default, which has none, the demo serves its hand-written
+header, byte for byte as before:
+
+```console
+$ cargo run -p ikigai-ui-demo -- --config-switch shipped --config rail
 ```
 
 ### The kernel debugger (ledger #4775)
