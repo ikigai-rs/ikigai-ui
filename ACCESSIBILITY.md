@@ -401,14 +401,14 @@ A host that declares its pages (`ikigai_ui::navigation`) and turns it on for a p
   the host declares one. In `place`, a group is a link to its first entry, whose page shows the
   group's entries.
 - **Reflow.** `bar` and `place` wrap; `board`'s tiles become two columns where the page is
-  narrow (30em); `rail` is one `<details>` named "Pages", sent CLOSED. Below 48em (a 320 px
-  window, or 200% text) it is a disclosure above the page whose summary says each count's sum,
-  so a phone shows the page's own heading near the top, not every page first. From 48em it is a
+  narrow (30em); `rail` is one `<details>` named "Pages", sent CLOSED. Below 64em (a phone or a
+  tablet held upright, or 200% text) it is a disclosure above the page whose summary says each count's sum,
+  so a phone shows the page's own heading near the top, not every page first. From 64em it is a
   column at the start side whose content shows whatever the open state
   (`.ui-nav-pages::details-content`) and whose summary is hidden, both inside
   `@supports selector(::details-content)`: a browser without it keeps a working "Pages"
-  disclosure at every width. "48em" is measured in the page's own text size (a container
-  query on the root, `@container ui-nav-page`), not a media query's, so at 768 px and 200%
+  disclosure at every width. "64em" is measured in the page's own text size (a container
+  query on the root, `@container ui-nav-page`), not a media query's, so at 1280 px and 200%
   text the rail is the disclosure and leaves the page its full width. No script decides any of
   it.
 - **Targets** (links, the summary, the "Go to" field and button) are at least 24 by 24 CSS px.
@@ -423,17 +423,18 @@ A host that declares its pages (`ikigai_ui::navigation`) and turns it on for a p
   the navigation's own width in that case too). The spec holds that case to the same page
   without the navigation (153 px both, CI run 52228403164).
 - **Known limitation: the support page scrolls sideways** wherever its five-column support
-  matrix is wider than the window: 320 px (100% and 200% text), 768 px, and 1280 px at 200%
+  matrix is wider than the window: 320 px at 100% text, and 320, 768 and 1280 px at 200%
   text, the same with or without the navigation. That table is the support page's own, not the
   navigation's. The spec checks each form scrolls no further than the page without it, and
-  not at all where that one does not; with `rail`'s column shown, a wide page scrolls inside
-  `main` rather than the page. The lenses page does not scroll sideways at any width or size.
+  not at all where that one does not. The lenses page does not scroll sideways at any width or size.
 - **The native (GPUI) face** reads `urn:iki:ui:navigation:arranged:page:{p}` and draws every
   form, `bar`, `board`, `rail` and `place`, as `bar` does: the groups in order, each with its
   label, each entry a link with its count in words after it, the current page's label
   underlined and bold. Each entry is in the window's Tab order, first, and Enter follows it. It
   draws only for a host whose HTML pages show the navigation
-  (`Configs::declares_navigation`); otherwise the window keeps its two fixed links.
+  (`Configs::declares_navigation`); otherwise the window keeps its two fixed links. Known
+  limitation: an entry whose page the window has no route for (the demo's Workspace) opens a
+  page that says so.
 - **Unchanged when off.** A family that does not turn it on, and the demo with switching off,
   serve byte for byte what they served before (`demo/tests/switch_off.rs` and the snapshots). The
   demo with switching off and a default config that has a `navigation` part (`--config-default
@@ -445,9 +446,9 @@ A host that declares its pages (`ikigai_ui::navigation`) and turns it on for a p
 | One landmark named "Pages", each group a named list, `aria-current="page"` in every form | Pass | `tests/navigation.rs` (`the_current_page_says_so_in_every_form_in_one_landmark_named_pages`), `demo/tests/configs.rs` (`the_navigation_follows_the_active_config_and_switching_off_keeps_the_header`) |
 | An entry the viewer may not use is absent, in the data and every form | Pass | `tests/navigation.rs` (`an_entry_the_viewer_may_not_use_is_absent_from_the_data_and_every_form`) |
 | axe on each form, light, dark and more contrast | Pass | `axe/check.mjs` over `/navigation-{bar,board,rail,place}.html` in the axe site (the `axe` job), and `axe/navigation.spec.mjs` (`{form}: axe finds nothing, light and dark, at 320 and 1280`) over three live demo doors in the `screenshots` job; Playwright 1.64.0, axe-core 4.13.0, Chromium |
-| No sideways scroll at 320, 768 and 1280 px, 100% and 200% text: the lenses page everywhere, the contact page but at 320 px and 200%; the support page no further than without the navigation, and none where that one has none | Pass | `axe/navigation.spec.mjs` (`{form}: no sideways scroll at 320, 768, 1280 px, text 100% and 200%`), the `screenshots` job |
+| No sideways scroll at 320, 768, 1024 and 1280 px, 100% and 200% text: the lenses page everywhere, the contact page but at 320 px and 200%; the support page no further than without the navigation, and none where that one has none | Pass | `axe/navigation.spec.mjs` (`{form}: no sideways scroll at 320, 768, 1024, 1280 px, text 100% and 200%`), the `screenshots` job |
 | The contact page at 320 px and 200% text | Fail | Known limitation, above: the contact form's own older defect, not the navigation's; 153 px with and without the navigation (CI run 52228403164) |
-| The support page at 320 px, 768 px, and 1280 px at 200% text | Fail | Known limitation, above: its support matrix is wider than the window, the same without the navigation (for example 534 px at 320 px, both; CI run 52228403164) |
+| The support page at 320 px, and at 768 and 1280 px with 200% text | Fail | Known limitation, above: its support matrix is wider than the window, the same without the navigation (for example 534 px at 320 px, both; CI run 52228403164) |
 | Keyboard order matches reading order; with scripts off every page is reachable; 24 px targets; nothing announced by itself | Pass | `axe/navigation.spec.mjs` (`keyboard order matches reading order`, `with scripts off, every page is reachable`, `targets are 24 by 24 px and nothing is announced by itself`), the `screenshots` job |
 | `rail` closed at 320 px with its counts in the summary; at 1280 px every entry visible and reached by Tab, scripts on and off | Pass | `axe/navigation.spec.mjs` (`rail: closed at 320 px, its summary saying the counts`, `rail: at 1280 px every entry is visible and reachable by Tab, scripts on` and `scripts off`), the `screenshots` job |
 | Screen reader (HEAR) on each form, HTML face | Blocked | Nobody has run a screen reader on them; the informational `voiceover` job covers the gallery only |

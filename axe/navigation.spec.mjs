@@ -2,7 +2,7 @@
 // ui-configs (`board`, `rail`, `place`), each over its own demo door opened in it with
 // `--config-switch shipped --config {form}` (scripts/screenshots.sh starts them):
 //
-// 1. At 320, 768 and 1280 CSS px wide, with text at 100% and at 200%, the navigation never
+// 1. At 320, 768, 1024 and 1280 CSS px wide, with text at 100% and at 200%, the navigation never
 //    overflows; the lenses page never scrolls sideways; the contact page does not but at 320 px
 //    and 200% text; the support page scrolls no further than it does without the navigation
 //    (NAV_PLAIN, switching off), and not at all where that one does not (ACCESSIBILITY.md).
@@ -13,6 +13,8 @@
 // 5. Every target in it is at least 24 by 24 CSS px, and nothing in it is a live region.
 // 7. rail: sent closed, at 320 px its summary says the counts; at 1280 px every entry is
 //    visible and reachable by Tab, scripts on and off.
+// 8. rail, column shown: the page's background fills the window below a short page, and axe finds
+//    nothing in the whole support page (a region that scrolls must be reachable by keyboard).
 // 6. Screenshots at 320 and 1280, light and dark, to target/screenshots/navigation/ (uploaded with
 //    the `screenshots` artifact; never compared).
 import { test, expect } from "@playwright/test";
@@ -40,9 +42,9 @@ async function sideways(page) {
 
 for (const [form, base] of Object.entries(FORMS)) {
   test.describe(form, () => {
-    test(`${form}: no sideways scroll at 320, 768, 1280 px, text 100% and 200%`, async ({ page, browser }) => {
+    test(`${form}: no sideways scroll at 320, 768, 1024, 1280 px, text 100% and 200%`, async ({ page, browser }) => {
       const plain = await browser.newContext();
-      for (const width of [320, 768, 1280]) {
+      for (const width of [320, 768, 1024, 1280]) {
         await page.setViewportSize({ width, height: 900 });
         for (const path of PAGES) {
           for (const scale of ["100%", "200%"]) {
@@ -198,6 +200,25 @@ for (const [form, base] of Object.entries(FORMS)) {
         await context.close();
       });
     }
+
+    // With the column shown, the root is a query container. The page's own background must still
+    // fill the window below a short page, and a region that scrolls must take keyboard focus.
+    test("rail: with the column shown, the background fills the window and axe finds nothing in the support page", async ({ page }) => {
+      for (const colorScheme of ["light", "dark"]) {
+        await page.emulateMedia({ colorScheme });
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.goto(base + "/page/lenses", { waitUntil: "networkidle" });
+        const [root, body] = await page.evaluate(() =>
+          [document.documentElement, document.body].map((e) => getComputedStyle(e).backgroundColor));
+        expect(root, `${colorScheme}: the window's background is the page's`).toBe(body);
+        for (const width of [1024, 1280]) {
+          await page.setViewportSize({ width, height: 900 });
+          await page.goto(base + "/page/support", { waitUntil: "networkidle" });
+          const result = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+          expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), `support ${width} ${colorScheme}`).toEqual([]);
+        }
+      }
+    });
   }
 
   test(`${form}: with scripts off, every page is reachable`, async ({ browser }) => {

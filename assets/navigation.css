@@ -88,11 +88,13 @@
   font-weight: 600;
   cursor: pointer;
 }
-/* "Wide" is 48em of the page's OWN text size: a media query's em ignores it, so at 768 px and
- * 200% text the column would leave the page too little room. The root is the query container
- * (inline-size only: no layout containment), so the em below is the root's. */
-html:has(> body > nav.ui-nav-rail) { container: ui-nav-page / inline-size; }
-@container ui-nav-page (min-width: 48em) {
+/* "Wide" is 64em of the page's OWN text size: a media query's em ignores it, so at 1280 px and
+ * 200% text the column would leave the page too little room. 64em leaves the page 48em beside
+ * the widest column. The root is the query container (inline-size only: no layout containment),
+ * so the em below is the root's. A query container keeps the body's background to the body's own
+ * box, so the root states it: without this the window below a short page is another color. */
+html:has(> body > nav.ui-nav-rail) { container: ui-nav-page / inline-size; background: var(--bg); }
+@container ui-nav-page (min-width: 64em) {
   body:has(> nav.ui-nav-rail) {
     display: grid;
     grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr);
@@ -108,12 +110,10 @@ html:has(> body > nav.ui-nav-rail) { container: ui-nav-page / inline-size; }
     border-bottom: 0;
     border-inline-end: 1px solid var(--rule);
   }
-  /* A page whose own content is wider than what the column leaves (the support matrix at
-   * 768 px) scrolls inside main, so the rail never makes the page scroll further sideways. */
-  body:has(> nav.ui-nav-rail) > main { grid-column: 2; grid-row: 3; margin: 0; overflow-x: auto; }
+  body:has(> nav.ui-nav-rail) > main { grid-column: 2; grid-row: 3; margin: 0; }
 }
 @supports selector(::details-content) {
-  @container ui-nav-page (min-width: 48em) {
+  @container ui-nav-page (min-width: 64em) {
     .ui-nav-pages::details-content { content-visibility: visible; display: block; }
     .ui-nav-rail .ui-nav-pages > summary { display: none; }
   }

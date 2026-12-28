@@ -114,7 +114,7 @@ grant anything, or read what its viewer cannot.
   without it, and the demo with switching off and the shipped default, serve byte for byte
   what they did. The host's header (who is signed in, the trusted path) is untouched.
 - `rail` is sent closed: a "Pages" disclosure where the page is narrow, its content always
-  shown from 48em (of the page's own text size) where the browser has `::details-content`.
+  shown from 64em (of the page's own text size) where the browser has `::details-content`.
 - The native (GPUI) face reads the arranged JSON and draws every form as `bar`.
 - No atom.
 
