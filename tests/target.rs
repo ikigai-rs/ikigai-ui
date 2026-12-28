@@ -1099,3 +1099,50 @@ fn every_property_the_emacs_face_does_not_read_is_a_loss_or_said_why_not() {
         );
     }
 }
+
+/// Every table on the support page is in its own sideways-scrolling box (ledger #5396): a
+/// region, in the Tab order, named by that table's caption, so the page never scrolls sideways
+/// and a keyboard can scroll the table. Fails if a table is added outside such a box.
+#[test]
+fn every_support_table_scrolls_in_its_own_named_box() {
+    let kernel = common::host(None);
+    let page = common::issue(
+        &kernel,
+        Verb::Source,
+        target::SUPPORT,
+        &[("as", b"text/html")],
+    )
+    .unwrap();
+    let page = String::from_utf8(page.bytes).unwrap();
+    let tables = page.matches("<table").count();
+    assert_eq!(tables, 3, "the support page's three tables");
+    for (at, _) in page.match_indices("<table") {
+        let before = &page[..at];
+        let open = before
+            .rfind("<div class=\"ui-table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"")
+            .unwrap_or_else(|| panic!("a table at {at} is not in a scroll box"));
+        let tag = &page[open..at];
+        assert!(
+            tag.ends_with("\">"),
+            "the box opens right before its table: {tag}"
+        );
+        let label = tag
+            .split("aria-label=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap();
+        assert!(
+            page[at..].starts_with(&format!("<table><caption>{label}</caption>")),
+            "the box is named by its own table's caption ({label})"
+        );
+        let close = at + page[at..].find("</table>").unwrap();
+        assert!(
+            page[close..].starts_with("</table></div>"),
+            "the box closes right after its table"
+        );
+    }
+    let css =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/base.css")).unwrap();
+    assert!(css.contains(".ui-table-scroll { max-width: 100%; overflow-x: auto;"));
+    assert!(css.contains(".ui-table-scroll:focus-visible {"));
+}

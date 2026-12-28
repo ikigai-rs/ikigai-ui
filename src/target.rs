@@ -709,7 +709,7 @@ pub(crate) fn support_endpoint() -> AsyncFnEndpoint {
                 (descriptor.name.as_str(), Support { kind, element, hints: &descriptor.hints, limits: &descriptor.limits, capabilities: &descriptor.capabilities, a11y, settings, renderer: descriptor.renderer.as_deref(), status: descriptor.status, loses: &descriptor.loses })
             }).collect();
             if face == Some("text/html") {
-                let mut html = String::from("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>UI target support</title></head><body><h1>UI target support</h1><p>What each target's descriptor says it renders. Where it does not, the fallback names the kind it renders instead; text is the kind's required fallback text.</p><p>Each target's accessibility column counts its face's acceptance criterion (urn:iki:ui:criterion:): the SEE checks a test verifies, of all of them, those blocked by the face's toolkit (they cannot pass today, whatever the face does), and the HEAR checks, which need a person with a screen reader and no test verifies. The html face's are verified against the rendered HTML in CI; the gpui face's run on GPUI's test platform, which CI does not run yet. The emacs face has no criteria yet: its renderer is outside this repository.</p><table><caption>Every target against every kind</caption><thead><tr><th scope=\"col\">Kind</th>");
+                let mut html = String::from("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>UI target support</title></head><body><h1>UI target support</h1><p>What each target's descriptor says it renders. Where it does not, the fallback names the kind it renders instead; text is the kind's required fallback text.</p><p>Each target's accessibility column counts its face's acceptance criterion (urn:iki:ui:criterion:): the SEE checks a test verifies, of all of them, those blocked by the face's toolkit (they cannot pass today, whatever the face does), and the HEAR checks, which need a person with a screen reader and no test verifies. The html face's are verified against the rendered HTML in CI; the gpui face's run on GPUI's test platform, which CI does not run yet. The emacs face has no criteria yet: its renderer is outside this repository.</p><div class=\"ui-table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"Every target against every kind\"><table><caption>Every target against every kind</caption><thead><tr><th scope=\"col\">Kind</th>");
                 for name in matrix.keys() {
                     let name = ikigai_fn::html::html_text(name);
                     html.push_str(&format!("<th scope=\"col\">{name}</th><th scope=\"col\">{name} accessibility</th>"));
@@ -729,7 +729,7 @@ pub(crate) fn support_endpoint() -> AsyncFnEndpoint {
                     }
                     html.push_str("</tr>");
                 }
-                html.push_str("</tbody></table><h2>Custom elements</h2><table><caption>Every target against every example element</caption><thead><tr><th scope=\"col\">Element</th>");
+                html.push_str("</tbody></table></div><h2>Custom elements</h2><div class=\"ui-table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"Every target against every example element\"><table><caption>Every target against every example element</caption><thead><tr><th scope=\"col\">Element</th>");
                 for name in matrix.keys() {
                     let name = ikigai_fn::html::html_text(name);
                     html.push_str(&format!("<th scope=\"col\">{name}</th><th scope=\"col\">{name} accessibility</th>"));
@@ -744,7 +744,7 @@ pub(crate) fn support_endpoint() -> AsyncFnEndpoint {
                     }
                     html.push_str("</tr>");
                 }
-                html.push_str("</tbody></table><h2>Accessibility settings</h2><p>Each setting a person may set on the preferences screen, and what each target does with it. A setting resolves in one order (the library's default, the host's configuration, the active ui-config's defaults, the person's preference, an explicit value in the request); a target that does not read it holds its default.</p><table><caption>Every target against every accessibility setting</caption><thead><tr><th scope=\"col\">Setting</th>");
+                html.push_str("</tbody></table></div><h2>Accessibility settings</h2><p>Each setting a person may set on the preferences screen, and what each target does with it. A setting resolves in one order (the library's default, the host's configuration, the active ui-config's defaults, the person's preference, an explicit value in the request); a target that does not read it holds its default.</p><div class=\"ui-table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"Every target against every accessibility setting\"><table><caption>Every target against every accessibility setting</caption><thead><tr><th scope=\"col\">Setting</th>");
                 for name in matrix.keys() {
                     html.push_str(&format!("<th scope=\"col\">{}</th>", ikigai_fn::html::html_text(name)));
                 }
@@ -756,7 +756,7 @@ pub(crate) fn support_endpoint() -> AsyncFnEndpoint {
                     }
                     html.push_str("</tr>");
                 }
-                html.push_str("</tbody></table><h2>Hint namespaces</h2>");
+                html.push_str("</tbody></table></div><h2>Hint namespaces</h2>");
                 for (name, support) in &matrix {
                     html.push_str(&format!("<h3>{}</h3><ul>", ikigai_fn::html::html_text(name)));
                     for namespace in support.hints {

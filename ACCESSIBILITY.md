@@ -426,11 +426,11 @@ A host that declares its pages (`ikigai_ui::navigation`) and turns it on for a p
   header and the navigation itself does not overflow there (`axe/navigation.spec.mjs` checks
   the navigation's own width in that case too). The spec holds that case to the same page
   without the navigation (153 px both, CI run 52228403164).
-- **Known limitation: the support page scrolls sideways** wherever its five-column support
-  matrix is wider than the window: at 320 px, at 768 px where the system font is wide (86 px
-  on Ubuntu, none on macOS), and at 768 and 1280 px with 200% text, the same with or without the navigation. That table is the support page's own, not the
-  navigation's. The spec checks each form scrolls no further than the page without it, and
-  not at all where that one does not. The lenses page does not scroll sideways at any width or size.
+- **The support page never scrolls sideways** (ledger #5396). Each of its three tables is in its
+  own box that scrolls sideways when the table is wider than the window: `<div
+  class="ui-table-scroll" role="region" tabindex="0" aria-label>` named by the table's
+  caption (the same words; the caption itself is unchanged), styled in `base.css` with a visible focus ring. Tab reaches each box and the arrow
+  keys scroll it; the table's headings and caption are unchanged inside it.
 - **The native (GPUI) face** reads `urn:iki:ui:navigation:arranged:page:{p}` and draws every
   form, `bar`, `board`, `rail` and `place`, as `bar` does: the groups in order, each with its
   label, each entry a link with its count in words after it, the current page's label
@@ -450,9 +450,11 @@ A host that declares its pages (`ikigai_ui::navigation`) and turns it on for a p
 | One landmark named "Pages", each group a named list, `aria-current="page"` in every form | Pass | `tests/navigation.rs` (`the_current_page_says_so_in_every_form_in_one_landmark_named_pages`), `demo/tests/configs.rs` (`the_navigation_follows_the_active_config_and_switching_off_keeps_the_header`) |
 | An entry the viewer may not use is absent, in the data and every form | Pass | `tests/navigation.rs` (`an_entry_the_viewer_may_not_use_is_absent_from_the_data_and_every_form`) |
 | axe on each form, light, dark and more contrast | Pass | `axe/check.mjs` over `/navigation-{bar,board,rail,place}.html` in the axe site (the `axe` job), and `axe/navigation.spec.mjs` (`{form}: axe finds nothing, light and dark, at 320 and 1280`) over three live demo doors in the `screenshots` job; Playwright 1.64.0, axe-core 4.13.0, Chromium |
-| No sideways scroll at 320, 768, 1024, 1152 and 1280 px, 100% and 200% text: the lenses page everywhere, the contact page but at 320 px and 200%; the support page no further than without the navigation, and none where that one has none | Pass | `axe/navigation.spec.mjs` (`{form}: no sideways scroll at 320, 768, 1024, 1152, 1280 px, text 100% and 200%`), the `screenshots` job |
+| No sideways scroll at 320, 768, 1024, 1152 and 1280 px, 100% and 200% text: the lenses and support pages everywhere, the contact page but at 320 px and 200% | Pass | `axe/navigation.spec.mjs` (`{form}: no sideways scroll at 320, 768, 1024, 1152, 1280 px, text 100% and 200%`), the `screenshots` job |
 | The contact page at 320 px and 200% text | Fail | Known limitation, above: the contact form's own older defect, not the navigation's; 153 px with and without the navigation (CI run 52228403164) |
-| The support page at 320 px, at 768 px in a wide system font, and at 768 and 1280 px with 200% text | Fail | Known limitation, above: its support matrix is wider than the window, the same without the navigation (for example 534 px at 320 px, both; CI run 52228403164) |
+| The support page's table boxes: keyboard (Tab reaches each box, focus is visible, the arrow keys scroll it) | Pass | `axe/navigation.spec.mjs` (`rail: each support table's box is named, reached by Tab, shows focus and scrolls with the arrow keys`, at 320 px), the `screenshots` job |
+| The support page's table boxes: name (each a `region` named by its table's caption) | Pass | `tests/target.rs` (`every_support_table_scrolls_in_its_own_named_box`: every table in a box, `role="region"`, `tabindex="0"`, `aria-label` the words of its own table's caption); `axe/navigation.spec.mjs` (the same test, by accessible name) |
+| The support page's table boxes: axe | Pass | `axe/navigation.spec.mjs` (`rail: with the column shown, the background fills the window and axe finds nothing in the support page`: the whole page at 320, 1152 and 1280 px, light and dark, including `scrollable-region-focusable`), the `screenshots` job; Playwright 1.64.0, axe-core 4.13.0, Chromium |
 | Keyboard order matches reading order; with scripts off every page is reachable; 24 px targets; nothing announced by itself | Pass | `axe/navigation.spec.mjs` (`keyboard order matches reading order`, `with scripts off, every page is reachable`, `targets are 24 by 24 px and nothing is announced by itself`), the `screenshots` job |
 | `rail` closed at 320 px with its counts in the summary; at 1280 px every entry visible and reached by Tab, scripts on and off | Pass | `axe/navigation.spec.mjs` (`rail: closed at 320 px, its summary saying the counts`, `rail: at 1280 px every entry is visible and reachable by Tab, scripts on` and `scripts off`), the `screenshots` job |
 | Screen reader (HEAR) on each form, HTML face | Blocked | Nobody has run a screen reader on them; the informational `voiceover` job covers the gallery only |
