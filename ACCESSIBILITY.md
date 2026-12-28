@@ -430,7 +430,9 @@ A host that declares its pages (`ikigai_ui::navigation`) and turns it on for a p
   own box that scrolls sideways when the table is wider than the window: `<div
   class="ui-table-scroll" role="region" tabindex="0" aria-label>` named by the table's
   caption (the same words; the caption itself is unchanged), styled in `base.css` with a visible focus ring. Tab reaches each box and the arrow
-  keys scroll it; the table's headings and caption are unchanged inside it.
+  keys scroll it; the table's headings and caption are unchanged inside it. A word longer than its line
+  in the page's text (an IRI, a URL) breaks where it would otherwise overflow (`main {
+  overflow-wrap: break-word; }`).
 - **The native (GPUI) face** reads `urn:iki:ui:navigation:arranged:page:{p}` and draws every
   form, `bar`, `board`, `rail` and `place`, as `bar` does: the groups in order, each with its
   label, each entry a link with its count in words after it, the current page's label

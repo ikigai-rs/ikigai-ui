@@ -31,6 +31,11 @@ body > header nav a[aria-current="page"] { color: var(--fg); background: var(--b
 body > header .ui-theme { margin: 0; }
 
 main { max-width: 60rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+/* A word longer than the line (an IRI, a URL) breaks only where it would otherwise overflow, so it
+   never makes the page scroll sideways (the support page at 320 px and 200% text, ledger #5396).
+   break-word, unlike anywhere, leaves min-content alone: a table keeps its width and scrolls in
+   its own box (.ui-table-scroll). */
+main { overflow-wrap: break-word; }
 main:focus { outline: none; }
 
 /* --- type ------------------------------------------------------------------------------ */
