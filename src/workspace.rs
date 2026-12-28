@@ -133,6 +133,34 @@ pub struct Workspace {
     pub selection: BTreeMap<String, String>,
 }
 
+#[cfg(test)]
+mod contract_tests {
+    use super::screen_endpoint;
+    use ikigai_core::{Arguments, Endpoint, Verb};
+
+    #[test]
+    fn workspace_screen_contract_covers_its_arguments() {
+        let description = screen_endpoint().describe();
+        let action = description
+            .action_specs()
+            .into_iter()
+            .find(|a| a.verb == Verb::Source)
+            .unwrap();
+        for name in ["maximize", "version", "at-version"] {
+            let input = action
+                .inputs
+                .iter()
+                .find(|input| input.name == name)
+                .unwrap_or_else(|| panic!("missing {name}"));
+            assert!(!input.required, "{name} must be optional");
+        }
+        assert!(action.inputs.iter().any(|input| input.name == "iri"));
+        assert!(
+            matches!(&action.arguments, Arguments::Open(summary) if summary.contains("select.{role}"))
+        );
+    }
+}
+
 /// A layout node.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum Layout {
@@ -1864,6 +1892,22 @@ pub(crate) fn screen_endpoint() -> ikigai_core::AsyncFnEndpoint {
                     .class("http://www.w3.org/2001/XMLSchema#anyURI")
                     .binding(),
             )
+            .input(
+                ArgSpec::new("maximize")
+                    .summary("the pane key to maximize")
+                    .optional(),
+            )
+            .input(
+                ArgSpec::new("version")
+                    .summary("the version used by the layout form")
+                    .optional(),
+            )
+            .input(
+                ArgSpec::new("at-version")
+                    .summary("the saved version to read")
+                    .optional(),
+            )
+            .open_arguments("select.{role} chooses an IRI for a workspace selection role")
             .output(crate::model::MEDIA_TYPE),
     )
 }
