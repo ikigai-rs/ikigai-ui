@@ -103,9 +103,7 @@ fn short_form(table: &Node) -> String {
             let bare = !content.is_empty()
                 && content.trim() == content
                 && !content.contains(['|', '"'])
-                && !content
-                    .split_once('=')
-                    .is_some_and(|(k, _)| !k.contains(' '));
+                && content.split_once('=').is_none_or(|(k, _)| k.contains(' '));
             if bare {
                 out.push_str(&format!(" {content} |"));
             } else {
