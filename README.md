@@ -485,10 +485,10 @@ config may label a group but not relabel an entry or change its address; an entr
 not declare is refused at validation, naming the line. A sum adds only counts with the same
 words; a group whose counts differ, or that holds a count that could not be read, shows none
 (a part of the total is never shown as the total), and so does a sum that would overflow. A
-count that cannot be read shows no number. `rail` is sent closed: below 64em it is a "Pages"
-disclosure whose summary says the counts; from 64em, in a browser with `::details-content`,
+count that cannot be read shows no number. `rail` is sent closed: below 72em it is a "Pages"
+disclosure whose summary says the counts; from 72em, in a browser with `::details-content`,
 its content shows and the summary is hidden (elsewhere the disclosure stays, at every width).
-The 64em is the page's own text size, so 200% text needs a window twice as wide for the column.
+The 72em is the page's own text size, so 200% text needs a window twice as wide for the column.
 The native (GPUI) face reads the same arranged data and draws every form as `bar` does.
 
 The demo declares its six pages in two groups ("Explore" and "Talk to us"; Lenses and Contact

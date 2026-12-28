@@ -2,7 +2,7 @@
 // ui-configs (`board`, `rail`, `place`), each over its own demo door opened in it with
 // `--config-switch shipped --config {form}` (scripts/screenshots.sh starts them):
 //
-// 1. At 320, 768, 1024 and 1280 CSS px wide, with text at 100% and at 200%, the navigation never
+// 1. At 320, 768, 1024, 1152 (72em, where the rail's column begins) and 1280 CSS px wide, with text at 100% and at 200%, the navigation never
 //    overflows; the lenses page never scrolls sideways; the contact page does not but at 320 px
 //    and 200% text; the support page scrolls no further than it does without the navigation
 //    (NAV_PLAIN, switching off), and not at all where that one does not (ACCESSIBILITY.md).
@@ -42,9 +42,9 @@ async function sideways(page) {
 
 for (const [form, base] of Object.entries(FORMS)) {
   test.describe(form, () => {
-    test(`${form}: no sideways scroll at 320, 768, 1024, 1280 px, text 100% and 200%`, async ({ page, browser }) => {
+    test(`${form}: no sideways scroll at 320, 768, 1024, 1152, 1280 px, text 100% and 200%`, async ({ page, browser }) => {
       const plain = await browser.newContext();
-      for (const width of [320, 768, 1024, 1280]) {
+      for (const width of [320, 768, 1024, 1152, 1280]) {
         await page.setViewportSize({ width, height: 900 });
         for (const path of PAGES) {
           for (const scale of ["100%", "200%"]) {
@@ -211,7 +211,7 @@ for (const [form, base] of Object.entries(FORMS)) {
         const [root, body] = await page.evaluate(() =>
           [document.documentElement, document.body].map((e) => getComputedStyle(e).backgroundColor));
         expect(root, `${colorScheme}: the window's background is the page's`).toBe(body);
-        for (const width of [1024, 1280]) {
+        for (const width of [1152, 1280]) {
           await page.setViewportSize({ width, height: 900 });
           await page.goto(base + "/page/support", { waitUntil: "networkidle" });
           const result = await new AxeBuilder({ page }).withTags(TAGS).analyze();
