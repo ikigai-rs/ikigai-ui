@@ -108,7 +108,9 @@ html:has(> body > nav.ui-nav-rail) { container: ui-nav-page / inline-size; }
     border-bottom: 0;
     border-inline-end: 1px solid var(--rule);
   }
-  body:has(> nav.ui-nav-rail) > main { grid-column: 2; grid-row: 3; margin: 0; }
+  /* A page whose own content is wider than what the column leaves (the support matrix at
+   * 768 px) scrolls inside main, so the rail never makes the page scroll further sideways. */
+  body:has(> nav.ui-nav-rail) > main { grid-column: 2; grid-row: 3; margin: 0; overflow-x: auto; }
 }
 @supports selector(::details-content) {
   @container ui-nav-page (min-width: 48em) {
