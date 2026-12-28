@@ -20,5 +20,5 @@ generated from a contract, and a withheld reference), `preferences` (the prefere
 JSON, `application/vnd.ikigai.ui+json`: `kind`, `properties`, `children`, and `replacement`
 and `hint` where present.
 
-`assets/target/emacs.json` is the descriptor the Emacs renderer is held to; copy it at the same
-commit as these files.
+`assets/target/emacs.json` is the descriptor the Emacs renderer is to be held to; copy it at the
+same commit as these files. Its `status` is `experiment` until tests there do.

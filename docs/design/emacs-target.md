@@ -10,7 +10,11 @@ what the pull request builds.** The Emacs renderer is not ported to Rust.
 The Emacs text face (`ikigai-ui.el`) draws `group`, `heading`, `text`, `link`, `table`, `form`,
 `field`, `choice`, `option` and `button`. Every other kind it shows as its name and its words.
 It loses a table cell's headers for speech, a heading's level, the tie between a field's
-description and its input, a field's type, and `error`. Its two test screens were copied by
+description and its input, a field's type, and `error`. It also never reads a button's `name`
+or `value`: `ikigai-ui--submit` sends only the fields, so a form whose buttons mean different
+things (`op=save` in the gallery) does not say which one was pressed. Nor does it read a
+write-only field's own `resource`. The renderer is an experiment in an open pull request: it
+is not released, and no test there holds it to this descriptor yet. Its two test screens were copied by
 hand from this repository, so they drift. One drift is already there: the drawer reads a
 field's `type` to choose several lines, but the model's property is `input`, so every field is
 drawn as one line.
@@ -19,9 +23,13 @@ drawn as one line.
 
 - `src/target.rs` gains a third name, `emacs`. Its descriptor is `assets/target/emacs.json`,
   compiled in and overridable from `target/emacs.json` like the other two.
-- The descriptor gains two optional fields. `renderer` is the https URL of the repository
-  whose tests hold the renderer to this descriptor. `loses` says, per kind it renders and per
-  property, what it draws without the meaning, in words. Both are checked: `loses` names only a
+- The descriptor gains three optional fields. `renderer` is the https URL of the outside
+  renderer's repository. `status` says how far that renderer is: `experiment` (not released,
+  and not yet tested against this descriptor) or `released` (its tests hold its drawers to
+  this descriptor). It is present exactly when `renderer` is. Emacs's is `experiment` today,
+  so the support page says that; when the ERT tests drafted below land in a release, the
+  change here is that one line of data. `loses` says, per kind it renders and per property,
+  what it draws without the meaning, in words. All three are checked: `loses` names only a
   kind the descriptor renders, and only a property that kind has (not its fallback text, which
   every face draws).
 - The fallbacks hand Emacs only the ten kinds it draws: `nav` and `list` become a `group` that
@@ -38,6 +46,18 @@ drawn as one line.
   compiled, and each as the `emacs` face hands it to a renderer. The test fails when a file is
   stale, missing or left over. `BLESS=1` rewrites them. Another repository copies them by path.
 
+### Each property of the ten drawn kinds
+
+`tests/target.rs` (`every_property_the_emacs_face_does_not_read_is_a_loss_or_said_why_not`)
+lists what `ikigai-ui.el` reads of each drawn kind. Every property in `src/model.rs` that it
+does not read is either in `loses` or listed here as not a loss. A property added to the model
+fails that test until one of the two is written down. Not losses:
+
+- `form`'s `action`: the host says where a form goes (`ikigai-ui-draw`'s `:submit`), on purpose.
+- `form`'s `method`: the same; the host chooses how it sends.
+- `form`'s `resource`: the same; the host knows the resource it drew the screen from.
+- `form`'s `verb`: the same; sending is the host's Sink, not the screen's choice.
+
 ## 1. A fixed set, or a face that declares its own support?
 
 **Keep the fixed set and add the one name.** A fixed list keeps things that hold today. The
@@ -50,7 +70,8 @@ would have to provide:
 
 1. A name, and a compiled-in descriptor or one the host must supply (a host's
    `target/{name}.json` with no compiled-in fallback answers `NotFound` today).
-2. `renderer` set, pointing at the repository whose tests hold it to the descriptor.
+2. `renderer` set, pointing at its repository, and `status` saying whether it is an
+   experiment or released and tested against the descriptor.
 3. Its contract's `one_of` lists and the `target` setting's choices built from the registry,
    not from a constant. That changes the contract identity of every endpoint that takes a
    target.
@@ -80,17 +101,21 @@ text until the model says what a visual's datum is: today `visual` has only `lab
 
 ## 3. How the matrix stays true when the renderer changes in another repository
 
-The descriptor here is the claim, and the outside repository's tests check it:
+The descriptor here is the claim. Its `status` says whether the outside repository's tests
+check it yet. Today they do not: the Emacs renderer is an experiment (`status: experiment`),
+and the tests below are only drafted. The page says so, from that field.
 
 - **Here.** `tests/target.rs` holds the emacs descriptor to the kinds the experiment's drawers
   draw (`EMACS_DRAWS`). It checks that the emacs face of the gallery and elements screens holds
   no other kind, and that the support matrix shows `loses` and `renderer`.
   `demo/tests/model_files.rs` checks the same of every exported emacs screen.
-- **There (to be done in ikigai-emacs, drafted below).** Copy `assets/target/emacs.json` and
+- **There (not done yet; drafted below, for when the renderer is released).** Copy `assets/target/emacs.json` and
   `demo/model/` at a named ikigai-ui commit. An ERT test fails when the keys of
   `ikigai-ui-drawers` differ from the descriptor's `renders`, and when a property listed in
   `loses` is in fact drawn (or one it does not draw is missing). It also draws every
   `demo/model/emacs/*.json` with no error and no unknown-kind line.
+- **When it is released.** Once those tests run on ikigai-emacs's main branch, set `status`
+  to `released` here. That is one line, and the page then says its tests hold it.
 - **When either side changes.** A new drawer in Emacs fails that test until the copied
   descriptor is changed too. That change is an ikigai-ui pull request to `assets/target/emacs.json`,
   then a re-copy. A new kind or property here changes `demo/model/` (the test makes you

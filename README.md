@@ -299,13 +299,14 @@ includes versioned capabilities and limits as well as kinds.
 
 The `emacs` descriptor (ledger #5396, `docs/design/emacs-target.md`) describes a renderer that
 lives outside this repository, the Emacs text face in
-[ikigai-emacs](https://github.com/ikigai-rs/ikigai-emacs), named by its `renderer` field. It
-renders group, heading, text, link, table, form, field, choice, option and button. Nav and list
+[ikigai-emacs](https://github.com/ikigai-rs/ikigai-emacs), named by its `renderer` field. Its
+`status` field says that renderer is an experiment: not released, and not yet tested against
+this descriptor. It renders group, heading, text, link, table, form, field, choice, option and button. Nav and list
 become a group that keeps their items. Status, image, visual and scene become their fallback
 text. No element is claimed. Its optional `loses` field says, per rendered kind and property,
 what that face draws without the meaning (a heading's level, a cell's headers, a field's
-description, input type and error). `Descriptor::losses(screen)` lists what one screen loses on a
-face, and the support matrix shows `loses` and `renderer` for every target. The demo's screens are
+description, input type and error, a button's name and value). `Descriptor::losses(screen)` lists what one screen loses on a
+face, and the support matrix shows `loses`, `renderer` and `status` for every target. The demo's screens are
 written out as model JSON under `demo/model/` (each as compiled, and as the emacs face hands it on)
 by `demo/tests/model_files.rs`. That test fails when a file is stale, so another repository can
 copy them by path.

@@ -917,7 +917,7 @@ fn losses_say_what_a_screen_loses_on_a_face() {
     assert!(page.contains("<th scope=\"col\">emacs</th><th scope=\"col\">emacs accessibility</th>"));
     assert!(page.contains("<h2>What a face loses</h2>"));
     assert!(page.contains("<li>heading level: Not said: a heading is a line in bold, which speech does not announce.</li>"));
-    assert!(page.contains("<p>emacs: Outside this repository, at https://github.com/ikigai-rs/ikigai-emacs; its tests hold its drawers to this descriptor.</p>"));
+    assert!(page.contains("<p>emacs: Outside this repository, at https://github.com/ikigai-rs/ikigai-emacs: an experiment, not released, and not yet tested against this descriptor.</p>"));
     assert!(page.contains("<p>html: In this repository.</p>"));
 }
 
@@ -953,6 +953,18 @@ fn loses_and_renderer_are_checked() {
             Box::new(|j: &mut serde_json::Value| j["renderer"] = "http://example.org".into()),
             "renderer is the https URL",
         ),
+        (
+            Box::new(|j: &mut serde_json::Value| {
+                j.as_object_mut().unwrap().remove("status");
+            }),
+            "says its status",
+        ),
+        (
+            Box::new(|j: &mut serde_json::Value| {
+                j.as_object_mut().unwrap().remove("renderer");
+            }),
+            "status is said only of a renderer outside",
+        ),
     ] {
         let Error::InvalidArgument { detail, .. } = refused(&*edit) else {
             panic!("not an invalid argument");
@@ -962,4 +974,128 @@ fn loses_and_renderer_are_checked() {
     // Both fields are optional: html and gpui name neither.
     let html = descriptor(&kernel, "html");
     assert!(html.renderer.is_none() && html.loses.is_empty());
+}
+
+// Second round (ledger #5396): the page says what is so today, from the descriptor's data.
+
+#[test]
+fn the_emacs_renderer_is_said_to_be_an_experiment_not_tested() {
+    let kernel = common::host(None);
+    let emacs = descriptor(&kernel, "emacs");
+    assert_eq!(emacs.status, Some(target::RendererStatus::Experiment));
+    let matrix: serde_json::Value =
+        serde_json::from_slice(&common::source(&kernel, target::SUPPORT).unwrap().bytes).unwrap();
+    assert_eq!(matrix["emacs"]["status"], "experiment");
+    assert!(matrix["html"].get("status").is_none());
+    let page = common::issue(
+        &kernel,
+        Verb::Source,
+        target::SUPPORT,
+        &[("as", b"text/html")],
+    )
+    .unwrap();
+    let page = String::from_utf8(page.bytes).unwrap();
+    assert!(
+        !page.contains("its tests hold its drawers"),
+        "the page claims tests the renderer does not have yet"
+    );
+    assert!(
+        page.contains("an experiment, not released, and not yet tested against this descriptor")
+    );
+    // Released is one line of data, and then the page says so.
+    let mut json = serde_json::to_value(&emacs).unwrap();
+    json["status"] = "released".into();
+    let released = Descriptor::parse(&serde_json::to_vec(&json).unwrap(), "emacs").unwrap();
+    assert_eq!(released.status, Some(target::RendererStatus::Released));
+    assert_eq!(
+        target::RendererStatus::Released.words(),
+        "released, and its tests hold its drawers to this descriptor"
+    );
+    // Only the two words.
+    json["status"] = "tested".into();
+    assert!(Descriptor::parse(&serde_json::to_vec(&json).unwrap(), "emacs").is_err());
+}
+
+/// Each property of each kind the Emacs text face draws that `ikigai-ui.el` reads (ikigai-emacs
+/// PR 10, head 4fad672, by drawer and `ikigai-ui--submit`).
+const EMACS_READS: [(&str, &[&str]); 10] = [
+    ("group", &["label"]),
+    ("heading", &["content"]),
+    ("text", &["content"]),
+    ("link", &["label", "href"]),
+    ("table", &["caption"]),
+    ("form", &["label", "description"]),
+    (
+        "field",
+        &["label", "name", "value", "required", "description"],
+    ),
+    (
+        "choice",
+        &["label", "name", "value", "required", "description"],
+    ),
+    ("option", &["label", "value"]),
+    ("button", &["label"]),
+];
+
+/// Properties it does not read on purpose, so not a loss (`docs/design/emacs-target.md`): the
+/// host says where a form goes, through `ikigai-ui-draw`'s `:submit`.
+const EMACS_NOT_A_LOSS: [(&str, &str); 4] = [
+    ("form", "action"),
+    ("form", "method"),
+    ("form", "resource"),
+    ("form", "verb"),
+];
+
+#[test]
+fn every_property_the_emacs_face_does_not_read_is_a_loss_or_said_why_not() {
+    let kernel = common::host(None);
+    let emacs = descriptor(&kernel, "emacs");
+    assert_eq!(
+        EMACS_READS.map(|(k, _)| k),
+        EMACS_DRAWS,
+        "one row per drawn kind"
+    );
+    for (kind, reads) in EMACS_READS {
+        let named = model::kind(kind).unwrap();
+        let properties = std::iter::once(named.fallback)
+            .chain(named.required.iter().map(|(p, _)| *p))
+            .chain(named.optional.iter().map(|(p, _)| *p));
+        for property in properties {
+            let lost = emacs
+                .loses
+                .get(kind)
+                .is_some_and(|l| l.contains_key(property));
+            let on_purpose = EMACS_NOT_A_LOSS.contains(&(kind, property));
+            assert!(
+                !(lost && on_purpose),
+                "{kind}'s {property} is both a loss and not one"
+            );
+            assert!(
+                reads.contains(&property) || lost || on_purpose,
+                "{kind}'s {property} is not read by ikigai-ui.el, and is neither in loses nor said why not"
+            );
+        }
+    }
+    // The button's name and value: the form's values hold only its fields.
+    assert!(emacs.loses["button"].contains_key("name"));
+    assert!(emacs.loses["button"].contains_key("value"));
+    // The gallery's save button (`op=save`) says it on that screen.
+    let gallery = model_at(&kernel, ikigai_ui::GALLERY);
+    let losses = emacs.losses(&gallery);
+    for property in ["name", "value"] {
+        assert!(
+            losses
+                .iter()
+                .any(|l| l.kind == "button" && l.property.as_deref() == Some(property)),
+            "{property}: {losses:#?}"
+        );
+    }
+    // The design note says why each one is not a loss.
+    let note = include_str!("../docs/design/emacs-target.md");
+    for (kind, property) in EMACS_NOT_A_LOSS {
+        assert!(
+            note.contains(&format!("`{kind}`'s `{property}`")),
+            "{kind}'s {property} is not explained in the design note"
+        );
+    }
 }

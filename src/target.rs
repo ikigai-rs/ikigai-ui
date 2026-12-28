@@ -19,8 +19,10 @@
 //! ([`crate::region`]).
 //!
 //! The `emacs` descriptor (ledger #5396, `docs/design/emacs-target.md`) is a contract for a
-//! renderer OUTSIDE this repository: [`Descriptor::renderer`] says where it lives, and that
-//! repository's tests hold its drawers to a copy of `assets/target/emacs.json`. What it draws
+//! renderer OUTSIDE this repository: [`Descriptor::renderer`] says where it lives, and
+//! [`Descriptor::status`] how far it is. Today it is an experiment
+//! ([`RendererStatus::Experiment`]): not released, and not yet tested against this descriptor.
+//! What it draws
 //! of a kind without the meaning is [`Descriptor::loses`]; [`Descriptor::losses`] says it for
 //! one screen.
 
@@ -100,15 +102,41 @@ pub struct Descriptor {
     /// no submit URL.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub submit: Option<String>,
-    /// Where the face's renderer lives when it is not in this workspace: an `https` URL of the
-    /// repository whose tests hold its drawers to this descriptor. Absent: the renderer is
-    /// this workspace's (or, for gpui, its future one).
+    /// Where the face's renderer lives when it is not in this workspace: the `https` URL of
+    /// its repository. Absent: the renderer is this workspace's (or, for gpui, its future
+    /// one). It says where, not that the renderer is tested: [`Self::status`] says that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub renderer: Option<String>,
+    /// How far an outside renderer is: present exactly when [`Self::renderer`] is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<RendererStatus>,
     /// What the face draws of a kind it renders without its meaning: kind, then property,
     /// then what is lost, in words. Only a rendered kind and a property it names.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub loses: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+/// How far a renderer outside this workspace is ([`Descriptor::status`]). Moving a face from one
+/// to the other is one line of its descriptor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RendererStatus {
+    /// An experiment: not released, and not yet tested against this descriptor.
+    Experiment,
+    /// Released, and its own tests hold its drawers to a copy of this descriptor.
+    Released,
+}
+
+impl RendererStatus {
+    /// What the status says, in words, for the support page.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Experiment => {
+                "an experiment, not released, and not yet tested against this descriptor"
+            }
+            Self::Released => "released, and its tests hold its drawers to this descriptor",
+        }
+    }
 }
 
 /// One thing a screen loses on a face ([`Descriptor::losses`]).
@@ -183,6 +211,19 @@ impl Descriptor {
                     "renderer is the https URL of the renderer's repository",
                 ));
             }
+        }
+        match (&self.renderer, self.status) {
+            (Some(_), None) => {
+                return Err(invalid(
+                    "a renderer outside this repository says its status: experiment or released",
+                ))
+            }
+            (None, Some(_)) => {
+                return Err(invalid(
+                    "status is said only of a renderer outside this repository",
+                ))
+            }
+            _ => {}
         }
         for (kind, properties) in &self.loses {
             if !self.renders.contains(kind) {
@@ -575,7 +616,7 @@ pub(crate) fn descriptor_endpoint() -> AsyncFnEndpoint {
     }).with_description(
         Description::new("ui-target-name")
             .title("A UI target descriptor")
-            .summary("The complete target contract, from target/{name}.json in the UI directory or compiled-in data. GPUI describes its future renderer; emacs describes a renderer outside this repository (its renderer field).")
+            .summary("The complete target contract, from target/{name}.json in the UI directory or compiled-in data. GPUI describes its future renderer; emacs describes a renderer outside this repository (its renderer and status fields).")
             .verb(Verb::Source).verb(Verb::Meta)
             .input(argument("name", "the target descriptor name").one_of(NAMES))
             .output(JSON),
@@ -612,6 +653,9 @@ struct Support<'a> {
     /// Where the face's renderer lives when it is outside this workspace.
     #[serde(skip_serializing_if = "Option::is_none")]
     renderer: Option<&'a str>,
+    /// How far that renderer is ([`Descriptor::status`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<RendererStatus>,
     /// What the face draws of a kind without its meaning ([`Descriptor::loses`]).
     loses: &'a BTreeMap<String, BTreeMap<String, String>>,
 }
@@ -662,7 +706,7 @@ pub(crate) fn support_endpoint() -> AsyncFnEndpoint {
                 let element = crate::element::ELEMENTS.iter().map(|e| (e.iri, descriptor.elements.iter().any(|n| n == e.iri))).collect();
                 let a11y = crate::criterion::kinds().filter_map(|name| Some((name, crate::criterion::tally(name, &descriptor.name)?))).collect();
                 let settings = crate::setting::ACCESS.iter().map(|(n, _, _)| (*n, setting_support(&descriptor.name, n))).collect();
-                (descriptor.name.as_str(), Support { kind, element, hints: &descriptor.hints, limits: &descriptor.limits, capabilities: &descriptor.capabilities, a11y, settings, renderer: descriptor.renderer.as_deref(), loses: &descriptor.loses })
+                (descriptor.name.as_str(), Support { kind, element, hints: &descriptor.hints, limits: &descriptor.limits, capabilities: &descriptor.capabilities, a11y, settings, renderer: descriptor.renderer.as_deref(), status: descriptor.status, loses: &descriptor.loses })
             }).collect();
             if face == Some("text/html") {
                 let mut html = String::from("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>UI target support</title></head><body><h1>UI target support</h1><p>What each target's descriptor says it renders. Where it does not, the fallback names the kind it renders instead; text is the kind's required fallback text.</p><p>Each target's accessibility column counts its face's acceptance criterion (urn:iki:ui:criterion:): the SEE checks a test verifies, of all of them, those blocked by the face's toolkit (they cannot pass today, whatever the face does), and the HEAR checks, which need a person with a screen reader and no test verifies. The html face's are verified against the rendered HTML in CI; the gpui face's run on GPUI's test platform, which CI does not run yet. The emacs face has no criteria yet: its renderer is outside this repository.</p><table><caption>Every target against every kind</caption><thead><tr><th scope=\"col\">Kind</th>");
@@ -749,9 +793,9 @@ pub(crate) fn support_endpoint() -> AsyncFnEndpoint {
                 }
                 html.push_str("<h2>Renderers</h2>");
                 for (name, support) in &matrix {
-                    let words = match support.renderer {
-                        Some(url) => format!("Outside this repository, at {url}; its tests hold its drawers to this descriptor."),
-                        None => "In this repository.".into(),
+                    let words = match (support.renderer, support.status) {
+                        (Some(url), Some(status)) => format!("Outside this repository, at {url}: {}.", status.words()),
+                        _ => "In this repository.".into(),
                     };
                     html.push_str(&format!("<p>{}: {}</p>", ikigai_fn::html::html_text(name), ikigai_fn::html::html_text(&words)));
                 }

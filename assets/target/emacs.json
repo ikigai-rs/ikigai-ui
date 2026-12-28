@@ -1,6 +1,7 @@
 {
   "name": "emacs",
   "renderer": "https://github.com/ikigai-rs/ikigai-emacs",
+  "status": "experiment",
   "capabilities": [],
   "renders": [
     "group",
@@ -33,11 +34,16 @@
     "field": {
       "description": "Drawn after the input as text, not tied to it.",
       "input": "Not read: every field is one editable line, and its value's type is not checked.",
-      "error": "Not drawn."
+      "error": "Not drawn.",
+      "resource": "Not read: a write-only field is sent with its form, not to its own resource."
     },
     "choice": {
       "description": "Drawn after the options as text, not tied to them.",
       "error": "Not drawn."
+    },
+    "button": {
+      "name": "Not sent: the form's values hold only its fields, so which button was pressed is not said.",
+      "value": "Not sent: the form's values hold only its fields, so which button was pressed is not said."
     }
   }
 }
