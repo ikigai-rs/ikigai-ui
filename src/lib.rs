@@ -61,8 +61,9 @@
 //! but a full table of `#rrggbb` colors that clears the floor, and `tokens.css` is written from
 //! the parsed table, never from the palette's text (ledger #3529).
 //!
-//! **Sealed.** A directory can replace the artifacts [`ARTIFACTS`] names and the two
-//! [`target`] descriptors (`target/html.json`, `target/gpui.json`); it cannot add a name.
+//! **Sealed.** A directory can replace the artifacts [`ARTIFACTS`] names and the three
+//! [`target`] descriptors (`target/html.json`, `target/gpui.json`, `target/emacs.json`); it
+//! cannot add a name.
 //! Nothing here serves a header or a CSP. Those are door configuration (D6).
 //!
 //! A host's OWN artifacts get the same two deliveries from [`artifacts`]: its list, its

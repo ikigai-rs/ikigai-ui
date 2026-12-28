@@ -1,0 +1,43 @@
+{
+  "name": "emacs",
+  "renderer": "https://github.com/ikigai-rs/ikigai-emacs",
+  "capabilities": [],
+  "renders": [
+    "group",
+    "heading",
+    "text",
+    "link",
+    "table",
+    "form",
+    "field",
+    "choice",
+    "option",
+    "button"
+  ],
+  "fallback": {
+    "nav": "group",
+    "list": "group",
+    "status": "text",
+    "image": "text",
+    "visual": "text",
+    "scene": "text"
+  },
+  "limits": {},
+  "loses": {
+    "heading": {
+      "level": "Not said: a heading is a line in bold, which speech does not announce."
+    },
+    "group": {
+      "header": "Not tied to the cells: a table cell is read without its column or row header."
+    },
+    "field": {
+      "description": "Drawn after the input as text, not tied to it.",
+      "input": "Not read: every field is one editable line, and its value's type is not checked.",
+      "error": "Not drawn."
+    },
+    "choice": {
+      "description": "Drawn after the options as text, not tied to them.",
+      "error": "Not drawn."
+    }
+  }
+}

@@ -24,7 +24,10 @@ is the host's to keep accessible.
 - **The embedded 3D scene** (`scene`): a WebGPU canvas on the HTML face, always with a
   replacement in core kinds.
 - **The support matrix** (`urn:iki:ui:support`): a page and JSON saying, per target, what each
-  face renders and its accessibility tally.
+  face renders and its accessibility tally, and what each face loses (`loses`). Its `emacs`
+  column describes a renderer outside this repository (ikigai-emacs). What that face emits is
+  that repository's, and no criterion is written for it here yet, so its column says "No
+  criteria".
 - **Documentation**: this file, the READMEs and the README's screenshots (`docs/screenshots/`).
 
 ## The rules its output follows

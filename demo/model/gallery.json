@@ -1,0 +1,537 @@
+{
+  "kind": "group",
+  "properties": {
+    "label": "Gallery"
+  },
+  "children": [
+    {
+      "kind": "group",
+      "properties": {
+        "label": "Text"
+      },
+      "children": [
+        {
+          "kind": "heading",
+          "properties": {
+            "content": "Text",
+            "level": 2
+          }
+        },
+        {
+          "kind": "heading",
+          "properties": {
+            "content": "Quarterly report",
+            "level": 2
+          }
+        },
+        {
+          "kind": "text",
+          "properties": {
+            "content": "Three items need review. <b> stays text."
+          }
+        },
+        {
+          "kind": "status",
+          "properties": {
+            "content": "Saved."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "group",
+      "properties": {
+        "label": "Input"
+      },
+      "children": [
+        {
+          "kind": "heading",
+          "properties": {
+            "content": "Input",
+            "level": 2
+          }
+        },
+        {
+          "kind": "form",
+          "properties": {
+            "action": "/signup",
+            "label": "Sign up",
+            "method": "post",
+            "resource": "urn:iki:demo:signup",
+            "verb": "sink"
+          },
+          "children": [
+            {
+              "kind": "field",
+              "properties": {
+                "label": "Name",
+                "name": "name"
+              }
+            },
+            {
+              "kind": "button",
+              "properties": {
+                "label": "Sign up"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "field",
+          "properties": {
+            "description": "Where the reply goes.",
+            "error": "An email address has an @ in it.",
+            "input": "email",
+            "label": "Email",
+            "name": "email",
+            "required": "true"
+          }
+        },
+        {
+          "kind": "choice",
+          "properties": {
+            "description": "The size to ship.",
+            "label": "Size",
+            "name": "size",
+            "required": true,
+            "value": "l"
+          },
+          "children": [
+            {
+              "kind": "option",
+              "properties": {
+                "label": "Small",
+                "value": "s"
+              }
+            },
+            {
+              "kind": "option",
+              "properties": {
+                "label": "Large",
+                "value": "l"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "option",
+          "properties": {
+            "label": "Small",
+            "value": "s"
+          }
+        },
+        {
+          "kind": "button",
+          "properties": {
+            "label": "Save",
+            "name": "op",
+            "value": "save"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "group",
+      "properties": {
+        "label": "Navigation"
+      },
+      "children": [
+        {
+          "kind": "heading",
+          "properties": {
+            "content": "Navigation",
+            "level": 2
+          }
+        },
+        {
+          "kind": "link",
+          "properties": {
+            "href": "/help",
+            "label": "Help"
+          }
+        },
+        {
+          "kind": "nav",
+          "properties": {
+            "label": "Site"
+          },
+          "children": [
+            {
+              "kind": "link",
+              "properties": {
+                "href": "/",
+                "label": "Home"
+              }
+            },
+            {
+              "kind": "link",
+              "properties": {
+                "href": "/about",
+                "label": "About"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "group",
+      "properties": {
+        "label": "Structure"
+      },
+      "children": [
+        {
+          "kind": "heading",
+          "properties": {
+            "content": "Structure",
+            "level": 2
+          }
+        },
+        {
+          "kind": "list",
+          "properties": {
+            "label": "Steps"
+          },
+          "children": [
+            {
+              "kind": "text",
+              "properties": {
+                "content": "Read"
+              }
+            },
+            {
+              "kind": "text",
+              "properties": {
+                "content": "Write"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "table",
+          "properties": {
+            "caption": "Totals"
+          },
+          "children": [
+            {
+              "kind": "group",
+              "properties": {
+                "header": "column",
+                "label": "Headers"
+              },
+              "children": [
+                {
+                  "kind": "text",
+                  "properties": {
+                    "content": "Fruit"
+                  }
+                },
+                {
+                  "kind": "text",
+                  "properties": {
+                    "content": "Count"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "group",
+              "properties": {
+                "header": "row",
+                "label": "Row 1"
+              },
+              "children": [
+                {
+                  "kind": "text",
+                  "properties": {
+                    "content": "Apples"
+                  }
+                },
+                {
+                  "kind": "text",
+                  "properties": {
+                    "content": "3"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "group",
+          "properties": {
+            "label": "Contact"
+          },
+          "children": [
+            {
+              "kind": "text",
+              "properties": {
+                "content": "Call us."
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "group",
+      "properties": {
+        "label": "Media"
+      },
+      "children": [
+        {
+          "kind": "heading",
+          "properties": {
+            "content": "Media",
+            "level": 2
+          }
+        },
+        {
+          "kind": "image",
+          "properties": {
+            "alt": "A lighthouse at dusk",
+            "src": "/img/lighthouse.jpg"
+          }
+        },
+        {
+          "kind": "visual",
+          "properties": {
+            "description": "Sales rose every month from January to June.",
+            "label": "Sales by month"
+          }
+        },
+        {
+          "kind": "scene",
+          "replacement": {
+            "kind": "table",
+            "properties": {
+              "caption": "The contact contract as text: every edge of the graph"
+            },
+            "children": [
+              {
+                "kind": "group",
+                "properties": {
+                  "header": "column",
+                  "label": "Headers"
+                },
+                "children": [
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "From"
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "Relation"
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "To"
+                    }
+                  }
+                ]
+              },
+              {
+                "kind": "group",
+                "properties": {
+                  "header": "row",
+                  "label": "Edge 1"
+                },
+                "children": [
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "contact"
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "hasPart"
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "name"
+                    }
+                  }
+                ]
+              },
+              {
+                "kind": "group",
+                "properties": {
+                  "header": "row",
+                  "label": "Edge 2"
+                },
+                "children": [
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "contact"
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "hasPart"
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "email"
+                    }
+                  }
+                ]
+              },
+              {
+                "kind": "group",
+                "properties": {
+                  "header": "row",
+                  "label": "Edge 3"
+                },
+                "children": [
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "contact"
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "hasPart"
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "topic"
+                    }
+                  }
+                ]
+              },
+              {
+                "kind": "group",
+                "properties": {
+                  "header": "row",
+                  "label": "Edge 4"
+                },
+                "children": [
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "contact"
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "hasPart"
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "message"
+                    }
+                  }
+                ]
+              },
+              {
+                "kind": "group",
+                "properties": {
+                  "header": "row",
+                  "label": "Edge 5"
+                },
+                "children": [
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "topic"
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "valueReference"
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "question"
+                    }
+                  }
+                ]
+              },
+              {
+                "kind": "group",
+                "properties": {
+                  "header": "row",
+                  "label": "Edge 6"
+                },
+                "children": [
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "topic"
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "valueReference"
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "bug"
+                    }
+                  }
+                ]
+              },
+              {
+                "kind": "group",
+                "properties": {
+                  "header": "row",
+                  "label": "Edge 7"
+                },
+                "children": [
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "topic"
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "valueReference"
+                    }
+                  },
+                  {
+                    "kind": "text",
+                    "properties": {
+                      "content": "other"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "properties": {
+            "datum": "urn:iki:ui:scene:graph:urn:iki:ui:example:graph:contact",
+            "label": "The contact contract as a graph"
+          }
+        }
+      ]
+    }
+  ]
+}

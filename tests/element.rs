@@ -813,7 +813,9 @@ fn meter_expansion_defaults_and_remaining_ladder_paths_are_text() {
 /// An element's cells on the support page: per target (gpui, then html), how it is drawn and
 /// its accessibility criterion's tally (ledger #3542).
 fn support_cells(name: &str, drawn: &str) -> String {
-    ["gpui", "html"]
+    // emacs claims no element and has no criteria yet (ledger #5396): its cells come first.
+    let emacs = "<td>Expanded from its definition</td><td>No criteria</td>";
+    let others: String = ["gpui", "html"]
         .iter()
         .map(|target| {
             let t = ikigai_ui::criterion::tally(name, target).unwrap();
@@ -826,5 +828,6 @@ fn support_cells(name: &str, drawn: &str) -> String {
                 t.see_verified, t.see, t.hear_untested
             )
         })
-        .collect()
+        .collect();
+    format!("{emacs}{others}")
 }

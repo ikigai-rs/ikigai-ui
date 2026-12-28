@@ -1,0 +1,189 @@
+{
+  "kind": "group",
+  "properties": {
+    "label": "Custom elements"
+  },
+  "children": [
+    {
+      "kind": "heading",
+      "properties": {
+        "content": "Custom elements",
+        "level": 2
+      }
+    },
+    {
+      "kind": "urn:iki:ui:element:name:rating",
+      "properties": {
+        "fallback": "Rated 4 out of 5",
+        "label": "Service",
+        "score": 4
+      }
+    },
+    {
+      "kind": "urn:iki:ui:element:name:card",
+      "properties": {
+        "body": "The weekly survey of the river gauges, with the readings each station sent.",
+        "fallback": "Field notes: weekly survey of the river gauges.",
+        "level": 3,
+        "title": "Field notes"
+      },
+      "children": [
+        {
+          "kind": "list",
+          "properties": {
+            "label": "Field notes links"
+          },
+          "children": [
+            {
+              "kind": "link",
+              "properties": {
+                "href": "/survey",
+                "label": "Read the survey"
+              }
+            },
+            {
+              "kind": "link",
+              "properties": {
+                "href": "/stations",
+                "label": "Station map"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "urn:iki:ui:element:name:key-value",
+      "properties": {
+        "fallback": "Gauge 14: Mill Lane, 2.31 m, read 2026-11-10.",
+        "label": "Gauge 14"
+      },
+      "children": [
+        {
+          "kind": "group",
+          "properties": {
+            "header": "row",
+            "label": "Station"
+          },
+          "children": [
+            {
+              "kind": "text",
+              "properties": {
+                "content": "Station"
+              }
+            },
+            {
+              "kind": "text",
+              "properties": {
+                "content": "Mill Lane"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "group",
+          "properties": {
+            "header": "row",
+            "label": "Level"
+          },
+          "children": [
+            {
+              "kind": "text",
+              "properties": {
+                "content": "Level"
+              }
+            },
+            {
+              "kind": "text",
+              "properties": {
+                "content": "2.31 m"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "group",
+          "properties": {
+            "header": "row",
+            "label": "Read"
+          },
+          "children": [
+            {
+              "kind": "text",
+              "properties": {
+                "content": "Read"
+              }
+            },
+            {
+              "kind": "text",
+              "properties": {
+                "content": "2026-11-10"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "urn:iki:ui:element:name:tag-list",
+      "properties": {
+        "fallback": "Topics: hydrology, flooding, open data.",
+        "label": "Topics"
+      },
+      "children": [
+        {
+          "kind": "link",
+          "properties": {
+            "href": "/topic/hydrology",
+            "label": "hydrology"
+          }
+        },
+        {
+          "kind": "text",
+          "properties": {
+            "content": "flooding"
+          }
+        },
+        {
+          "kind": "link",
+          "properties": {
+            "href": "/topic/open-data",
+            "label": "open data"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "urn:iki:ui:element:name:disclosure",
+      "properties": {
+        "body": "Gauge 14 is read every morning at 06:00 and again after any flood warning. A reading later than 07:00 is marked late.",
+        "fallback": "Gauge 14 is read every morning at 06:00; ask the hydrology desk about late readings.",
+        "level": 3,
+        "open": false,
+        "summary": "How often is the gauge read?"
+      },
+      "children": [
+        {
+          "kind": "link",
+          "properties": {
+            "href": "/page/contact",
+            "label": "Ask the hydrology desk"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "urn:iki:ui:element:name:meter",
+      "properties": {
+        "fallback": "Reservoir capacity: 82 of 100 (above high threshold 75).",
+        "high": 75,
+        "label": "Reservoir capacity (%)",
+        "low": 25,
+        "max": 100,
+        "min": 0,
+        "optimum": 50,
+        "value": 82
+      }
+    }
+  ]
+}

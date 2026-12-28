@@ -233,8 +233,9 @@ once in `#status`. The door grants `urn:cap:kernel:listen` for the stream to ans
 
 ## Target contracts and screen faces
 
-The descriptors are data in `assets/target/html.json` and `assets/target/gpui.json`. A host
-can override them through `urn:iki:ui:dir:target/html.json` and `…:target/gpui.json`, with the
+The descriptors are data in `assets/target/html.json`, `assets/target/gpui.json` and
+`assets/target/emacs.json`. A host can override them through `urn:iki:ui:dir:target/html.json`,
+`…:target/gpui.json` and `…:target/emacs.json`, with the
 same file dependency and refusal rules as other artifacts. Writes through the kernel cut the
 cached descriptor, support matrix and every face that read it. Files cannot add a target;
 an unknown target answers `NotFound`.
@@ -295,6 +296,19 @@ renders scene natively, its WebGPU canvas with the replacement beside it. This i
 renderer itself is not part of this phase. The gallery's HTML face is unchanged, and its
 GPUI face differs exactly at those descriptor decisions. The JSON and HTML support matrix
 includes versioned capabilities and limits as well as kinds.
+
+The `emacs` descriptor (ledger #5396, `docs/design/emacs-target.md`) describes a renderer that
+lives outside this repository, the Emacs text face in
+[ikigai-emacs](https://github.com/ikigai-rs/ikigai-emacs), named by its `renderer` field. It
+renders group, heading, text, link, table, form, field, choice, option and button. Nav and list
+become a group that keeps their items. Status, image, visual and scene become their fallback
+text. No element is claimed. Its optional `loses` field says, per rendered kind and property,
+what that face draws without the meaning (a heading's level, a cell's headers, a field's
+description, input type and error). `Descriptor::losses(screen)` lists what one screen loses on a
+face, and the support matrix shows `loses` and `renderer` for every target. The demo's screens are
+written out as model JSON under `demo/model/` (each as compiled, and as the emacs face hands it on)
+by `demo/tests/model_files.rs`. That test fails when a file is stale, so another repository can
+copy them by path.
 
 **Scope limitation:** the face is the target's entry point and no target argument is passed
 to a screen, example, or other downstream endpoint. It reads both the descriptor and screen
