@@ -1,7 +1,7 @@
 {
   "name": "emacs",
   "renderer": "https://github.com/ikigai-rs/ikigai-emacs",
-  "status": "experiment",
+  "status": "released",
   "capabilities": [],
   "renders": [
     "group",
@@ -33,7 +33,7 @@
     },
     "field": {
       "description": "Drawn after the input as text, not tied to it.",
-      "input": "Not read: every field is one editable line, and its value's type is not checked.",
+      "input": "A textarea takes several lines; other input types are drawn as plain text fields and their values are not checked.",
       "error": "Not drawn.",
       "resource": "Not read: a write-only field is sent with its form, not to its own resource."
     },
