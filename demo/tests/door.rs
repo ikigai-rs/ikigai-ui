@@ -128,9 +128,14 @@ async fn the_door_serves_the_gallery_and_a_working_contact_form() {
     let answer = call(addr, "GET", &format!("/resolution/iri/{SUBMISSION}"), "").await;
     assert!(!answer.starts_with("HTTP/1.1 200"), "{answer}");
 
-    // Through the kernel, with the read capability: the list and the one stored.
+    // Through the kernel, with the read capability: the list and the one stored. Since ledger
+    // #5205 the inbox and a message's `email` field each need their own grant beside it.
     let kernel = ikigai_ui_demo::kernel(ikigai_ui_demo::root(store.clone()));
-    let cap = Capability::scoped(vec![SUBMISSION_READ.to_string()]);
+    let cap = Capability::scoped(vec![
+        SUBMISSION_READ.to_string(),
+        ikigai_ui_demo::INBOX_READ.to_string(),
+        ikigai_ui_demo::EMAIL_READ.to_string(),
+    ]);
     let one = kernel
         .issue(
             Request::new(
@@ -1052,6 +1057,7 @@ async fn serve_sharing(
     let host = ikigai_ui_demo::Host {
         preferences: prefs.clone().offering(configs.clone()),
         configs,
+        people: None,
     };
     tokio::spawn(ikigai_ui_demo::serve_with(listener, Store::default(), host));
     // Wait for the door: `serve_with` checks the default config before it listens.

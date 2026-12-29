@@ -556,6 +556,40 @@ There is no sign-in yet: the door grants every request a write to the contact se
 nothing else. Sign-in comes later (#2169). The submissions live in memory and are gone
 when the process stops. `demo/tests/door.rs` drives the door end to end.
 
+### Choose a demo person (ledger #5205): a demonstration, not authentication
+
+```sh
+cargo run -p ikigai-ui-demo -- --person-step
+# then open http://127.0.0.1:8080/person
+```
+
+`--person-step` turns on a page, `/person`, where a visitor picks one of three demo people.
+Each has different grants, all listed in one file, `demo/people.json`:
+
+| Person | May |
+|---|---|
+| Owner (`urn:person:owner`) | read and write everything the demo has |
+| Reader (`urn:person:reader`) | read the inbox and the stored messages, and write nothing: no contact form, no workspace change |
+| Narrow (`urn:person:narrow`) | send a message and arrange their own workspace, read the stored messages without the sender's email, and not read the inbox |
+
+After choosing, every request composes under that person's capability, resolved per request.
+What they may not read is absent: the inbox, the contact form, a message's `email` field. Each
+person has their own preferences (posted to `/preference/person/{iri}`) and their own
+`contacts` workspace (`/my/workspace`). Nobody chosen holds the door's public grant, the same as
+with the step off. "Switch person" and "Leave" are in the host's own header on every page. The
+page is the host's trusted path: no ui-config can replace it or draw into it.
+
+**This is not authentication. Never copy it into a real host.** The chosen person travels in a
+cookie, `uidemo-person`, whose value is the person's short name. Anyone can write that value,
+so it is a bearer value. That is acceptable here only because nothing real is behind it: no
+identity, and no data beyond the demo's fixtures held in memory. The cookie is `HttpOnly`,
+`SameSite=Strict`, `Path=/`, and lasts one hour. It is read only from a loopback peer. The demo
+refuses to start with `--person-step` on any address but loopback, and says why. A real host
+carries a credential bound to its holder, such as a passkey's signed session.
+
+With the step off (the default) the demo behaves as before, its one fixed person included.
+`demo/tests/people.rs` drives the step end to end.
+
 ## Lenses
 
 A host can compare the same SELECT lens result in two named contexts with
