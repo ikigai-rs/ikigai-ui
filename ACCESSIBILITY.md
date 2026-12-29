@@ -25,8 +25,8 @@ is the host's to keep accessible.
   replacement in core kinds.
 - **The support matrix** (`urn:iki:ui:support`): a page and JSON saying, per target, what each
   face renders and its accessibility tally, and what each face loses (`loses`). Its `emacs`
-  column describes a renderer outside this repository (ikigai-emacs), an experiment not yet
-  tested against its descriptor (`status`). What that face emits is
+  column describes a renderer outside this repository (ikigai-emacs), whose own tests hold it
+  to its descriptor (`status`). What that face emits is
   that repository's, and no criterion is written for it here yet, so its column says "No
   criteria".
 - **Documentation**: this file, the READMEs and the README's screenshots (`docs/screenshots/`).
