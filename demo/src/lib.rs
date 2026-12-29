@@ -1766,6 +1766,7 @@ pub fn door_with(policy: &ikigai_ui::config::Policy) -> EdgeConfig {
     door_with_root(root_page(policy), Vec::new())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The page `/` shows under `policy`.
 fn root_page(policy: &ikigai_ui::config::Policy) -> &'static str {
     if *policy == ikigai_ui::config::Policy::default() {
