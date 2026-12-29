@@ -349,7 +349,7 @@ impl Expander<'_> {
         if self.produced > MAX_NODES {
             return Err(Error::InvalidArgument {
                 name: "element".into(),
-                detail: format!("the expansion produces more than {MAX_NODES} nodes"),
+                detail: format!("the expansion produces more than {MAX_NODES} nodes; show the list a page at a time"),
             });
         }
         Ok(())

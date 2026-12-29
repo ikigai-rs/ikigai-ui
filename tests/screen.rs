@@ -255,6 +255,10 @@ fn a_fan_out_past_the_nodes_produced_bound_is_refused() {
         detail.contains(&format!("produces more than {} nodes", screen::MAX_NODES)),
         "{detail}"
     );
+    assert!(
+        detail.contains("show the list a page at a time"),
+        "{detail}"
+    );
     // The source of `leaf` was read once for both.
     assert_eq!(reads.load(Ordering::SeqCst), 2);
 }

@@ -519,7 +519,7 @@ fn model_iri(screen: &str, at: &str) -> Result<Iri, Error> {
     })
 }
 
-/// A screen whose model is live, composed once for the one page being rendered (ledger #4775).
+/// A screen model composed once for the one page being rendered (ledgers #4775, #5425).
 ///
 /// A live model (one that hangs from a source never cached, such as a kernel readout) has no
 /// cache entry for each node's endpoints to share, so before this every node, property and
@@ -527,6 +527,10 @@ fn model_iri(screen: &str, at: &str) -> Result<Iri, Error> {
 /// `urn:kernel:actions` 270 times. Now the page's root view reads the model ONCE, holds it
 /// under a name made for this page (`render-{n}`, a counter, not a secret) in the table of the
 /// one mounted face ([`Renders`]), and every node below composes from that one answer.
+///
+/// A wide cacheable model is also held: decoding the parent's subtree once per child would
+/// otherwise make wide lists quadratic. Held descendants are volatile, so a wide page itself
+/// is not cached; its screen model still can be. Small cacheable pages retain their old path.
 ///
 /// - **The kernel's own.** The table belongs to the space [`crate::space`] built, so a second
 ///   kernel in the process (or a second mount) has its own and cannot reach this one's.
@@ -570,9 +574,8 @@ fn reserved(argument: &str, name: &str) -> Error {
     }
 }
 
-/// The most pages one face holds a live model for at once. Past it, a live page is refused in
-/// words (try again), never rendered node by node: for a live screen that path re-reads the
-/// whole screen per node, which can take minutes or overflow a small stack.
+/// The most pages one face holds a model for at once. Past it, a page requiring a held model
+/// is refused in words (try again), rather than falling back to the expensive path.
 pub(crate) const MAX_HELD: usize = 64;
 
 struct Held {
@@ -683,18 +686,18 @@ impl std::ops::Deref for NodeRef {
     }
 }
 
-/// The refusal of a live page past [`MAX_HELD`] pages in flight on one face.
+/// The refusal of a page past [`MAX_HELD`] held models in flight on one face.
 fn too_many_rendering(held: usize) -> Error {
     Error::RetryAfter {
         delay: None,
         detail: format!(
-            "{held} pages of a live screen are rendering on this face now, the most it \
+            "{held} pages are rendering on this face now, the most it \
              renders at once; try again when one has finished"
         ),
     }
 }
 
-/// What a face answers under `screen`: never cached when it composes a held, live model.
+/// What a face answers under `screen`: never cached when it composes a held model.
 fn answer(inv: &Invocation<'_>, renders: &Renders, rep: Representation) -> Representation {
     if renders.is_held(inv.bindings.get("screen").unwrap_or_default()) {
         rep.with_expiry(ikigai_core::Expiry::Always)
@@ -706,7 +709,7 @@ fn answer(inv: &Invocation<'_>, renders: &Renders, rep: Representation) -> Repre
 /// Node `at` of the screen bound in `inv`, composed for the html face, with its subtree: read
 /// through the kernel ([`model_endpoint`]), so a render composes the screen once and each
 /// node's endpoints share one cached answer instead of each re-reading the whole screen; or,
-/// when the page holds a live model ([`RENDER`]), the place `at` in that one answer.
+/// when the page holds a model ([`RENDER`]), the place `at` in that one answer.
 async fn node_at(inv: &Invocation<'_>, renders: &Renders, at: &str) -> Result<NodeRef, Error> {
     let screen = inv.bindings.get("screen").unwrap_or_default();
     if renders.is_held(screen) {
@@ -839,6 +842,20 @@ fn composers() -> Arc<BTreeMap<&'static str, ikigai_fn::ComposeOver>> {
     Arc::new(kinds.chain(elements).chain(hinted).collect())
 }
 
+// For small cacheable pages, keep sharing cached node views across requests. A wide page
+// holds its tree instead: repeatedly decoding its parent subtree would dominate rendering.
+fn needs_held_tree(root: &Node) -> bool {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if node.children.len() >= 32 {
+            return true;
+        }
+        pending.extend(&node.children);
+        pending.extend(node.replacement.as_deref());
+    }
+    false
+}
+
 async fn view(
     inv: &Invocation<'_>,
     renders: &Renders,
@@ -854,31 +871,46 @@ async fn view(
     // page reads the moving name once, and its screen and nodes are composed over the saved
     // version, which the kernel's cache can answer.
     let screen = crate::workspace::pin(inv, &screen).await;
-    // A view asked for directly (a page, or one node of it) reads the screen's model once. A
-    // live one (never cached, so no node could share its read) is held for this request alone,
-    // and every node below composes from it.
+    // A root view holds a wide or live tree for this request. Small cacheable trees keep the
+    // cached-node path. A direct node view holds the tree when its own children are wide;
+    // otherwise it reuses the node it just read without parsing the root again.
     let mut rendering = None;
     let mut held = None;
     let screen = if !renders.is_held(&screen) {
         let rep = inv
             .issue(Request::new(Verb::Source, model_iri(&screen, "n")?))
             .await?;
-        if rep.expiry == ikigai_core::Expiry::Always {
+        let narrow_node = if at != "n" && rep.expiry != ikigai_core::Expiry::Always {
+            let node = node_at(inv, renders, at).await?;
+            if node.children.len() < 32 {
+                Some(node)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(node) = narrow_node {
+            held = Some(node);
+            screen
+        } else {
             let root: Node = serde_json::from_slice(&rep.bytes)
                 .map_err(|e| Error::Endpoint(format!("n: not a composed node: {e}")))?;
             locate(&root, at)?;
-            let root = Arc::new(root);
-            match renders.hold(root.clone(), inv.capability) {
-                Some(r) => {
-                    held = Some(NodeRef::Held(root, at.to_string()));
-                    let name = r.name.clone();
-                    rendering = Some(r);
-                    name
+            if rep.expiry != ikigai_core::Expiry::Always && !needs_held_tree(&root) {
+                screen
+            } else {
+                let root = Arc::new(root);
+                match renders.hold(root.clone(), inv.capability) {
+                    Some(r) => {
+                        held = Some(NodeRef::Held(root, at.to_string()));
+                        let name = r.name.clone();
+                        rendering = Some(r);
+                        name
+                    }
+                    None => return Err(too_many_rendering(renders.table().max)),
                 }
-                None => return Err(too_many_rendering(renders.table().max)),
             }
-        } else {
-            screen
         }
     } else {
         screen
@@ -1753,7 +1785,7 @@ mod held {
         let e = too_many_rendering(MAX_HELD).to_string();
         assert_eq!(
             e,
-            "retry later: 64 pages of a live screen are rendering on this face now, the most \
+            "retry later: 64 pages are rendering on this face now, the most \
              it renders at once; try again when one has finished"
         );
     }

@@ -196,6 +196,10 @@ fn a_wide_fan_out_refuses_past_the_node_bound() {
         &definitions,
     ));
     assert!(detail.contains(&MAX_NODES.to_string()), "{detail}");
+    assert!(
+        detail.contains("show the list a page at a time"),
+        "{detail}"
+    );
     // Three levels (1 + 10 + 100 lists, 1000 leaves) is within it.
     let ok = element::expand_with(&node(use_of("f2")), &html(), &definitions).unwrap();
     assert_eq!(ok.children.len(), 10);

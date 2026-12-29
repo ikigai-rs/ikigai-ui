@@ -65,7 +65,7 @@ fn host() -> Kernel {
 
 /// One render of the `n`-group screen on a fresh kernel: its HTML, how many times the html face
 /// read the screen's model, and how many node models it computed (not served from the cache).
-fn render(n: usize) -> (String, usize, usize) {
+fn render(n: usize) -> (String, usize, usize, usize) {
     let kernel = host();
     let seen = Arc::new(Seen::default());
     kernel.set_tracer(seen.clone());
@@ -86,7 +86,16 @@ fn render(n: usize) -> (String, usize, usize) {
         .iter()
         .filter(|e| e.target.starts_with(&model) && !e.cache_hit)
         .count();
-    (String::from_utf8(rep.bytes).unwrap(), reads, computed)
+    let visits = seen
+        .iter()
+        .filter(|e| e.target.starts_with("urn:iki:ui:html:screen:render-"))
+        .count();
+    (
+        String::from_utf8(rep.bytes).unwrap(),
+        reads,
+        computed,
+        visits,
+    )
 }
 
 /// A render reads the screen's model once, whatever the size of the tree: 1 group or 32.
@@ -94,7 +103,7 @@ fn render(n: usize) -> (String, usize, usize) {
 fn a_render_reads_the_screen_once_whatever_its_size() {
     let mut counts = Vec::new();
     for n in [1, 4, 8, 32] {
-        let (html, reads, computed) = render(n);
+        let (html, reads, computed, _) = render(n);
         assert!(html.contains(&format!("Second {}.", n - 1)), "{html}");
         counts.push((n, 4 * n + 1, reads, computed));
     }
@@ -105,12 +114,73 @@ fn a_render_reads_the_screen_once_whatever_its_size() {
         counts.iter().all(|&(_, _, reads, _)| reads == 1),
         "the screen is read once per render (groups, nodes, reads, models): {counts:?}"
     );
-    // Each node's composed model is computed once, from its parent's: the rest are the cache's.
+    // Wide trees compose only the root model; small ones retain cached node models.
     assert!(
         counts
             .iter()
-            .all(|&(_, nodes, _, computed)| computed == nodes),
-        "one node model per node (groups, nodes, reads, models): {counts:?}"
+            .all(|&(groups, nodes, _, computed)| computed == if groups >= 32 { 1 } else { nodes }),
+        "bounded model composition (groups, nodes, reads, models): {counts:?}"
+    );
+}
+
+#[test]
+fn a_wide_tree_does_not_compose_each_child_from_its_whole_parent() {
+    for n in [32, 128, 256] {
+        let (_, _, computed, visits) = render(n);
+        assert_eq!(
+            computed, 1,
+            "only the root model is composed for {n} groups"
+        );
+        assert!(
+            visits > 0 && visits <= 100 * (4 * n + 1),
+            "{visits} held-tree requests for {n} groups"
+        );
+    }
+}
+
+#[test]
+fn a_direct_wide_node_also_uses_the_held_tree() {
+    let child: serde_json::Value = serde_json::from_slice(&tree(128)).unwrap();
+    let data = serde_json::to_vec(
+        &serde_json::json!({"kind":"group", "properties":{"label":"Outer"}, "children":[child]}),
+    )
+    .unwrap();
+    let screens = EndpointSpace::new().bind(
+        ikigai_core::Exact::new("urn:iki:ui:screen:name:direct-cost"),
+        FnEndpoint::new("direct-cost", move |_: &Invocation<'_>| {
+            Ok(Representation::new(ReprType::new(model::MEDIA_TYPE), data.clone()).cacheable())
+        }),
+    );
+    let root = Arc::new(ikigai_core::Fallback::new(vec![
+        Arc::new(screens) as Arc<dyn ikigai_core::Space>,
+        common::root(None, Vec::new()),
+    ]));
+    let kernel = common::kernel(root);
+    let seen = Arc::new(Seen::default());
+    kernel.set_tracer(seen.clone());
+    let iri = Iri::parse("urn:iki:ui:html:screen:direct-cost:node:n.0").unwrap();
+    let result =
+        block_on(kernel.issue(Request::new(Verb::Source, iri), &Capability::root())).unwrap();
+    assert!(String::from_utf8(result.bytes)
+        .unwrap()
+        .contains("Second 127."));
+    let events = seen.0.lock().unwrap();
+    let models = events
+        .iter()
+        .filter(|e| {
+            e.target
+                .starts_with("urn:iki:ui:html:screen:direct-cost:model:")
+                && !e.cache_hit
+        })
+        .count();
+    let visits = events
+        .iter()
+        .filter(|e| e.target.starts_with("urn:iki:ui:html:screen:render-"))
+        .count();
+    assert!(models <= 2, "{models} composed models");
+    assert!(
+        visits > 0 && visits <= 100 * (4 * 128 + 1),
+        "{visits} visits"
     );
 }
 
@@ -374,5 +444,71 @@ fn a_pinned_name_spells_its_version_one_way() {
             matches!(refused, ikigai_core::Error::InvalidArgument { .. }),
             "{bad}: {refused:?}"
         );
+    }
+}
+
+/// A single-cell-per-row table, rendered on a fresh kernel; timing excludes fixture setup.
+fn render_table(
+    n: usize,
+) -> (
+    Result<Representation, ikigai_core::Error>,
+    std::time::Duration,
+) {
+    let rows: Vec<_> = (0..n).map(|i| serde_json::json!({"kind":"group", "properties":{"label":format!("Row {i}")}, "children":[{"kind":"text","properties":{"content":format!("Value {i}")}}]})).collect();
+    let data = serde_json::to_vec(
+        &serde_json::json!({"kind":"table", "properties":{"caption":"Rows"}, "children":rows}),
+    )
+    .unwrap();
+    let screens = EndpointSpace::new().bind(
+        ikigai_core::Exact::new("urn:iki:ui:screen:name:measure"),
+        FnEndpoint::new("measure", move |_: &Invocation<'_>| {
+            Ok(Representation::new(ReprType::new(model::MEDIA_TYPE), data.clone()).cacheable())
+        }),
+    );
+    let root = Arc::new(ikigai_core::Fallback::new(vec![
+        Arc::new(screens) as Arc<dyn ikigai_core::Space>,
+        common::root(None, Vec::new()),
+    ]));
+    let kernel = common::kernel(root);
+    let now = std::time::Instant::now();
+    let result = block_on(kernel.issue(
+        Request::new(
+            Verb::Source,
+            Iri::parse("urn:iki:ui:html:screen:measure").unwrap(),
+        ),
+        &Capability::root(),
+    ));
+    (result, now.elapsed())
+}
+
+#[test]
+fn wide_table_bytes_match_main_and_the_node_limit_suggests_paging() {
+    use sha2::{Digest, Sha256};
+    let (result, _) = render_table(100);
+    let hash = format!("{:x}", Sha256::digest(&result.unwrap().bytes));
+    // Output of origin/main (7569747) for this fixture, before changing the renderer.
+    assert_eq!(
+        hash,
+        "23e55d1c506f63889a53701df3b7e14b257fbe7602a5b61febba8e5c9f743f08"
+    );
+    let (result, _) = render_table(5000);
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("show the list a page at a time"), "{error}");
+}
+
+#[test]
+#[ignore = "measurement: run with --ignored --nocapture"]
+fn measure_table_5425() {
+    use sha2::{Digest, Sha256};
+    for n in [100, 1000, 4999, 5000] {
+        let (result, elapsed) = render_table(n);
+        match result {
+            Ok(rep) => eprintln!(
+                "{n} rows: {elapsed:?}, {} bytes, sha256 {:x}",
+                rep.bytes.len(),
+                Sha256::digest(&rep.bytes)
+            ),
+            Err(error) => eprintln!("{n} rows: {elapsed:?}, refused: {error}"),
+        }
     }
 }

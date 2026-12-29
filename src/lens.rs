@@ -1284,7 +1284,10 @@ fn walk(
     if *count > crate::element::MAX_NODES {
         return Err(refuse(
             "renderer",
-            format!("the expansion passes {} nodes", crate::element::MAX_NODES),
+            format!(
+                "the expansion passes {} nodes; show the list a page at a time",
+                crate::element::MAX_NODES
+            ),
         ));
     }
     match t {
@@ -1520,7 +1523,10 @@ fn expand_marked(template: &Json, fill: &Fill<'_>, marks: &Marks) -> Result<Node
     let mut count = 0;
     let mut out = walk(template, fill, None, &[], &mut count)?;
     if count > crate::element::MAX_NODES {
-        return Err(refuse("renderer", "the expansion passes the node budget"));
+        return Err(refuse(
+            "renderer",
+            "the expansion passes the node budget; show the list a page at a time",
+        ));
     }
     let one = out
         .pop()
