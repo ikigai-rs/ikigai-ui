@@ -114,6 +114,8 @@ async fn definition(inv: &Invocation<'_>, lens: &str, action: &str) -> Result<Ac
 }
 
 async fn write(inv: &Invocation<'_>, lens: &str, action: &str) -> Result<Representation, Error> {
+    // args: refuses the rest. Every name but the gesture's own is refused here, so its
+    // contract stays closed.
     for key in inv.request.args.keys() {
         if !(matches!(key.as_str(), "selected" | "target")
             || key == "relation" && action == "connect")
@@ -134,8 +136,8 @@ async fn write(inv: &Invocation<'_>, lens: &str, action: &str) -> Result<Represe
             .into(),
         ));
     }
-    let selected = graph_term(inv.inline_str("selected")?)?;
-    let target = graph_term(inv.inline_str("target")?)?;
+    let selected = graph_term(crate::args::inline_str(inv, "selected")?)?;
+    let target = graph_term(crate::args::inline_str(inv, "target")?)?;
     if action == "extend" {
         let report = inv.issue(Request::new(Verb::Source, iri("urn:iki:store:graph-ask")?)
             .with_arg("graph", ArgRef::Inline(a.graph.clone().into_bytes()))
@@ -154,12 +156,7 @@ async fn write(inv: &Invocation<'_>, lens: &str, action: &str) -> Result<Represe
     let relation = if action == "extend" {
         SUBCLASS
     } else {
-        inv.request
-            .args
-            .get("relation")
-            .map(|_| inv.inline_str("relation"))
-            .transpose()?
-            .unwrap_or(SUBCLASS)
+        crate::args::optional_str(inv, "relation")?.unwrap_or(SUBCLASS)
     };
     if !RELATIONS.contains(&relation) {
         return Err(refuse(
@@ -514,8 +511,8 @@ pub(crate) fn operation_endpoint() -> AsyncFnEndpoint {
             if endpoint.starts_with(OPERATION) { return Err(refuse("operation", "an operation cannot invoke this wrapper recursively")); }
             if !offered(inv, &endpoint).await? { return Err(Error::Denied("this operation is no longer offered".into())); }
             let mut values = BTreeMap::new();
-            for name in inv.request.args.keys() {
-                values.insert(name.clone(), inv.inline_str(name)?.to_string());
+            for name in crate::args::names(inv) {
+                values.insert(name.clone(), crate::args::inline_str(inv, name)?.to_string());
             }
             preflight(inv, &endpoint, &values).await?;
             let mut request = Request::new(Verb::Sink, iri(&endpoint)?);
@@ -526,8 +523,16 @@ pub(crate) fn operation_endpoint() -> AsyncFnEndpoint {
         .title("Validate and invoke an operation")
         .summary("Pre-flights submitted values through urn:kernel:validate before invoking the caller's Sink. The generated form retains that Sink's fields.")
         .verb(Verb::Sink)
-        .input(ArgSpec::new("iri").class(XSD_ANY_URI).binding().example("urn:demo:contact")))
+        .input(ArgSpec::new("iri").class(XSD_ANY_URI).binding().example("urn:demo:contact"))
+        .open_arguments(FORWARDED_ARGUMENTS))
 }
+
+/// What the wrapper's open set says its other names are (ledger #5353). They are the chosen
+/// operation's fields, which only its own contract names; the wrapper checks them against it.
+const FORWARDED_ARGUMENTS: &str = "every other name is a field of the operation's Sink, \
+    forwarded to it only after its Sink contract accepts every name and value \
+    (urn:kernel:validate's rule): a field that contract does not declare is refused, and \
+    nothing is invoked";
 
 /// The operations composition. Its selection lives only in this request, so one
 /// viewer cannot overwrite another viewer's dropped set. Results are never cached.
@@ -536,8 +541,8 @@ pub(crate) async fn operations(
     resource: &str,
     chosen: &Selection,
 ) -> Result<Node, Error> {
-    let raw = if inv.request.args.contains_key("dropped") {
-        inv.inline_str("dropped")?
+    let raw = if crate::args::given(inv, "dropped") {
+        crate::args::inline_str(inv, "dropped")?
     } else {
         chosen.get("dropped").map(String::as_str).unwrap_or("[]")
     };

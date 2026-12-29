@@ -417,6 +417,59 @@ pub const MAX_VALUES: usize = 32;
 /// Arguments a lensed view reads that are not facets.
 const RESERVED: [&str; 4] = ["lens", "as", "theme", "bindings"];
 
+/// What an open argument set says its other names are where a request's facets are read
+/// (ledger #5353): a lens's facets are named in its definition, so no contract can list them.
+pub(crate) const FACET_ARGUMENTS: &str = "every other name is a facet of the lens: a name its \
+    definition's `facets` lists, its value one of that facet's values (empty chooses none)";
+
+/// `lens`, the lens a lensed screen's form picks instead of the one its name gives.
+pub(crate) fn lens_arg() -> ikigai_core::ArgSpec {
+    ikigai_core::ArgSpec::new("lens")
+        .summary("on a lensed screen, the lens to show instead; with it the request's facets are the selection")
+        .class("http://www.w3.org/2001/XMLSchema#string")
+        .optional()
+}
+
+/// `dropped`, the operations lens's personal dropped set, as its form sends it.
+pub(crate) fn dropped_arg() -> ikigai_core::ArgSpec {
+    ikigai_core::ArgSpec::new("dropped")
+        .summary("the operations lens's dropped set, a JSON array of IRIs and literals")
+        .class("http://www.w3.org/2001/XMLSchema#string")
+        .optional()
+}
+
+/// `selected`, what a lensed screen's gestures fold into its name (an empty value drops it).
+pub(crate) fn selected_arg() -> ikigai_core::ArgSpec {
+    ikigai_core::ArgSpec::new("selected")
+        .summary("on a lensed screen, the selected terms, IRIs separated by spaces")
+        .class("http://www.w3.org/2001/XMLSchema#string")
+        .optional()
+}
+
+/// `target`, a gesture's second term, folded into a lensed screen's name as `selected` is.
+pub(crate) fn target_arg() -> ikigai_core::ArgSpec {
+    ikigai_core::ArgSpec::new("target")
+        .summary("on a lensed screen, a gesture's second term")
+        .class(XSD_ANY_URI)
+        .optional()
+}
+
+/// `page`, the board renderer's column page, as its form sends it (1 to [`MAX_BOUND`]).
+pub(crate) fn page_arg() -> ikigai_core::ArgSpec {
+    ikigai_core::ArgSpec::new("page")
+        .summary("on a board lens, the column page, an integer from 1 to 1000")
+        .class("http://www.w3.org/2001/XMLSchema#integer")
+        .optional()
+}
+
+/// `emits`, the selection role a workspace pane's lensed view emits ([`EMITS`]).
+pub(crate) fn emits_arg() -> ikigai_core::ArgSpec {
+    ikigai_core::ArgSpec::new(EMITS)
+        .summary("on a lensed view, the workspace selection role its result links emit ([a-z0-9-])")
+        .class("http://www.w3.org/2001/XMLSchema#string")
+        .optional()
+}
+
 fn variable_name(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
@@ -476,11 +529,11 @@ impl Lens {
 /// The facet arguments of a request, as (name, value).
 fn given<'a>(inv: &'a Invocation<'_>) -> Result<Vec<(&'a str, &'a str)>, Error> {
     let mut out = Vec::new();
-    for name in inv.request.args.keys() {
+    for name in crate::args::names(inv) {
         if RESERVED.contains(&name.as_str()) {
             continue;
         }
-        out.push((name.as_str(), inv.inline_str(name)?));
+        out.push((name.as_str(), crate::args::inline_str(inv, name)?));
     }
     Ok(out)
 }
@@ -2737,8 +2790,8 @@ pub fn fold(inv: &Invocation<'_>, screen: &str) -> Result<String, Error> {
         return Ok(screen.to_string());
     };
     let (mut lens, mut chosen, resource) = parsed?;
-    if inv.request.args.contains_key("lens") {
-        lens = inv.inline_str("lens")?.to_string();
+    if crate::args::given(inv, "lens") {
+        lens = crate::args::inline_str(inv, "lens")?.to_string();
         if lens.is_empty()
             || !lens
                 .bytes()
@@ -2753,8 +2806,8 @@ pub fn fold(inv: &Invocation<'_>, screen: &str) -> Result<String, Error> {
             .collect();
     }
     for key in ["selected", "target", "dropped"] {
-        if inv.request.args.contains_key(key) {
-            let value = inv.inline_str(key)?;
+        if crate::args::given(inv, key) {
+            let value = crate::args::inline_str(inv, key)?;
             if value.is_empty() {
                 chosen.remove(key);
             } else {
@@ -2834,6 +2887,7 @@ pub(crate) fn bind_screens(space: EndpointSpace) -> EndpointSpace {
             Description::new("ui-screen-lens")
                 .input(ikigai_core::ArgSpec::new("lens").summary("the lens's name").class("http://www.w3.org/2001/XMLSchema#string").binding().example("contact-list"))
                 .input(ikigai_core::ArgSpec::new("iri").summary("the resource").class(XSD_ANY_URI).binding().example(crate::scene::EXAMPLE_GRAPH))
+                .input(dropped_arg())
                 .title("A lensed view as a screen")
                 .summary("The lensed view, named as a screen so the html face renders it: urn:iki:ui:html:screen:lens:{lens}:resource:{iri} opens it in a browser, and its form's lens= and facet parameters pick another.")
                 .verb(Verb::Source)
@@ -2861,6 +2915,8 @@ pub(crate) fn result_endpoint() -> AsyncFnEndpoint {
     })
     .with_description(
         Description::new("ui-lens-result").input(ikigai_core::ArgSpec::new("lens").summary("the lens's name").class("http://www.w3.org/2001/XMLSchema#string").binding().example("graph")).input(ikigai_core::ArgSpec::new("iri").summary("the resource").class(XSD_ANY_URI).binding().example(crate::scene::EXAMPLE_GRAPH))
+            .input(page_arg())
+            .open_arguments(FACET_ARGUMENTS)
             .title("A lens's result for a resource")
             .summary("The lens's read-only query run for the resource, bound as a term to its focus variable, under the caller's capability. A SELECT or ASK answers with SPARQL results JSON; a CONSTRUCT with its result graph as JSON-LD (application/ld+json), the face the graph renderer's scene reads.")
             .verb(Verb::Source)
@@ -2874,7 +2930,7 @@ pub(crate) fn prepare_endpoint() -> AsyncFnEndpoint {
         "ui-lens-prepare",
         |inv: &Invocation<'_>| -> InvokeFuture<'_> {
             Box::pin(async move {
-                let text = std::str::from_utf8(inv.inline_arg("content")?)
+                let text = std::str::from_utf8(crate::args::inline_arg(inv, "content")?)
                     .map_err(|_| refuse("content", "a lens query is UTF-8"))?;
                 let prepared = prepare(text)?;
                 PREPARED_COUNT.fetch_add(1, Ordering::SeqCst);
@@ -3219,6 +3275,12 @@ pub(crate) fn view_endpoint() -> AsyncFnEndpoint {
     })
     .with_description(
         Description::new("ui-view-lens").input(ikigai_core::ArgSpec::new("lens").summary("the lens's name").class("http://www.w3.org/2001/XMLSchema#string").binding().example("graph")).input(ikigai_core::ArgSpec::new("iri").summary("the resource").class(XSD_ANY_URI).binding().example(crate::scene::EXAMPLE_GRAPH))
+            .input(page_arg())
+            .input(emits_arg())
+            .input(selected_arg())
+            .input(target_arg())
+            .input(dropped_arg())
+            .open_arguments(FACET_ARGUMENTS)
             .title("A resource through a lens")
             .summary("The lens's legend, a chooser among the resource's lenses, and its renderer filled with the lens's result.")
             .verb(Verb::Source)

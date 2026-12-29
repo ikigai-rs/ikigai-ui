@@ -1777,8 +1777,8 @@ pub(crate) fn screen_endpoint() -> ikigai_core::AsyncFnEndpoint {
                 let mut version = 1u64;
                 let mut maximize: Option<String> = None;
                 let mut at: Option<u64> = None;
-                for name in inv.request.args.keys() {
-                    let value = inv.inline_str(name)?;
+                for name in crate::args::names(inv) {
+                    let value = crate::args::inline_str(inv, name)?;
                     if let Some(role) = name.strip_prefix("select.") {
                         address.insert(role.to_string(), value.to_string());
                     } else if name == "maximize" {
@@ -1819,7 +1819,7 @@ pub(crate) fn screen_endpoint() -> ikigai_core::AsyncFnEndpoint {
                 // A host's store may say which version it answered (`application/json;
                 // version=3`, ledger #3952), so the edit forms carry the right `if-version`;
                 // a pinned screen's is the version it read.
-                if !inv.request.args.contains_key("version") {
+                if !crate::args::given(inv, "version") {
                     let said = || {
                         atom.repr_type
                             .params
@@ -1864,12 +1864,7 @@ pub(crate) fn screen_endpoint() -> ikigai_core::AsyncFnEndpoint {
                     .class("http://www.w3.org/2001/XMLSchema#anyURI")
                     .binding(),
             )
-            .input(
-                ArgSpec::new("maximize")
-                    .summary("the pane key to maximize")
-                    .class("http://www.w3.org/2001/XMLSchema#string")
-                    .optional(),
-            )
+            .input(maximize_arg())
             .input(
                 ArgSpec::new("version")
                     .summary("the version used by the layout form")
@@ -1882,9 +1877,22 @@ pub(crate) fn screen_endpoint() -> ikigai_core::AsyncFnEndpoint {
                     .class("http://www.w3.org/2001/XMLSchema#unsignedLong")
                     .optional(),
             )
-            .open_arguments("select.{role} chooses an IRI for a workspace selection role")
+            .open_arguments(SELECT_ARGUMENTS)
             .output(crate::model::MEDIA_TYPE),
     )
+}
+
+/// What an open argument set says its other names are where a request's selection is read
+/// (ledger #5335): a workspace's roles are its own, so no contract can list them.
+pub(crate) const SELECT_ARGUMENTS: &str =
+    "select.{role} chooses an IRI for a workspace selection role";
+
+/// `maximize`, the pane a workspace screen shows alone.
+pub(crate) fn maximize_arg() -> ikigai_core::ArgSpec {
+    ikigai_core::ArgSpec::new("maximize")
+        .summary("the pane key to maximize")
+        .class("http://www.w3.org/2001/XMLSchema#string")
+        .optional()
 }
 
 /// What can be opened in a new pane now (ledger #3953): the host's `{iri}:addable` list, read
@@ -2139,16 +2147,16 @@ pub fn fold(inv: &ikigai_core::Invocation<'_>, screen: &str) -> Result<String, E
     };
     let ((iri, mut chosen, mut maximize), at) = parsed?;
     let mut changed = false;
-    for name in inv.request.args.keys() {
+    for name in crate::args::names(inv) {
         if name == "maximize" {
-            let value = inv.inline_str(name)?;
+            let value = crate::args::inline_str(inv, name)?;
             if !value.is_empty() && !is_key(value) {
                 return Err(refuse(format!("`{value}` is not a pane key to maximize")));
             }
             changed = true;
             maximize = (!value.is_empty()).then(|| value.to_string());
         } else if let Some(role) = name.strip_prefix("select.") {
-            let value = inv.inline_str(name)?;
+            let value = crate::args::inline_str(inv, name)?;
             changed = true;
             if value.is_empty() {
                 chosen.remove(role);

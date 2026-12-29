@@ -455,14 +455,13 @@ pub(crate) fn compiler_endpoint() -> AsyncFnEndpoint {
         "ui-sexpr-compile",
         |inv: &Invocation<'_>| -> InvokeFuture<'_> {
             Box::pin(async move {
-                let screen = inv
-                    .optional_str("screen")?
+                let screen = crate::args::optional_str(inv, "screen")?
                     .unwrap_or("s-expression")
                     .to_string();
                 compiled(
                     inv,
                     &screen,
-                    inv.inline_arg("content")?,
+                    crate::args::inline_arg(inv, "content")?,
                     &screen::open_arg(inv)?,
                 )
                 .await
@@ -486,9 +485,11 @@ pub(crate) fn program_endpoint() -> AsyncFnEndpoint {
         "ui-lisp-compile",
         |inv: &Invocation<'_>| -> InvokeFuture<'_> {
             Box::pin(async move {
-                let screen = inv.optional_str("screen")?.unwrap_or("program").to_string();
+                let screen = crate::args::optional_str(inv, "screen")?
+                    .unwrap_or("program")
+                    .to_string();
                 let open = screen::open_arg(inv)?;
-                let program = inv.inline_arg("content")?;
+                let program = crate::args::inline_arg(inv, "content")?;
                 if program.len() > MAX_SOURCE_BYTES {
                     return Err(at(
                         &screen,

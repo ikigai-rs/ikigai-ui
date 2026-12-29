@@ -918,8 +918,7 @@ fn built(
 }
 
 pub(crate) fn open_arg(inv: &Invocation<'_>) -> Result<Vec<String>, Error> {
-    Ok(inv
-        .optional_str("open")?
+    Ok(crate::args::optional_str(inv, "open")?
         .unwrap_or_default()
         .split_whitespace()
         .map(str::to_string)
@@ -929,8 +928,10 @@ pub(crate) fn open_arg(inv: &Invocation<'_>) -> Result<Vec<String>, Error> {
 /// The compiler's screen name and parsed outline.
 #[inline(never)]
 fn compiler_input(inv: &Invocation<'_>) -> Result<(String, Outline), Error> {
-    let screen = inv.optional_str("screen")?.unwrap_or("outline").to_string();
-    let outline = parse(&screen, inv.inline_arg("content")?)?;
+    let screen = crate::args::optional_str(inv, "screen")?
+        .unwrap_or("outline")
+        .to_string();
+    let outline = parse(&screen, crate::args::inline_arg(inv, "content")?)?;
     Ok((screen, outline))
 }
 
@@ -1062,7 +1063,7 @@ pub(crate) fn exists_answer(yes: bool) -> Representation {
 /// the source's media type names, in the face asked for. A ui-config's host screen
 /// ([`crate::config`]) answers this where the active config does not replace it.
 pub(crate) async fn from_source(inv: &Invocation<'_>) -> Result<Representation, Error> {
-    let open = inv.optional_str("open")?;
+    let open = crate::args::optional_str(inv, "open")?;
     let source = inv.issue(source_request(inv)?).await?;
     let source_expiry = source.expiry;
     let compiled = inv.issue(compile_request(inv, source, open)).await?;
