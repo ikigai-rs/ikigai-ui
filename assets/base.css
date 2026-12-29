@@ -83,8 +83,9 @@ main > .ui-group:not(:has(> :not(.ui-group))) > .ui-group:has(img, figure) { gri
 
 .ui-form { margin: 0 0 1rem; }
 .ui-form > h3 { margin-bottom: 0.75rem; }
-.ui-field { display: grid; gap: 0.25rem; margin: 0 0 1rem; max-width: 28rem; }
+.ui-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; margin: 0 0 1rem; max-width: 28rem; }
 .ui-field > label { font-weight: 600; }
+.ui-field > input, .ui-field > select, .ui-field > textarea { min-width: 0; }
 .ui-hint { color: var(--muted); font-size: 0.875rem; margin: 0; }
 .ui-hint:empty, .ui-field > .ui-note:empty { display: none; }
 .ui-field > .ui-note { margin: 0; font-size: 0.875rem; font-weight: 600; }

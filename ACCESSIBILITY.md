@@ -421,11 +421,6 @@ A host that declares its pages (`ikigai_ui::navigation`) and turns it on for a p
 - **The settings** `density`, `text-scale`, `spacing` and `target-size` apply as they do to every
   screen: no face reads them yet (see "Settings for needs that are values"); the navigation's
   lengths are in rem and em, so a browser's text size moves them.
-- **Known limitation: the contact page at 320 px and 200% text scrolls sideways** in every
-  form. That is the contact form's own older defect: it is the same with the hand-written
-  header and the navigation itself does not overflow there (`axe/navigation.spec.mjs` checks
-  the navigation's own width in that case too). The spec holds that case to the same page
-  without the navigation (153 px both, CI run 52228403164).
 - **The support page never scrolls sideways** (ledger #5396). Each of its three tables is in its
   own box that scrolls sideways when the table is wider than the window: `<div
   class="ui-table-scroll" role="region" tabindex="0" aria-label>` named by the table's
@@ -452,8 +447,7 @@ A host that declares its pages (`ikigai_ui::navigation`) and turns it on for a p
 | One landmark named "Pages", each group a named list, `aria-current="page"` in every form | Pass | `tests/navigation.rs` (`the_current_page_says_so_in_every_form_in_one_landmark_named_pages`), `demo/tests/configs.rs` (`the_navigation_follows_the_active_config_and_switching_off_keeps_the_header`) |
 | An entry the viewer may not use is absent, in the data and every form | Pass | `tests/navigation.rs` (`an_entry_the_viewer_may_not_use_is_absent_from_the_data_and_every_form`) |
 | axe on each form, light, dark and more contrast | Pass | `axe/check.mjs` over `/navigation-{bar,board,rail,place}.html` in the axe site (the `axe` job), and `axe/navigation.spec.mjs` (`{form}: axe finds nothing, light and dark, at 320 and 1280`) over three live demo doors in the `screenshots` job; Playwright 1.64.0, axe-core 4.13.0, Chromium |
-| No sideways scroll at 320, 768, 1024, 1152 and 1280 px, 100% and 200% text: the lenses and support pages everywhere, the contact page but at 320 px and 200% | Pass | `axe/navigation.spec.mjs` (`{form}: no sideways scroll at 320, 768, 1024, 1152, 1280 px, text 100% and 200%`), the `screenshots` job |
-| The contact page at 320 px and 200% text | Fail | Known limitation, above: the contact form's own older defect, not the navigation's; 153 px with and without the navigation (CI run 52228403164) |
+| No sideways scroll at 320, 768, 1024, 1152 and 1280 px, 100% and 200% text: the lenses, support and contact pages everywhere | Pass | `axe/navigation.spec.mjs` (`{form}: no sideways scroll at 320, 768, 1024, 1152, 1280 px, text 100% and 200%`), the `screenshots` job |
 | The support page's table boxes: keyboard (Tab reaches each box, focus is visible, the arrow keys scroll it) | Pass | `axe/navigation.spec.mjs` (`rail: each support table's box is named, reached by Tab, shows focus and scrolls with the arrow keys`, at 320 px), the `screenshots` job |
 | The support page's table boxes: name (each a `region` named by its table's caption) | Pass | `tests/target.rs` (`every_support_table_scrolls_in_its_own_named_box`: every table in a box, `role="region"`, `tabindex="0"`, `aria-label` the words of its own table's caption); `axe/navigation.spec.mjs` (the same test, by accessible name) |
 | The support page's table boxes: axe | Pass | `axe/navigation.spec.mjs` (`rail: with the column shown, the background fills the window and axe finds nothing in the support page`: the whole page at 320, 1152 and 1280 px, light and dark, including `scrollable-region-focusable`), the `screenshots` job; Playwright 1.64.0, axe-core 4.13.0, Chromium |
