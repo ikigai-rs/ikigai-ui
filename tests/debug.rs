@@ -508,7 +508,7 @@ fn a_live_page_past_the_bound_is_refused_in_words_not_rendered_node_by_node() {
                 assert_eq!(
                     e.to_string(),
                     format!(
-                        "retry later: {bound} pages of a live screen are rendering on this face \
+                        "retry later: {bound} pages are rendering on this face \
                          now, the most it renders at once; try again when one has finished"
                     )
                 );
