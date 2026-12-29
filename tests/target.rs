@@ -10,6 +10,8 @@ fn target_resources_exist() {
         "urn:iki:ui:support",
         "urn:iki:ui:face:target:html:screen:gallery",
         "urn:iki:ui:face:target:gpui:screen:gallery",
+        "urn:iki:ui:target:name:emacs",
+        "urn:iki:ui:face:target:emacs:screen:gallery",
     ] {
         common::source(&kernel, iri).unwrap_or_else(|e| panic!("{iri}: {e}"));
     }
@@ -807,4 +809,340 @@ fn option_and_generated_forms_follow_each_target_contract() {
     assert!(form.children.iter().any(|child| child.kind == "choice"));
     assert_eq!(html.apply(&form).unwrap(), form);
     assert_eq!(gpui.apply(&form).unwrap().kind, "text");
+}
+
+// The emacs target (ledger #5396): a renderer outside this repository, held to this descriptor.
+
+/// The kinds the Emacs text face draws (ikigai-emacs PR 10's `ikigai-ui-drawers`).
+const EMACS_DRAWS: [&str; 10] = [
+    "group", "heading", "text", "link", "table", "form", "field", "choice", "option", "button",
+];
+
+#[test]
+fn the_emacs_face_hands_its_renderer_only_the_kinds_it_draws() {
+    let kernel = common::host(None);
+    let emacs = descriptor(&kernel, "emacs");
+    let mut renders = emacs.renders.clone();
+    renders.sort();
+    let mut draws = EMACS_DRAWS.map(String::from).to_vec();
+    draws.sort();
+    assert_eq!(renders, draws);
+    assert_eq!(
+        emacs.renderer.as_deref(),
+        Some("https://github.com/ikigai-rs/ikigai-emacs")
+    );
+    assert!(emacs.elements.is_empty() && emacs.hints.is_empty());
+    for screen in ["gallery", "elements"] {
+        let face = model_at(&kernel, &face("emacs", screen));
+        let mut walk = vec![&face];
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(node) = walk.pop() {
+            assert!(
+                emacs.renders.contains(&node.kind),
+                "{screen}: {} reaches the Emacs face",
+                node.kind
+            );
+            assert!(node.hint.is_empty() && node.replacement.is_none());
+            seen.insert(node.kind.clone());
+            walk.extend(&node.children);
+        }
+        assert!(seen.contains("group") && seen.contains("text"), "{seen:?}");
+    }
+    // A list and a nav keep their items, drawn as a group of them.
+    let nav: Node = serde_json::from_str(model::kind("nav").unwrap().example).unwrap();
+    let drawn = emacs.apply(&nav).unwrap();
+    assert_eq!(drawn.kind, "group");
+    assert_eq!(drawn.children.len(), nav.children.len());
+    assert_eq!(drawn.properties["label"], nav.properties["label"]);
+}
+
+#[test]
+fn losses_say_what_a_screen_loses_on_a_face() {
+    let kernel = common::host(None);
+    let gallery = model_at(&kernel, ikigai_ui::GALLERY);
+    // html draws every kind and declares no loss.
+    assert_eq!(descriptor(&kernel, "html").losses(&gallery), vec![]);
+    let emacs = descriptor(&kernel, "emacs");
+    let losses = emacs.losses(&gallery);
+    let said = |kind: &str, property: Option<&str>| {
+        losses
+            .iter()
+            .find(|l| l.kind == kind && l.property.as_deref() == property)
+            .map(|l| l.what.as_str())
+            .unwrap_or_else(|| panic!("{kind} {property:?} not in {losses:#?}"))
+    };
+    assert_eq!(
+        said("heading", Some("level")),
+        emacs.loses["heading"]["level"]
+    );
+    assert_eq!(said("nav", None), "Drawn as a group.");
+    assert_eq!(said("list", None), "Drawn as a group.");
+    assert_eq!(said("image", None), "Drawn as its fallback text.");
+    assert_eq!(said("visual", None), "Drawn as its fallback text.");
+    assert_eq!(said("status", None), "Drawn as its fallback text.");
+    // Each once, and nothing for what it draws whole.
+    let mut unique = losses.clone();
+    unique.dedup();
+    assert_eq!(unique, losses);
+    assert!(losses.iter().all(|l| l.kind != "text" && l.kind != "link"));
+    // Only the properties a node holds: a field with no error loses no error.
+    let field: Node = serde_json::from_str(
+        r#"{"kind":"field","properties":{"label":"Name","name":"name","description":"Who is writing."}}"#,
+    )
+    .unwrap();
+    let field_losses = emacs.losses(&field);
+    assert_eq!(field_losses.len(), 1, "{field_losses:?}");
+    assert_eq!(field_losses[0].property.as_deref(), Some("description"));
+    // The descriptor says the same in the support matrix, JSON and page.
+    let matrix: serde_json::Value =
+        serde_json::from_slice(&common::source(&kernel, target::SUPPORT).unwrap().bytes).unwrap();
+    assert_eq!(
+        matrix["emacs"]["loses"],
+        serde_json::to_value(&emacs.loses).unwrap()
+    );
+    assert_eq!(
+        matrix["emacs"]["renderer"],
+        "https://github.com/ikigai-rs/ikigai-emacs"
+    );
+    assert_eq!(matrix["html"]["loses"], serde_json::json!({}));
+    assert!(matrix["html"].get("renderer").is_none());
+    let page = common::issue(
+        &kernel,
+        Verb::Source,
+        target::SUPPORT,
+        &[("as", b"text/html")],
+    )
+    .unwrap();
+    let page = String::from_utf8(page.bytes).unwrap();
+    assert!(page.contains("<th scope=\"col\">emacs</th><th scope=\"col\">emacs accessibility</th>"));
+    assert!(page.contains("<h2>What a face loses</h2>"));
+    assert!(page.contains("<li>heading level: Not said: a heading is a line in bold, which speech does not announce.</li>"));
+    assert!(page.contains("<p>emacs: Outside this repository, at https://github.com/ikigai-rs/ikigai-emacs: an experiment, not released, and not yet tested against this descriptor.</p>"));
+    assert!(page.contains("<p>html: In this repository.</p>"));
+}
+
+#[test]
+fn loses_and_renderer_are_checked() {
+    let kernel = common::host(None);
+    let good = descriptor(&kernel, "emacs");
+    let refused = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut json = serde_json::to_value(&good).unwrap();
+        edit(&mut json);
+        Descriptor::parse(&serde_json::to_vec(&json).unwrap(), "emacs").unwrap_err()
+    };
+    for (edit, says) in [
+        (
+            Box::new(|j: &mut serde_json::Value| {
+                j["loses"]["nav"] = serde_json::json!({"label": "x"})
+            }) as Box<dyn Fn(&mut serde_json::Value)>,
+            "loses names nav, which it does not render",
+        ),
+        (
+            Box::new(|j: &mut serde_json::Value| j["loses"]["heading"]["href"] = "x".into()),
+            "loses names heading's href",
+        ),
+        (
+            Box::new(|j: &mut serde_json::Value| j["loses"]["heading"]["content"] = "x".into()),
+            "loses names heading's content",
+        ),
+        (
+            Box::new(|j: &mut serde_json::Value| j["loses"]["heading"]["level"] = " ".into()),
+            "without saying what",
+        ),
+        (
+            Box::new(|j: &mut serde_json::Value| j["renderer"] = "http://example.org".into()),
+            "renderer is the https URL",
+        ),
+        (
+            Box::new(|j: &mut serde_json::Value| {
+                j.as_object_mut().unwrap().remove("status");
+            }),
+            "says its status",
+        ),
+        (
+            Box::new(|j: &mut serde_json::Value| {
+                j.as_object_mut().unwrap().remove("renderer");
+            }),
+            "status is said only of a renderer outside",
+        ),
+    ] {
+        let Error::InvalidArgument { detail, .. } = refused(&*edit) else {
+            panic!("not an invalid argument");
+        };
+        assert!(detail.contains(says), "{detail}");
+    }
+    // Both fields are optional: html and gpui name neither.
+    let html = descriptor(&kernel, "html");
+    assert!(html.renderer.is_none() && html.loses.is_empty());
+}
+
+// Second round (ledger #5396): the page says what is so today, from the descriptor's data.
+
+#[test]
+fn the_emacs_renderer_is_said_to_be_an_experiment_not_tested() {
+    let kernel = common::host(None);
+    let emacs = descriptor(&kernel, "emacs");
+    assert_eq!(emacs.status, Some(target::RendererStatus::Experiment));
+    let matrix: serde_json::Value =
+        serde_json::from_slice(&common::source(&kernel, target::SUPPORT).unwrap().bytes).unwrap();
+    assert_eq!(matrix["emacs"]["status"], "experiment");
+    assert!(matrix["html"].get("status").is_none());
+    let page = common::issue(
+        &kernel,
+        Verb::Source,
+        target::SUPPORT,
+        &[("as", b"text/html")],
+    )
+    .unwrap();
+    let page = String::from_utf8(page.bytes).unwrap();
+    assert!(
+        !page.contains("its tests hold its drawers"),
+        "the page claims tests the renderer does not have yet"
+    );
+    assert!(
+        page.contains("an experiment, not released, and not yet tested against this descriptor")
+    );
+    // Released is one line of data, and then the page says so.
+    let mut json = serde_json::to_value(&emacs).unwrap();
+    json["status"] = "released".into();
+    let released = Descriptor::parse(&serde_json::to_vec(&json).unwrap(), "emacs").unwrap();
+    assert_eq!(released.status, Some(target::RendererStatus::Released));
+    assert_eq!(
+        target::RendererStatus::Released.words(),
+        "released, and its tests hold its drawers to this descriptor"
+    );
+    // Only the two words.
+    json["status"] = "tested".into();
+    assert!(Descriptor::parse(&serde_json::to_vec(&json).unwrap(), "emacs").is_err());
+}
+
+/// Each property of each kind the Emacs text face draws that `ikigai-ui.el` reads (ikigai-emacs
+/// PR 10, head 4fad672, by drawer and `ikigai-ui--submit`).
+const EMACS_READS: [(&str, &[&str]); 10] = [
+    ("group", &["label"]),
+    ("heading", &["content"]),
+    ("text", &["content"]),
+    ("link", &["label", "href"]),
+    ("table", &["caption"]),
+    ("form", &["label", "description"]),
+    (
+        "field",
+        &["label", "name", "value", "required", "description"],
+    ),
+    (
+        "choice",
+        &["label", "name", "value", "required", "description"],
+    ),
+    ("option", &["label", "value"]),
+    ("button", &["label"]),
+];
+
+/// Properties it does not read on purpose, so not a loss (`docs/design/emacs-target.md`): the
+/// host says where a form goes, through `ikigai-ui-draw`'s `:submit`.
+const EMACS_NOT_A_LOSS: [(&str, &str); 4] = [
+    ("form", "action"),
+    ("form", "method"),
+    ("form", "resource"),
+    ("form", "verb"),
+];
+
+#[test]
+fn every_property_the_emacs_face_does_not_read_is_a_loss_or_said_why_not() {
+    let kernel = common::host(None);
+    let emacs = descriptor(&kernel, "emacs");
+    assert_eq!(
+        EMACS_READS.map(|(k, _)| k),
+        EMACS_DRAWS,
+        "one row per drawn kind"
+    );
+    for (kind, reads) in EMACS_READS {
+        let named = model::kind(kind).unwrap();
+        let properties = std::iter::once(named.fallback)
+            .chain(named.required.iter().map(|(p, _)| *p))
+            .chain(named.optional.iter().map(|(p, _)| *p));
+        for property in properties {
+            let lost = emacs
+                .loses
+                .get(kind)
+                .is_some_and(|l| l.contains_key(property));
+            let on_purpose = EMACS_NOT_A_LOSS.contains(&(kind, property));
+            assert!(
+                !(lost && on_purpose),
+                "{kind}'s {property} is both a loss and not one"
+            );
+            assert!(
+                reads.contains(&property) || lost || on_purpose,
+                "{kind}'s {property} is not read by ikigai-ui.el, and is neither in loses nor said why not"
+            );
+        }
+    }
+    // The button's name and value: the form's values hold only its fields.
+    assert!(emacs.loses["button"].contains_key("name"));
+    assert!(emacs.loses["button"].contains_key("value"));
+    // The gallery's save button (`op=save`) says it on that screen.
+    let gallery = model_at(&kernel, ikigai_ui::GALLERY);
+    let losses = emacs.losses(&gallery);
+    for property in ["name", "value"] {
+        assert!(
+            losses
+                .iter()
+                .any(|l| l.kind == "button" && l.property.as_deref() == Some(property)),
+            "{property}: {losses:#?}"
+        );
+    }
+    // The design note says why each one is not a loss.
+    let note = include_str!("../docs/design/emacs-target.md");
+    for (kind, property) in EMACS_NOT_A_LOSS {
+        assert!(
+            note.contains(&format!("`{kind}`'s `{property}`")),
+            "{kind}'s {property} is not explained in the design note"
+        );
+    }
+}
+
+/// Every table on the support page is in its own sideways-scrolling box (ledger #5396): a
+/// region, in the Tab order, named by that table's caption, so the page never scrolls sideways
+/// and a keyboard can scroll the table. Fails if a table is added outside such a box.
+#[test]
+fn every_support_table_scrolls_in_its_own_named_box() {
+    let kernel = common::host(None);
+    let page = common::issue(
+        &kernel,
+        Verb::Source,
+        target::SUPPORT,
+        &[("as", b"text/html")],
+    )
+    .unwrap();
+    let page = String::from_utf8(page.bytes).unwrap();
+    let tables = page.matches("<table").count();
+    assert_eq!(tables, 3, "the support page's three tables");
+    for (at, _) in page.match_indices("<table") {
+        let before = &page[..at];
+        let open = before
+            .rfind("<div class=\"ui-table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"")
+            .unwrap_or_else(|| panic!("a table at {at} is not in a scroll box"));
+        let tag = &page[open..at];
+        assert!(
+            tag.ends_with("\">"),
+            "the box opens right before its table: {tag}"
+        );
+        let label = tag
+            .split("aria-label=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap();
+        assert!(
+            page[at..].starts_with(&format!("<table><caption>{label}</caption>")),
+            "the box is named by its own table's caption ({label})"
+        );
+        let close = at + page[at..].find("</table>").unwrap();
+        assert!(
+            page[close..].starts_with("</table></div>"),
+            "the box closes right after its table"
+        );
+    }
+    let css =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/base.css")).unwrap();
+    assert!(css.contains(".ui-table-scroll { max-width: 100%; overflow-x: auto;"));
+    assert!(css.contains(".ui-table-scroll:focus-visible {"));
 }

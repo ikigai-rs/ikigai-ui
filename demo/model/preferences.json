@@ -1,0 +1,241 @@
+{
+  "kind": "form",
+  "properties": {
+    "action": "/preference",
+    "description": "Each setting you state holds on every screen: neither this host nor a request overrides it. Generated from a model, not written by hand: a resource's contract, or an OpenAPI document (one projection of it); a SHACL shape or a JSON Schema would serve the same way.",
+    "label": "Your preferences",
+    "method": "post",
+    "resource": "urn:iki:ui:preference:person:urn:person:demo",
+    "verb": "sink"
+  },
+  "children": [
+    {
+      "kind": "choice",
+      "properties": {
+        "label": "Motion",
+        "name": "motion",
+        "required": false
+      },
+      "children": [
+        {
+          "kind": "option",
+          "properties": {
+            "label": "No preference",
+            "value": ""
+          }
+        },
+        {
+          "kind": "option",
+          "properties": {
+            "label": "auto",
+            "value": "auto"
+          }
+        },
+        {
+          "kind": "option",
+          "properties": {
+            "label": "reduce",
+            "value": "reduce"
+          }
+        },
+        {
+          "kind": "option",
+          "properties": {
+            "label": "full",
+            "value": "full"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "choice",
+      "properties": {
+        "label": "Text scale (percent)",
+        "name": "text-scale",
+        "required": false
+      },
+      "children": [
+        {
+          "kind": "option",
+          "properties": {
+            "label": "No preference",
+            "value": ""
+          }
+        },
+        {
+          "kind": "option",
+          "properties": {
+            "label": "100",
+            "value": "100"
+          }
+        },
+        {
+          "kind": "option",
+          "properties": {
+            "label": "125",
+            "value": "125"
+          }
+        },
+        {
+          "kind": "option",
+          "properties": {
+            "label": "150",
+            "value": "150"
+          }
+        },
+        {
+          "kind": "option",
+          "properties": {
+            "label": "200",
+            "value": "200"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "choice",
+      "properties": {
+        "label": "Spacing",
+        "name": "spacing",
+        "required": false
+      },
+      "children": [
+        {
+          "kind": "option",
+          "properties": {
+            "label": "No preference",
+            "value": ""
+          }
+        },
+        {
+          "kind": "option",
+          "properties": {
+            "label": "normal",
+            "value": "normal"
+          }
+        },
+        {
+          "kind": "option",
+          "properties": {
+            "label": "wide",
+            "value": "wide"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "choice",
+      "properties": {
+        "label": "Target size",
+        "name": "target-size",
+        "required": false
+      },
+      "children": [
+        {
+          "kind": "option",
+          "properties": {
+            "label": "No preference",
+            "value": ""
+          }
+        },
+        {
+          "kind": "option",
+          "properties": {
+            "label": "standard",
+            "value": "standard"
+          }
+        },
+        {
+          "kind": "option",
+          "properties": {
+            "label": "large",
+            "value": "large"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "choice",
+      "properties": {
+        "label": "Theme",
+        "name": "theme",
+        "required": false
+      },
+      "children": [
+        {
+          "kind": "option",
+          "properties": {
+            "label": "No preference",
+            "value": ""
+          }
+        },
+        {
+          "kind": "option",
+          "properties": {
+            "label": "auto",
+            "value": "auto"
+          }
+        },
+        {
+          "kind": "option",
+          "properties": {
+            "label": "light",
+            "value": "light"
+          }
+        },
+        {
+          "kind": "option",
+          "properties": {
+            "label": "dark",
+            "value": "dark"
+          }
+        },
+        {
+          "kind": "option",
+          "properties": {
+            "label": "high-contrast",
+            "value": "high-contrast"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "choice",
+      "properties": {
+        "description": "A profile sets several settings at once; a single preference beats it.",
+        "label": "Profile",
+        "name": "profile",
+        "required": false
+      },
+      "children": [
+        {
+          "kind": "option",
+          "properties": {
+            "label": "No preference",
+            "value": ""
+          }
+        },
+        {
+          "kind": "option",
+          "properties": {
+            "label": "calm",
+            "value": "calm"
+          }
+        },
+        {
+          "kind": "option",
+          "properties": {
+            "label": "low-vision",
+            "value": "low-vision"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "button",
+      "properties": {
+        "label": "Save preferences"
+      }
+    }
+  ]
+}

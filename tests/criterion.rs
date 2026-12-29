@@ -1545,11 +1545,14 @@ fn the_support_matrix_counts_verified_see_and_untested_hear_checks() {
         let html = &support["html"]["a11y"]["heading"];
         assert_eq!(html["see_verified"], html["see"].as_u64().unwrap() - 1);
     }
+    // The emacs face's renderer is outside this repository, and no criterion is written for it
+    // yet (ledger #5396): its column says so, never a tally borrowed from another face.
+    assert_eq!(support["emacs"]["a11y"], serde_json::json!({}));
     for (row, cells) in [
-        // The targets in name order: gpui, then html.
-        ("heading", "<td>Renders</td><td>SEE: 1 of 7 verified by a test, 2 blocked by the toolkit; HEAR: 1 untested</td><td>Renders</td><td>SEE: 4 of 5 verified by a test; HEAR: 3 untested</td>"),
-        ("urn:iki:ui:element:name:meter", "<td>Native</td><td>SEE: 1 of 7 verified by a test, 2 blocked by the toolkit; HEAR: 1 untested</td><td>Native</td><td>SEE: 5 of 6 verified by a test; HEAR: 2 untested</td>"),
-        ("urn:iki:ui:element:name:rating", "<td>Expanded from its definition</td><td>No criteria</td><td>Expanded from its definition</td><td>No criteria</td>"),
+        // The targets in name order: emacs (no criteria yet), gpui, then html.
+        ("heading", "<td>Renders</td><td>No criteria</td><td>Renders</td><td>SEE: 1 of 7 verified by a test, 2 blocked by the toolkit; HEAR: 1 untested</td><td>Renders</td><td>SEE: 4 of 5 verified by a test; HEAR: 3 untested</td>"),
+        ("urn:iki:ui:element:name:meter", "<td>Expanded from its definition</td><td>No criteria</td><td>Native</td><td>SEE: 1 of 7 verified by a test, 2 blocked by the toolkit; HEAR: 1 untested</td><td>Native</td><td>SEE: 5 of 6 verified by a test; HEAR: 2 untested</td>"),
+        ("urn:iki:ui:element:name:rating", "<td>Expanded from its definition</td><td>No criteria</td><td>Expanded from its definition</td><td>No criteria</td><td>Expanded from its definition</td><td>No criteria</td>"),
     ] {
         let row = format!("<tr><th scope=\"row\">{row}</th>");
         assert!(page.contains(&format!("{row}{cells}")), "{row}{cells} in\n{page}");
