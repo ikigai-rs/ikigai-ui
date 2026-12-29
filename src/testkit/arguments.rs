@@ -6,6 +6,11 @@
 //! thread meanwhile, each with the verb and target of the request that read it; [`uncovered`]
 //! asks the kernel for each target's contract ([`Kernel::describe`]) and names every read it
 //! does not cover. Only what the closure exercises is seen, and only on this thread.
+//!
+//! An open argument set covers every name, so it hides an undeclared FIXED name from this
+//! check: an endpoint whose set is open may read `page` without declaring it, and
+//! [`uncovered`] does not say so. Its own test must name each fixed name it reads
+//! (`tests/declared_arguments.rs` does, for every open set in the crate).
 
 use ikigai_core::{Arguments, Kernel, Verb};
 
@@ -13,8 +18,11 @@ pub use crate::args::recording::{record, Read};
 
 /// Every read in `reads` that the contract of the resource that made it does not cover, in
 /// words. A name is covered when the action for the read's verb declares it, when that
-/// action's argument set is open, or when core owns it (`as` on every verb; `content` on a
-/// Sink or a Delete). A read of every name the request carries is covered only by an open set.
+/// action's argument set is open (which hides an undeclared fixed name, see above), or when it
+/// is `as`, which core owns on every verb. The design exempts only a BLANK `content` on a Sink
+/// or a Delete; a read here is recorded by name, not value, and an endpoint that reads
+/// `content` reads a value, so no `content` is exempt: its contract declares it. A read of every
+/// name the request carries is covered only by an open set.
 /// A verb the contract declares no action for is not checked, as the kernel's rule would not
 /// check it; an `Exists` is held to `Source`'s action, as the kernel's floor holds it.
 pub fn uncovered(kernel: &Kernel, reads: &[Read]) -> Vec<String> {
@@ -52,9 +60,7 @@ pub fn uncovered(kernel: &Kernel, reads: &[Read]) -> Vec<String> {
                 read.target
             )),
             Some(name) => {
-                let core =
-                    name == "as" || name == "content" && matches!(verb, Verb::Sink | Verb::Delete);
-                if !core && !action.inputs.iter().any(|i| &i.name == name) {
+                if name != "as" && !action.inputs.iter().any(|i| &i.name == name) {
                     out.push(format!(
                         "{id} ({}): reads `{name}` on {verb:?}, which its contract does not \
                          declare",

@@ -454,6 +454,22 @@ pub(crate) fn target_arg() -> ikigai_core::ArgSpec {
         .optional()
 }
 
+/// `page`, the board renderer's column page, as its form sends it (1 to [`MAX_BOUND`]).
+pub(crate) fn page_arg() -> ikigai_core::ArgSpec {
+    ikigai_core::ArgSpec::new("page")
+        .summary("on a board lens, the column page, an integer from 1 to 1000")
+        .class("http://www.w3.org/2001/XMLSchema#integer")
+        .optional()
+}
+
+/// `emits`, the selection role a workspace pane's lensed view emits ([`EMITS`]).
+pub(crate) fn emits_arg() -> ikigai_core::ArgSpec {
+    ikigai_core::ArgSpec::new(EMITS)
+        .summary("on a lensed view, the workspace selection role its result links emit ([a-z0-9-])")
+        .class("http://www.w3.org/2001/XMLSchema#string")
+        .optional()
+}
+
 fn variable_name(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
@@ -2899,6 +2915,7 @@ pub(crate) fn result_endpoint() -> AsyncFnEndpoint {
     })
     .with_description(
         Description::new("ui-lens-result").input(ikigai_core::ArgSpec::new("lens").summary("the lens's name").class("http://www.w3.org/2001/XMLSchema#string").binding().example("graph")).input(ikigai_core::ArgSpec::new("iri").summary("the resource").class(XSD_ANY_URI).binding().example(crate::scene::EXAMPLE_GRAPH))
+            .input(page_arg())
             .open_arguments(FACET_ARGUMENTS)
             .title("A lens's result for a resource")
             .summary("The lens's read-only query run for the resource, bound as a term to its focus variable, under the caller's capability. A SELECT or ASK answers with SPARQL results JSON; a CONSTRUCT with its result graph as JSON-LD (application/ld+json), the face the graph renderer's scene reads.")
@@ -3258,6 +3275,10 @@ pub(crate) fn view_endpoint() -> AsyncFnEndpoint {
     })
     .with_description(
         Description::new("ui-view-lens").input(ikigai_core::ArgSpec::new("lens").summary("the lens's name").class("http://www.w3.org/2001/XMLSchema#string").binding().example("graph")).input(ikigai_core::ArgSpec::new("iri").summary("the resource").class(XSD_ANY_URI).binding().example(crate::scene::EXAMPLE_GRAPH))
+            .input(page_arg())
+            .input(emits_arg())
+            .input(selected_arg())
+            .input(target_arg())
             .input(dropped_arg())
             .open_arguments(FACET_ARGUMENTS)
             .title("A resource through a lens")

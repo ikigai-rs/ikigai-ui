@@ -99,8 +99,52 @@ pub(crate) mod recording {
 
 #[cfg(test)]
 mod tests {
+    /// What a direct read looks like once every whitespace character is removed, so a call
+    /// split over lines (`inv\n    .request\n    .args`) reads as one: the request's arguments
+    /// through any receiver (`inv.request.args`, `invocation.request.args`,
+    /// `let args = &inv.request.args`), the invocation's readers as a method on any receiver
+    /// (`inv.optional_str(`, `invocation.optional_str(`) or by path
+    /// (`Invocation::optional_str(inv, …)`).
+    const DIRECT: [&str; 9] = [
+        ".request.args",
+        ".inline_arg(",
+        ".inline_str(",
+        ".optional_arg(",
+        ".optional_str(",
+        "Invocation::inline_arg(",
+        "Invocation::inline_str(",
+        "Invocation::optional_arg(",
+        "Invocation::optional_str(",
+    ];
+
+    /// The marker before a read that refuses every name it does not take, so the contract
+    /// stays closed: it reads no name to use it. Whitespace removed, as the text it is sought in.
+    const REFUSES_THE_REST: &str = "args:refusestherest";
+
+    /// Every direct read in `text`, each with a little of the text after it.
+    fn direct_reads(text: &str) -> Vec<String> {
+        let stripped: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        let mut found = Vec::new();
+        for pattern in DIRECT {
+            for (at, _) in stripped.match_indices(pattern) {
+                let mut from = at.saturating_sub(120);
+                while !stripped.is_char_boundary(from) {
+                    from -= 1;
+                }
+                let mut to = (at + 50).min(stripped.len());
+                while !stripped.is_char_boundary(to) {
+                    to += 1;
+                }
+                if !stripped[from..at].contains(REFUSES_THE_REST) {
+                    found.push(format!("…{}", &stripped[at..to]));
+                }
+            }
+        }
+        found
+    }
+
     /// Every argument read in this crate goes through this module, so a test can see it. A read
-    /// written another way is named here with its file and line.
+    /// written another way is named here with its file.
     #[test]
     fn every_argument_read_goes_through_this_module() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -120,32 +164,8 @@ mod tests {
                     continue;
                 }
                 let text = std::fs::read_to_string(&path).unwrap();
-                // Joined, so a call split over lines (`inv\n    .optional_str(`) is seen.
-                let joined: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                for pattern in [
-                    "inv.request.args.",
-                    "inv .request .args",
-                    "inv.inline_",
-                    "inv.optional_",
-                    "inv .inline_",
-                    "inv .optional_",
-                ] {
-                    for (at, _) in joined.match_indices(pattern) {
-                        let mut from = at.saturating_sub(160);
-                        while !joined.is_char_boundary(from) {
-                            from -= 1;
-                        }
-                        let mut to = (at + 60).min(joined.len());
-                        while !joined.is_char_boundary(to) {
-                            to += 1;
-                        }
-                        let context = &joined[from..at];
-                        // A read that refuses every name it does not take, so the contract
-                        // stays closed: it reads no name to use it.
-                        if !context.contains("args: refuses the rest") {
-                            found.push(format!("{}: …{}", path.display(), &joined[at..to]));
-                        }
-                    }
+                for read in direct_reads(&text) {
+                    found.push(format!("{}: {read}", path.display()));
                 }
             }
         }
@@ -154,5 +174,37 @@ mod tests {
             "read through crate::args instead:\n{}",
             found.join("\n")
         );
+    }
+
+    /// The spellings the check must see, main's own old `relation` read (before ledger #5353)
+    /// first, and the reads through this module it must not.
+    #[test]
+    fn the_check_sees_every_spelling_of_a_direct_read() {
+        let old_relation = r#"
+        inv.request
+            .args
+            .get("relation")
+            .map(|_| crate::args::inline_str(inv, "relation"))
+            .transpose()?
+        "#;
+        for text in [
+            old_relation,
+            "let args = &inv.request.args;",
+            "invocation.optional_str(\"as\")?",
+            "Invocation::optional_str(inv, \"as\")?",
+            "Invocation :: inline_arg ( inv, \"content\" )",
+            "inv\n    .inline_str(\"lens\")",
+            "invocation\n .optional_arg(\"x\")",
+        ] {
+            assert!(!direct_reads(text).is_empty(), "not seen: {text}");
+        }
+        for text in [
+            "crate::args::optional_str(inv, \"as\")?",
+            "crate::args::inline_arg(inv, \"content\")?",
+            "crate::args::names(inv)",
+            "// args: refuses the rest.\nfor key in inv.request.args.keys() {",
+        ] {
+            assert!(direct_reads(text).is_empty(), "seen: {text}");
+        }
     }
 }

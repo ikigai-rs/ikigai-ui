@@ -140,6 +140,20 @@ fn the_lens_result_declares_its_facets() {
         ("type", ENUMERATION),
         Needs::Open("facet"),
     );
+    // `page` is a fixed name the open set hid (second round of #5353): the result refuses a
+    // page outside 1..=1000, so the answer shows the read.
+    reads_and_declares(
+        &kernel,
+        &Capability::root(),
+        Verb::Source,
+        &format!(
+            "urn:iki:ui:lens:name:demo-board:focus:{}",
+            ikigai_ui::lens::DEMO_GRAPH
+        ),
+        &[],
+        ("page", "0"),
+        Needs::Fixed,
+    );
 }
 
 #[test]
@@ -161,6 +175,55 @@ fn the_lensed_view_declares_its_facets_and_the_dropped_set() {
         &lensed("urn:iki:ui:view:", "operations", "urn:viewer:drop"),
         &[],
         ("dropped", r#"[{"iri":"urn:x:y"}]"#),
+        Needs::Fixed,
+    );
+    // Fixed names the open set hid (second round of #5353).
+    reads_and_declares(
+        &kernel,
+        &Capability::root(),
+        Verb::Source,
+        &lensed(
+            "urn:iki:ui:view:",
+            "demo-board",
+            ikigai_ui::lens::DEMO_GRAPH,
+        ),
+        &[],
+        ("page", "2"),
+        Needs::Fixed,
+    );
+    reads_and_declares(
+        &kernel,
+        &Capability::root(),
+        Verb::Source,
+        &lensed("urn:iki:ui:view:", "contact-list", EXAMPLE_GRAPH),
+        &[],
+        // Not a selection role ([a-z0-9-]), so refused: the answer shows the read.
+        ("emits", "Not a role"),
+        Needs::Fixed,
+    );
+    // The view marks the selected terms; a value that is not one is refused.
+    reads_and_declares(
+        &kernel,
+        &Capability::root(),
+        Verb::Source,
+        &lensed("urn:iki:ui:view:", "contact-list", EXAMPLE_GRAPH),
+        &[],
+        ("selected", "not a term"),
+        Needs::Fixed,
+    );
+    // A lens with gestures shows the second term in its selection controls.
+    let vocabulary = common::lens_actions::vocabulary(None);
+    reads_and_declares(
+        &vocabulary,
+        &common::lens_actions::writer(),
+        Verb::Source,
+        &lensed(
+            "urn:iki:ui:view:",
+            "vocabulary",
+            common::lens_actions::GRAPH,
+        ),
+        &[],
+        ("target", "urn:other:Term"),
         Needs::Fixed,
     );
 }
@@ -186,30 +249,34 @@ fn the_lensed_screen_declares_the_dropped_set() {
 }
 
 /// The claim named `ui-lens-title` too. It does not reproduce: the title reads the lens and
-/// the resource from its name and no request argument, so no name it is sent changes it.
+/// the resource from its name and no request argument, so no name it is sent changes it. On
+/// a kernel that refuses undeclared arguments the probe is refused before the title runs, so
+/// either answer holds: the same bytes, or `InvalidArgument` naming the probe.
 #[test]
 fn the_lens_title_reads_no_request_argument() {
     let kernel = common::host(None);
     let target = lensed(ikigai_ui::lens::TITLE, "contact-list", EXAMPLE_GRAPH);
-    let plain = answer(&kernel, &Capability::root(), Verb::Source, &target, &[]);
-    assert!(plain.is_ok(), "{plain:?}");
+    let issue = |args: &[(&str, &str)]| {
+        let mut request = Request::new(Verb::Source, Iri::parse(&target).unwrap());
+        for (name, value) in args {
+            request = request.with_arg(*name, ArgRef::Inline(value.as_bytes().to_vec()));
+        }
+        block_on(kernel.issue(request, &Capability::root())).map(|r| r.bytes)
+    };
+    let plain = issue(&[]).expect("the title answers without arguments");
     for probe in [
         ("lens", "contact-graph"),
         ("type", ENUMERATION),
         ("selected", "urn:x:y"),
         ("maximize", "item"),
     ] {
-        assert_eq!(
-            answer(
-                &kernel,
-                &Capability::root(),
-                Verb::Source,
-                &target,
-                &[probe]
-            ),
-            plain,
-            "{probe:?}"
-        );
+        match issue(&[probe]) {
+            Ok(bytes) => assert_eq!(bytes, plain, "{probe:?}"),
+            Err(ikigai_core::Error::InvalidArgument { name, .. }) => {
+                assert_eq!(name, probe.0, "the refusal names the argument")
+            }
+            Err(other) => panic!("{probe:?}: neither the same bytes nor a refusal: {other}"),
+        }
     }
 }
 
@@ -257,6 +324,32 @@ fn the_html_face_declares_what_it_folds_into_a_lensed_screen() {
         // `lens::fold` reads `target` in the same loop as these two, but this lens draws
         // nothing from it, so its answer cannot show the read.
         declares(&kernel, Verb::Source, &target, "target", Needs::Fixed);
+        reads_and_declares(
+            &kernel,
+            &cap,
+            Verb::Source,
+            &target,
+            &lens,
+            // Not a selection role ([a-z0-9-]), so refused: the answer shows the read.
+            ("emits", "Not a role"),
+            Needs::Fixed,
+        );
+    }
+    let board = lensed(
+        "urn:iki:ui:html:screen:",
+        "demo-board",
+        ikigai_ui::lens::DEMO_GRAPH,
+    );
+    for target in [board.clone(), format!("{board}:node:n")] {
+        reads_and_declares(
+            &kernel,
+            &cap,
+            Verb::Source,
+            &target,
+            &[("lens", "demo-board")],
+            ("page", "2"),
+            Needs::Fixed,
+        );
     }
 }
 
@@ -313,6 +406,25 @@ fn the_lens_page_declares_what_it_folds() {
         );
     }
     declares(&kernel, Verb::Source, &target, "target", Needs::Fixed);
+    reads_and_declares(
+        &kernel,
+        &cap,
+        Verb::Source,
+        &target,
+        &[("lens", "contact-list")],
+        // Not a selection role ([a-z0-9-]), so refused: the answer shows the read.
+        ("emits", "Not a role"),
+        Needs::Fixed,
+    );
+    reads_and_declares(
+        &kernel,
+        &cap,
+        Verb::Source,
+        &lensed("urn:demo:page:", "demo-board", ikigai_ui::lens::DEMO_GRAPH),
+        &[("lens", "demo-board")],
+        ("page", "2"),
+        Needs::Fixed,
+    );
 }
 
 #[test]

@@ -1796,6 +1796,8 @@ fn lens_page_endpoint(family: String) -> AsyncFnEndpoint {
         .input(lens::selected_arg())
         .input(lens::target_arg())
         .input(lens::dropped_arg())
+        .input(lens::page_arg())
+        .input(lens::emits_arg())
         .open_arguments(lens::FACET_ARGUMENTS)
         .output(HTML);
     AsyncFnEndpoint::new(id, move |inv: &Invocation<'_>| -> InvokeFuture<'_> {

@@ -974,6 +974,8 @@ pub(crate) fn screen_endpoint(renders: Renders) -> AsyncFnEndpoint {
             .input(crate::lens::selected_arg())
             .input(crate::lens::target_arg())
             .input(crate::lens::dropped_arg())
+            .input(crate::lens::page_arg())
+            .input(crate::lens::emits_arg())
             .input(crate::workspace::maximize_arg())
             .open_arguments(FOLDED_ARGUMENTS)
             .output(crate::HTML),
@@ -1008,6 +1010,8 @@ pub(crate) fn node_endpoint(renders: Renders) -> AsyncFnEndpoint {
             .input(crate::lens::selected_arg())
             .input(crate::lens::target_arg())
             .input(crate::lens::dropped_arg())
+            .input(crate::lens::page_arg())
+            .input(crate::lens::emits_arg())
             .input(crate::workspace::maximize_arg())
             .open_arguments(FOLDED_ARGUMENTS)
             .output(crate::HTML),
