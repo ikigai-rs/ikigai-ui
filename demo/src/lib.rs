@@ -1651,6 +1651,8 @@ pub fn root_with(store: Store, host: &Host) -> Arc<dyn Space> {
     let family = ikigai_ui::Pages::new("uidemo", BASE)
         .lenses(true)
         .workspaces(true)
+        // A resource's own view as a page (ledger #5404), where `ikigai_ui::view::href` links.
+        .views(true)
         .navigation(declared)
         // The demo has no look of its own, so it takes ikigai-ui's.
         .stylesheet("/ui/base.css")
@@ -1743,7 +1745,8 @@ fn route(pattern: &str, iri_template: &str) -> Route {
 #[cfg(not(target_arch = "wasm32"))]
 /// The door's routes: `/` and `/page/{name}` to the pages, `/lens/name/{lens}/resource/{+iri}`
 /// to a lensed view's page ([`ikigai_ui::lens::html_href`]), `/workspace/{+iri}` to a
-/// workspace's page ([`WORKSPACE_PATH`]), `/ui/{…}` to ikigai-ui's
+/// workspace's page ([`WORKSPACE_PATH`]), `/ui/view/resource/{+iri}` to a resource's view's
+/// page ([`ikigai_ui::view::href`]), `/ui/{…}` to ikigai-ui's
 /// artifacts (where the shell links them), and the html target's submit rule
 /// (`/resolution/iri/{+iri}`, [`ikigai_ui::target::SUBMIT`]).
 pub fn door() -> EdgeConfig {
@@ -1840,6 +1843,13 @@ fn door_with_root(root: &str, first: Vec<Route>) -> EdgeConfig {
                         cors: None,
                         csp: None,
                     },
+                    // A resource's own view as a page (ledger #5404), where `ikigai_ui::view::href`
+                    // links. Ahead of `/ui/{+rest}`, whose `{+rest}` is one segment, so without this
+                    // route the door's mechanical default read `urn:ui:view:resource:…` and found nothing.
+                    route(
+                        "/ui/view/resource/{+iri}",
+                        &format!("{BASE}page:view:resource:{{+iri}}"),
+                    ),
                     route("/ui/{+rest}", "urn:iki:ui:{+rest}"),
                     route("/img/{name}", &format!("{BASE}img:{{name}}")),
                     route("/resolution/iri/{+iri}", "{+iri}"),

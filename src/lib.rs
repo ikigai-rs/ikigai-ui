@@ -878,6 +878,14 @@ fn space_holding(renders: html::Renders) -> EndpointSpace {
             template(&format!("{}{{iri}}", view::GENERATED)),
             view::endpoint("ui-view-generated", false),
         )
+        .bind(
+            template(&format!("{}{{iri}}", view::SCREEN)),
+            view::screen_endpoint(),
+        )
+        .bind(
+            template(&format!("{}{{rest}}", view::TITLE)),
+            view::title_endpoint(),
+        )
         .bind(Exact::new(target::SUPPORT), target::support_endpoint())
         .bind(
             template("urn:iki:ui:template:kind:{kind}"),
@@ -1446,6 +1454,7 @@ pub struct Pages {
     chooser: bool,
     lenses: bool,
     workspaces: bool,
+    views: bool,
     navigation: bool,
 }
 
@@ -1462,6 +1471,7 @@ impl Pages {
             chooser: true,
             lenses: false,
             workspaces: false,
+            views: false,
             navigation: false,
         }
     }
@@ -1501,6 +1511,20 @@ impl Pages {
     /// onto it.
     pub fn workspaces(mut self, on: bool) -> Self {
         self.workspaces = on;
+        self
+    }
+
+    /// Whether the family serves a resource's own view as a page (ledger #5404): off unless
+    /// turned on. On, `{base}page:view:resource:{iri}` is the shell over ikigai-ui's html face
+    /// of the resource's view, `urn:iki:ui:html:screen:view:resource:{iri}` (the screen
+    /// [`view::SCREEN`]`{iri}`, which is [`view::RESOURCE`]`{iri}`), titled by the view's label
+    /// ([`view::TITLE`]); the host binds nothing for it. The resource is read under the
+    /// caller's capability, as every view is. The IRI may arrive percent-encoded and is decoded
+    /// once and checked ([`view::page_screen`]). A door routes `/ui/view/resource/{+iri}`,
+    /// where [`view::href`] links a resource's view, onto it, ahead of any route that would
+    /// read `/ui/…` otherwise.
+    pub fn views(mut self, on: bool) -> Self {
+        self.views = on;
         self
     }
 
@@ -1553,6 +1577,7 @@ impl Pages {
             chooser,
             lenses,
             workspaces,
+            views,
             navigation: nav,
         } = self;
         if !family_ok(&family) {
@@ -1613,6 +1638,13 @@ impl Pages {
                 workspace_page_endpoint(family.clone()),
             );
         }
+        if views {
+            // Before the family's own pages, so a view page name is never a host fragment.
+            doors = doors.bind(
+                template(&format!("{base}page:view:resource:{{iri}}")),
+                view_page_endpoint(family.clone()),
+            );
+        }
         let mut doors = doors
             .bind(
                 template(&format!("{base}page:{{name}}")),
@@ -1659,6 +1691,15 @@ impl Pages {
                 .prefix_at_root(
                     format!("urn:iki:ui:main:{family}:workspace:"),
                     "urn:iki:ui:html:screen:workspace:",
+                );
+        }
+        if views {
+            // Longer than the family's own prefixes, so these win for a view page's names.
+            aliases = aliases
+                .prefix_at_root(format!("urn:iki:ui:title:{family}:view:"), view::TITLE)
+                .prefix_at_root(
+                    format!("urn:iki:ui:main:{family}:view:"),
+                    "urn:iki:ui:html:screen:view:",
                 );
         }
         let aliases = aliases
@@ -1804,6 +1845,51 @@ fn workspace_page_endpoint(family: String) -> AsyncFnEndpoint {
         Box::pin(async move {
             let given = inv.bindings.get("iri").unwrap_or_default().to_string();
             let screen = workspace::page_screen(inv, &given)?;
+            let theme = page_theme(inv)?;
+            let mut vars = Bindings::new();
+            vars.insert("family", family.as_str());
+            vars.insert("name", screen.as_str());
+            vars.insert("theme", theme);
+            composer.invoke(&inv.with_bindings(&vars)).await
+        })
+    })
+    .with_description(description)
+}
+
+fn view_page_endpoint(family: String) -> AsyncFnEndpoint {
+    let id = format!("ui-page-view-{family}");
+    let composer =
+        Arc::new(ikigai_fn::compose_over(Iri::parse(SHELL).expect("an IRI")).named(id.clone()));
+    let description = Description::new(id.as_str())
+        .title("A resource's view as a page over the UI shell")
+        .summary(format!(
+            "The shared page shell filled with the `{family}` family's header, the view's \
+             label as the title and ikigai-ui's html face of the resource's view as the main \
+             content, read under the caller's capability."
+        ))
+        .verb(Verb::Source)
+        .verb(Verb::Meta)
+        .input(
+            ArgSpec::new("iri")
+                .summary("the resource, percent-encoded or not")
+                .class("http://www.w3.org/2001/XMLSchema#anyURI")
+                .binding()
+                .example("urn:iki:ui:kind"),
+        )
+        .input(
+            ArgSpec::new("theme")
+                .summary("the palette: auto follows the viewer's system (UI conventions D12)")
+                .class(XSD_STRING)
+                .one_of(THEMES)
+                .default_value("auto"),
+        )
+        .output(HTML);
+    AsyncFnEndpoint::new(id, move |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+        let composer = composer.clone();
+        let family = family.clone();
+        Box::pin(async move {
+            let given = inv.bindings.get("iri").unwrap_or_default().to_string();
+            let screen = view::page_screen(&given)?;
             let theme = page_theme(inv)?;
             let mut vars = Bindings::new();
             vars.insert("family", family.as_str());

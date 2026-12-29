@@ -7,6 +7,8 @@
 //! | `urn:iki:ui:view:generated:{iri}` | always the generated view, so a curated view can start from it and override only what it needs (a `reference` to it) without naming itself |
 //! | `urn:iki:ui:view:type:{class}` | an author's view for a type (a model); `{iri}` in any text property is the shown resource |
 //! | `urn:iki:ui:shape:type:{class}` | the shape a generated view reads for a type (SHACL in any RDF syntax the host reads, below) |
+//! | `urn:iki:ui:screen:name:view:resource:{iri}` | the view of `{iri}` as a named screen, for the html face and a view page ([`crate::Pages::views`], ledger #5404) |
+//! | `urn:iki:ui:view:title:resource:{iri}` | a view page's title: the view's label |
 //!
 //! ## What a generated view reads, all through the kernel under the CALLER's capability
 //!
@@ -31,6 +33,10 @@
 //!   (`urn:iki:ui:form:resource:{iri}`) follows; when it is not, there is no form. The
 //!   manifold is capability-scoped, so this is the only permission code there is.
 //! - **Its links**: a nested resource past a bound is a `link` to its own view.
+//! - **What it could not read**, in one sentence each (ledger #5404): a resource whose plain
+//!   read is refused for an argument (`MissingArgument`, or `InvalidArgument`) still gets its
+//!   title, summary, contract and form, and a sentence naming the argument, never a value; a
+//!   name that nothing answers (neither its read nor its contract) says so.
 //!
 //! ## Recursion
 //!
@@ -415,14 +421,52 @@ async fn curated(
     Ok(None)
 }
 
-/// The resource's data, `None` when it says nothing JSON about itself.
+/// The resource's data, `None` when it says nothing JSON about itself, nothing answers, or
+/// its read wants an argument.
 async fn data(inv: &Invocation<'_>, resource: &str) -> Result<Option<Map<String, Json>>, Error> {
-    let bytes = optional(inv, Request::new(Verb::Source, iri(resource)?)).await?;
-    Ok(bytes
-        .filter(|b| model::bound(b).is_ok())
-        .and_then(|b| serde_json::from_slice::<Json>(&b).ok())
-        .and_then(|j| j.as_object().cloned()))
+    match read(inv, resource).await? {
+        Read::Answered(d) => Ok(d),
+        Read::Nothing | Read::Needs(_) => Ok(None),
+    }
 }
+
+/// What a plain read of a resource gave (ledger #5404).
+enum Read {
+    /// It answered: its data when that is a JSON object, else `None`.
+    Answered(Option<Map<String, Json>>),
+    /// Nothing is bound under the name.
+    Nothing,
+    /// It refused the read for want of an argument: the argument's name, never a value.
+    Needs(String),
+}
+
+/// A plain read of `resource`. A refusal for an argument (`MissingArgument`, or
+/// `InvalidArgument` about one the read did not send) is [`Read::Needs`]; a denial and any
+/// other failure pass through.
+async fn read(inv: &Invocation<'_>, resource: &str) -> Result<Read, Error> {
+    let at = iri(resource)?;
+    match inv.issue(Request::new(Verb::Source, at)).await {
+        Ok(rep) => Ok(Read::Answered(
+            Some(rep.bytes)
+                .filter(|b| model::bound(b).is_ok())
+                .and_then(|b| serde_json::from_slice::<Json>(&b).ok())
+                .and_then(|j| j.as_object().cloned()),
+        )),
+        Err(Error::NotFound(_) | Error::Unresolved(_)) => Ok(Read::Nothing),
+        Err(Error::MissingArgument(name) | Error::InvalidArgument { name, .. }) => {
+            Ok(Read::Needs(name))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The sentence a view says for a resource whose plain read wants the argument `name`.
+pub fn needs_sentence(name: &str) -> String {
+    format!("This resource cannot be shown without its {name} argument.")
+}
+
+/// The sentence a view says for a name nothing answers.
+pub const NOTHING: &str = "Nothing on this host answers to this name, so there is nothing to show.";
 
 async fn contract(inv: &Invocation<'_>, resource: &str) -> Result<Option<Description>, Error> {
     let request = Request::new(Verb::Meta, iri(resource)?)
@@ -607,7 +651,12 @@ fn view<'a, 'b: 'a>(
     curate: bool,
 ) -> Boxed<'a, Node> {
     Box::pin(async move {
-        let d = data(inv, &resource).await?;
+        let read = read(inv, &resource).await?;
+        let (d, answered, needs) = match read {
+            Read::Answered(d) => (d, true, None),
+            Read::Nothing => (None, false, None),
+            Read::Needs(name) => (None, true, Some(name)),
+        };
         let classes = d.as_ref().map(types).unwrap_or_default();
         if curate {
             if let Some(n) = curated(inv, &classes, &resource).await? {
@@ -616,7 +665,7 @@ fn view<'a, 'b: 'a>(
             }
         }
         walk.path.push(resource.clone());
-        let n = generated(inv, walk, &resource, d, &classes).await;
+        let n = generated(inv, walk, &resource, d, &classes, answered, needs).await;
         walk.path.pop();
         n
     })
@@ -628,6 +677,8 @@ async fn generated(
     resource: &str,
     d: Option<Map<String, Json>>,
     classes: &[String],
+    answered: bool,
+    needs: Option<String>,
 ) -> Result<Node, Error> {
     let meta = contract(inv, resource).await?;
     let mut shape_of = Shape::default();
@@ -681,6 +732,13 @@ async fn generated(
         }
     }
     children.extend(notes);
+    // Said in one sentence, never as an empty view (ledger #5404): a read that wants an
+    // argument names it (never a value), and a name nothing answers says so.
+    if let Some(name) = &needs {
+        children.push(text(needs_sentence(name)));
+    } else if !answered && meta.is_none() {
+        children.push(text(NOTHING));
+    }
     walk.nodes += children.iter().map(count).sum::<usize>();
     if let Some(d) = &d {
         let shown: Vec<(String, String)> = match &shape_of.properties {
@@ -777,6 +835,134 @@ pub(crate) fn endpoint(id: &'static str, curate: bool) -> ikigai_core::AsyncFnEn
     .with_description(description)
 }
 
+// --- a view as a page (ledger #5404) -------------------------------------------------------
+
+/// `urn:iki:ui:screen:name:view:resource:{iri}`: the view of `{iri}` ([`RESOURCE`]) under a
+/// screen name, so the html face renders it like any named screen.
+pub const SCREEN: &str = "urn:iki:ui:screen:name:view:resource:";
+/// `urn:iki:ui:view:title:resource:{iri}`: a view page's title, the view's label.
+pub const TITLE: &str = "urn:iki:ui:view:title:";
+
+fn refuse_page(detail: impl Into<String>) -> Error {
+    Error::InvalidArgument {
+        name: "iri".into(),
+        detail: detail.into(),
+    }
+}
+
+/// The screen a view PAGE shows (`{base}page:view:resource:{iri}`, [`crate::Pages::views`]):
+/// the IRI as the door gave it, percent-encoded or not, decoded once and checked (an absolute
+/// IRI with no `?`, `#`, `%`, `<`, `>`, `"` or space), as its screen name
+/// `view:resource:{iri}`. Anything else is refused with `InvalidArgument` before anything is
+/// read.
+pub fn page_screen(given: &str) -> Result<String, Error> {
+    let iri = crate::lens::unpct(given).map_err(|_| refuse_page("a bad percent escape"))?;
+    if iri.is_empty()
+        || iri
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '?' | '#' | '%' | '<' | '>' | '"'))
+    {
+        return Err(refuse_page(
+            "a view page's IRI is not empty and carries no ? # % < > \" or space",
+        ));
+    }
+    Iri::parse(iri.as_str()).map_err(|e| refuse_page(e.to_string()))?;
+    Ok(format!("view:resource:{iri}"))
+}
+
+/// The view's label: its root's `label`, else its first heading, else `None`.
+fn label_of(n: &Node) -> Option<String> {
+    let text = |n: &Node, k: &str| match n.properties.get(k) {
+        Some(Value::Text(s)) if !s.trim().is_empty() => Some(s.trim().to_string()),
+        _ => None,
+    };
+    text(n, "label").or_else(|| {
+        n.children
+            .iter()
+            .find(|c| c.kind == "heading")
+            .and_then(|h| text(h, "content"))
+    })
+}
+
+/// [`SCREEN`]`{iri}`: the view of `{iri}`, read through [`RESOURCE`] so both share one answer.
+pub(crate) fn screen_endpoint() -> ikigai_core::AsyncFnEndpoint {
+    let description = Description::new("ui-screen-view")
+        .title("A resource's view as a screen")
+        .summary(
+            "The view of a resource (urn:iki:ui:view:resource:{iri}), named as a screen so the \
+             html face renders it: urn:iki:ui:html:screen:view:resource:{iri}. Read under the \
+             caller's capability.",
+        )
+        .verb(Verb::Source)
+        .verb(Verb::Meta)
+        .output(model::MEDIA_TYPE)
+        .input(
+            ikigai_core::ArgSpec::new("iri")
+                .summary("the resource the view shows")
+                .class("http://www.w3.org/2001/XMLSchema#anyURI")
+                .binding()
+                .example("urn:iki:ui:kind"),
+        );
+    ikigai_core::AsyncFnEndpoint::new(
+        "ui-screen-view",
+        |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+            Box::pin(async move {
+                let resource = inv.bindings.get("iri").unwrap_or_default().to_string();
+                iri(&resource)?;
+                let at = iri(&format!("{RESOURCE}{resource}"))?;
+                inv.issue(Request::new(Verb::Source, at)).await
+            })
+        },
+    )
+    .with_description(description)
+}
+
+/// [`TITLE`]`resource:{iri}`: the view's label, read under the caller's capability, as text;
+/// "View" when the view cannot be read (the page's main content says why).
+pub(crate) fn title_endpoint() -> ikigai_core::AsyncFnEndpoint {
+    let description = Description::new("ui-view-title")
+        .title("A view page's title")
+        .summary(
+            "The title a view page's shell shows: the view's label, read under the caller's \
+             capability, as text; View when the view cannot be read.",
+        )
+        .verb(Verb::Source)
+        .verb(Verb::Meta)
+        .output(crate::HTML)
+        .input(
+            ikigai_core::ArgSpec::new("rest")
+                .summary("resource:{iri}")
+                .class("http://www.w3.org/2001/XMLSchema#string")
+                .binding()
+                .example("resource:urn:iki:ui:kind"),
+        );
+    ikigai_core::AsyncFnEndpoint::new(
+        "ui-view-title",
+        |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+            Box::pin(async move {
+                let rest = inv.bindings.get("rest").unwrap_or_default();
+                let resource = rest
+                    .strip_prefix("resource:")
+                    .ok_or_else(|| Error::NotFound(format!("{TITLE}{rest}")))?;
+                let label = match Iri::parse(format!("{SCREEN}{resource}")) {
+                    Ok(at) => match inv.issue(Request::new(Verb::Source, at)).await {
+                        Ok(rep) => model::parse(&rep.bytes).ok().and_then(|n| label_of(&n)),
+                        Err(_) => None,
+                    },
+                    Err(_) => None,
+                };
+                let label = label.unwrap_or_else(|| "View".to_string());
+                Ok(ikigai_core::Representation::new(
+                    ikigai_core::ReprType::new(crate::HTML),
+                    label.into_bytes(),
+                )
+                .cacheable())
+            })
+        },
+    )
+    .with_description(description)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -807,5 +993,24 @@ mod tests {
     fn an_href_is_a_door_path() {
         assert_eq!(href("urn:a:b c"), "/ui/view/resource/urn:a:b%20c");
         assert!(ikigai_fn::html::safe_href(&href("urn:a:b")).is_some());
+    }
+
+    #[test]
+    fn a_view_page_decodes_its_iri_once_and_checks_it() {
+        assert_eq!(page_screen("urn:a:b").unwrap(), "view:resource:urn:a:b");
+        assert_eq!(page_screen("urn%3Aa%3Ab").unwrap(), "view:resource:urn:a:b");
+        // Decoded once: a second escape is refused, not decoded again.
+        assert!(page_screen("urn%253Aa").is_err());
+        for bad in [
+            "",
+            "urn:a b",
+            "urn:a%3Fq",
+            "urn:a%23f",
+            "urn:%3Cb%3E",
+            "nocolon",
+            "urn:a%2",
+        ] {
+            assert!(page_screen(bad).is_err(), "{bad}");
+        }
     }
 }
