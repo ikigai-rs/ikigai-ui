@@ -1,0 +1,103 @@
+{
+  "kind": "group",
+  "properties": {
+    "label": "Write to us"
+  },
+  "children": [
+    {
+      "kind": "heading",
+      "properties": {
+        "content": "Write to us",
+        "level": 1
+      }
+    },
+    {
+      "kind": "form",
+      "properties": {
+        "description": "We answer within a day",
+        "label": "Contact",
+        "method": "post",
+        "resource": "urn:iki:uidemo:contact",
+        "verb": "sink"
+      },
+      "children": [
+        {
+          "kind": "field",
+          "properties": {
+            "description": "Who is writing.",
+            "input": "text",
+            "label": "name",
+            "name": "name",
+            "required": true
+          }
+        },
+        {
+          "kind": "field",
+          "properties": {
+            "description": "Where to answer you.",
+            "input": "text",
+            "label": "email",
+            "name": "email",
+            "required": true
+          }
+        },
+        {
+          "kind": "choice",
+          "properties": {
+            "description": "What it is about.",
+            "label": "topic",
+            "name": "topic",
+            "required": true
+          },
+          "children": [
+            {
+              "kind": "option",
+              "properties": {
+                "label": "question",
+                "value": "question"
+              }
+            },
+            {
+              "kind": "option",
+              "properties": {
+                "label": "feedback",
+                "value": "feedback"
+              }
+            },
+            {
+              "kind": "option",
+              "properties": {
+                "label": "support",
+                "value": "support"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "field",
+          "properties": {
+            "description": "What you want to say.",
+            "input": "textarea",
+            "label": "message",
+            "name": "message",
+            "required": true
+          }
+        },
+        {
+          "kind": "button",
+          "properties": {
+            "label": "Submit"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "urn:iki:ui:element:name:rating",
+      "properties": {
+        "fallback": "Rated 4 out of 5",
+        "label": "Service",
+        "score": 4
+      }
+    }
+  ]
+}

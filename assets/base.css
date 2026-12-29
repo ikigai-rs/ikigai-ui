@@ -31,6 +31,11 @@ body > header nav a[aria-current="page"] { color: var(--fg); background: var(--b
 body > header .ui-theme { margin: 0; }
 
 main { max-width: 60rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+/* A word longer than the line (an IRI, a URL) breaks only where it would otherwise overflow, so it
+   never makes the page scroll sideways (the support page at 320 px and 200% text, ledger #5396).
+   break-word, unlike anywhere, leaves min-content alone: a table keeps its width and scrolls in
+   its own box (.ui-table-scroll). */
+main { overflow-wrap: break-word; }
 main:focus { outline: none; }
 
 /* --- type ------------------------------------------------------------------------------ */
@@ -144,6 +149,13 @@ main th > p, main td > p { margin: 0; }
 main th[scope="col"] { color: var(--muted); font-size: 0.875rem; text-transform: uppercase; letter-spacing: 0.03em; border-bottom: 2px solid var(--line); }
 main th[scope="row"] { font-weight: 600; }
 main tr:last-child > th, main tr:last-child > td { border-bottom: 0; }
+/* A table wider than its box scrolls inside it, so the page never scrolls sideways. The box is a
+   named region (role="region", its label the table's caption) in the Tab order (tabindex="0"),
+   so a keyboard reaches it and scrolls it with the arrow keys; its focus ring is drawn inside
+   it, where the box's own overflow cannot clip it. The support page's tables (ledger #5396). */
+.ui-table-scroll { max-width: 100%; overflow-x: auto; margin: 0 0 1rem; }
+.ui-table-scroll > table { margin: 0; }
+.ui-table-scroll:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
 
 /* --- media ------------------------------------------------------------------------------ */
 

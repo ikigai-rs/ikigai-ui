@@ -17,6 +17,14 @@
 //! `urn:iki:ui:setting:name:target` there; `urn:iki:ui:face:target:{target}:screen:{screen}`
 //! stays the entry point that names its target. A face narrows only, for a region
 //! ([`crate::region`]).
+//!
+//! The `emacs` descriptor (ledger #5396, `docs/design/emacs-target.md`) is a contract for a
+//! renderer OUTSIDE this repository: [`Descriptor::renderer`] says where it lives, and
+//! [`Descriptor::status`] how far it is. Today it is an experiment
+//! ([`RendererStatus::Experiment`]): not released, and not yet tested against this descriptor.
+//! What it draws
+//! of a kind without the meaning is [`Descriptor::loses`]; [`Descriptor::losses`] says it for
+//! one screen.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::{self, Children, Node, Value};
 
 /// The sealed descriptor names.
-pub const NAMES: [&str; 2] = ["html", "gpui"];
+pub const NAMES: [&str; 3] = ["html", "gpui", "emacs"];
 /// A descriptor's name prefix.
 pub const PREFIX: &str = "urn:iki:ui:target:name:";
 /// The support matrix, JSON by default or `as=text/html`.
@@ -94,6 +102,52 @@ pub struct Descriptor {
     /// no submit URL.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub submit: Option<String>,
+    /// Where the face's renderer lives when it is not in this workspace: the `https` URL of
+    /// its repository. Absent: the renderer is this workspace's (or, for gpui, its future
+    /// one). It says where, not that the renderer is tested: [`Self::status`] says that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renderer: Option<String>,
+    /// How far an outside renderer is: present exactly when [`Self::renderer`] is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<RendererStatus>,
+    /// What the face draws of a kind it renders without its meaning: kind, then property,
+    /// then what is lost, in words. Only a rendered kind and a property it names.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub loses: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+/// How far a renderer outside this workspace is ([`Descriptor::status`]). Moving a face from one
+/// to the other is one line of its descriptor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RendererStatus {
+    /// An experiment: not released, and not yet tested against this descriptor.
+    Experiment,
+    /// Released, and its own tests hold its drawers to a copy of this descriptor.
+    Released,
+}
+
+impl RendererStatus {
+    /// What the status says, in words, for the support page.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Experiment => {
+                "an experiment, not released, and not yet tested against this descriptor"
+            }
+            Self::Released => "released, and its tests hold its drawers to this descriptor",
+        }
+    }
+}
+
+/// One thing a screen loses on a face ([`Descriptor::losses`]).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Loss {
+    /// The kind of the node that loses it.
+    pub kind: String,
+    /// The property lost, or `None` when the node is not drawn as its own kind.
+    pub property: Option<String>,
+    /// What is lost, in words.
+    pub what: String,
 }
 
 /// The `html` descriptor's submit rule: the path an ikigai-web door routes to the resource
@@ -146,6 +200,51 @@ impl Descriptor {
                 return Err(invalid(
                     "submit is a path or URL template with exactly one {resource} or {+resource}",
                 ));
+            }
+        }
+        if let Some(url) = &self.renderer {
+            if !url.starts_with("https://")
+                || url.len() == "https://".len()
+                || url.contains(char::is_whitespace)
+            {
+                return Err(invalid(
+                    "renderer is the https URL of the renderer's repository",
+                ));
+            }
+        }
+        match (&self.renderer, self.status) {
+            (Some(_), None) => {
+                return Err(invalid(
+                    "a renderer outside this repository says its status: experiment or released",
+                ))
+            }
+            (None, Some(_)) => {
+                return Err(invalid(
+                    "status is said only of a renderer outside this repository",
+                ))
+            }
+            _ => {}
+        }
+        for (kind, properties) in &self.loses {
+            if !self.renders.contains(kind) {
+                return Err(invalid(format!(
+                    "loses names {kind}, which it does not render"
+                )));
+            }
+            let Some(named) = model::kind(kind) else {
+                return Err(invalid(format!("unknown kind {kind}")));
+            };
+            for (property, what) in properties {
+                if named.property(property).is_none() || property == named.fallback {
+                    return Err(invalid(format!(
+                        "loses names {kind}'s {property}, not one of its optional or required properties"
+                    )));
+                }
+                if what.trim().is_empty() {
+                    return Err(invalid(format!(
+                        "loses {kind}'s {property} without saying what"
+                    )));
+                }
             }
         }
         let mut capabilities = BTreeSet::new();
@@ -231,6 +330,64 @@ impl Descriptor {
         let result = self.project(screen);
         model::validate(&result)?;
         Ok(result)
+    }
+
+    /// What `screen` loses on this face, each once, in order: every node drawn as another
+    /// kind than its own (its words say which), and every property a drawn node holds that
+    /// [`Self::loses`] names. Read it on the composed screen ([`compose`]), as the face
+    /// projects it: a structural node (a reference, a region) or an element still in it is
+    /// skipped, with what it holds. A table past [`Self::limits`] is counted as drawn.
+    pub fn losses(&self, screen: &Node) -> Vec<Loss> {
+        let mut found = BTreeSet::new();
+        let mut walk = vec![screen];
+        while let Some(node) = walk.pop() {
+            if model::kind(&node.kind).is_none() {
+                continue;
+            }
+            if !self.renders.contains(&node.kind) {
+                if let Some(replacement) = &node.replacement {
+                    found.insert(Loss {
+                        kind: node.kind.clone(),
+                        property: None,
+                        what: "Drawn as its replacement.".into(),
+                    });
+                    walk.push(replacement);
+                    continue;
+                }
+                let mut at = node.kind.as_str();
+                while let Some(next) = self.fallback.get(at) {
+                    at = next;
+                    if self.renders.iter().any(|k| k == at) {
+                        break;
+                    }
+                }
+                let text = at == "text";
+                found.insert(Loss {
+                    kind: node.kind.clone(),
+                    property: None,
+                    what: if text {
+                        "Drawn as its fallback text.".into()
+                    } else {
+                        format!("Drawn as a {at}.")
+                    },
+                });
+                if text {
+                    continue;
+                }
+            } else if let Some(lost) = self.loses.get(&node.kind) {
+                for property in node.properties.keys() {
+                    if let Some(what) = lost.get(property) {
+                        found.insert(Loss {
+                            kind: node.kind.clone(),
+                            property: Some(property.clone()),
+                            what: what.clone(),
+                        });
+                    }
+                }
+            }
+            walk.extend(node.children.iter().rev());
+        }
+        found.into_iter().collect()
     }
 
     /// The hints of `source` this face reads: under one of its namespaces, `requires` met.
@@ -406,7 +563,7 @@ use ikigai_core::{
 };
 
 const JSON: &str = "application/json";
-const TARGETS: [crate::Artifact; 2] = [
+const TARGETS: [crate::Artifact; 3] = [
     crate::Artifact {
         iri: "urn:iki:ui:target:name:html",
         id: "ui-target-name",
@@ -420,6 +577,13 @@ const TARGETS: [crate::Artifact; 2] = [
         file: "target/gpui.json",
         media_type: JSON,
         bytes: include_bytes!("../assets/target/gpui.json"),
+    },
+    crate::Artifact {
+        iri: "urn:iki:ui:target:name:emacs",
+        id: "ui-target-name",
+        file: "target/emacs.json",
+        media_type: JSON,
+        bytes: include_bytes!("../assets/target/emacs.json"),
     },
 ];
 
@@ -452,7 +616,7 @@ pub(crate) fn descriptor_endpoint() -> AsyncFnEndpoint {
     }).with_description(
         Description::new("ui-target-name")
             .title("A UI target descriptor")
-            .summary("The complete target contract, from target/{name}.json in the UI directory or compiled-in data. GPUI describes its future renderer.")
+            .summary("The complete target contract, from target/{name}.json in the UI directory or compiled-in data. GPUI describes its future renderer; emacs describes a renderer outside this repository (its renderer and status fields).")
             .verb(Verb::Source).verb(Verb::Meta)
             .input(argument("name", "the target descriptor name").one_of(NAMES))
             .output(JSON),
@@ -486,6 +650,14 @@ struct Support<'a> {
     /// Each accessibility setting (ledger #5203, [`crate::setting::ACCESS`]): what this target
     /// does with it, in words ([`setting_support`]).
     settings: BTreeMap<&'static str, String>,
+    /// Where the face's renderer lives when it is outside this workspace.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    renderer: Option<&'a str>,
+    /// How far that renderer is ([`Descriptor::status`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<RendererStatus>,
+    /// What the face draws of a kind without its meaning ([`Descriptor::loses`]).
+    loses: &'a BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// What `target` does with accessibility setting `name` today. No face reads any of them yet:
@@ -534,10 +706,10 @@ pub(crate) fn support_endpoint() -> AsyncFnEndpoint {
                 let element = crate::element::ELEMENTS.iter().map(|e| (e.iri, descriptor.elements.iter().any(|n| n == e.iri))).collect();
                 let a11y = crate::criterion::kinds().filter_map(|name| Some((name, crate::criterion::tally(name, &descriptor.name)?))).collect();
                 let settings = crate::setting::ACCESS.iter().map(|(n, _, _)| (*n, setting_support(&descriptor.name, n))).collect();
-                (descriptor.name.as_str(), Support { kind, element, hints: &descriptor.hints, limits: &descriptor.limits, capabilities: &descriptor.capabilities, a11y, settings })
+                (descriptor.name.as_str(), Support { kind, element, hints: &descriptor.hints, limits: &descriptor.limits, capabilities: &descriptor.capabilities, a11y, settings, renderer: descriptor.renderer.as_deref(), status: descriptor.status, loses: &descriptor.loses })
             }).collect();
             if face == Some("text/html") {
-                let mut html = String::from("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>UI target support</title></head><body><h1>UI target support</h1><p>What each target's descriptor says it renders. Where it does not, the fallback names the kind it renders instead; text is the kind's required fallback text.</p><p>Each target's accessibility column counts its face's acceptance criterion (urn:iki:ui:criterion:): the SEE checks a test verifies, of all of them, those blocked by the face's toolkit (they cannot pass today, whatever the face does), and the HEAR checks, which need a person with a screen reader and no test verifies. The html face's are verified against the rendered HTML in CI; the gpui face's run on GPUI's test platform, which CI does not run yet.</p><table><caption>Every target against every kind</caption><thead><tr><th scope=\"col\">Kind</th>");
+                let mut html = String::from("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>UI target support</title></head><body><h1>UI target support</h1><p>What each target's descriptor says it renders. Where it does not, the fallback names the kind it renders instead; text is the kind's required fallback text.</p><p>Each target's accessibility column counts its face's acceptance criterion (urn:iki:ui:criterion:): the SEE checks a test verifies, of all of them, those blocked by the face's toolkit (they cannot pass today, whatever the face does), and the HEAR checks, which need a person with a screen reader and no test verifies. The html face's are verified against the rendered HTML in CI; the gpui face's run on GPUI's test platform, which CI does not run yet. The emacs face has no criteria yet: its renderer is outside this repository.</p><div class=\"ui-table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"Every target against every kind\"><table><caption>Every target against every kind</caption><thead><tr><th scope=\"col\">Kind</th>");
                 for name in matrix.keys() {
                     let name = ikigai_fn::html::html_text(name);
                     html.push_str(&format!("<th scope=\"col\">{name}</th><th scope=\"col\">{name} accessibility</th>"));
@@ -557,7 +729,7 @@ pub(crate) fn support_endpoint() -> AsyncFnEndpoint {
                     }
                     html.push_str("</tr>");
                 }
-                html.push_str("</tbody></table><h2>Custom elements</h2><table><caption>Every target against every example element</caption><thead><tr><th scope=\"col\">Element</th>");
+                html.push_str("</tbody></table></div><h2>Custom elements</h2><div class=\"ui-table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"Every target against every example element\"><table><caption>Every target against every example element</caption><thead><tr><th scope=\"col\">Element</th>");
                 for name in matrix.keys() {
                     let name = ikigai_fn::html::html_text(name);
                     html.push_str(&format!("<th scope=\"col\">{name}</th><th scope=\"col\">{name} accessibility</th>"));
@@ -572,7 +744,7 @@ pub(crate) fn support_endpoint() -> AsyncFnEndpoint {
                     }
                     html.push_str("</tr>");
                 }
-                html.push_str("</tbody></table><h2>Accessibility settings</h2><p>Each setting a person may set on the preferences screen, and what each target does with it. A setting resolves in one order (the library's default, the host's configuration, the active ui-config's defaults, the person's preference, an explicit value in the request); a target that does not read it holds its default.</p><table><caption>Every target against every accessibility setting</caption><thead><tr><th scope=\"col\">Setting</th>");
+                html.push_str("</tbody></table></div><h2>Accessibility settings</h2><p>Each setting a person may set on the preferences screen, and what each target does with it. A setting resolves in one order (the library's default, the host's configuration, the active ui-config's defaults, the person's preference, an explicit value in the request); a target that does not read it holds its default.</p><div class=\"ui-table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"Every target against every accessibility setting\"><table><caption>Every target against every accessibility setting</caption><thead><tr><th scope=\"col\">Setting</th>");
                 for name in matrix.keys() {
                     html.push_str(&format!("<th scope=\"col\">{}</th>", ikigai_fn::html::html_text(name)));
                 }
@@ -584,7 +756,7 @@ pub(crate) fn support_endpoint() -> AsyncFnEndpoint {
                     }
                     html.push_str("</tr>");
                 }
-                html.push_str("</tbody></table><h2>Hint namespaces</h2>");
+                html.push_str("</tbody></table></div><h2>Hint namespaces</h2>");
                 for (name, support) in &matrix {
                     html.push_str(&format!("<h3>{}</h3><ul>", ikigai_fn::html::html_text(name)));
                     for namespace in support.hints {
@@ -605,6 +777,27 @@ pub(crate) fn support_endpoint() -> AsyncFnEndpoint {
                         html.push_str("<li>No capabilities declared.</li>");
                     }
                     html.push_str("</ul>");
+                }
+                html.push_str("<h2>What a face loses</h2><p>What a target draws of a kind it renders without the meaning, property by property. A kind it does not render is in the first table.</p>");
+                for (name, support) in &matrix {
+                    html.push_str(&format!("<h3>{}</h3><ul>", ikigai_fn::html::html_text(name)));
+                    for (kind, properties) in support.loses {
+                        for (property, what) in properties {
+                            html.push_str(&format!("<li>{} {}: {}</li>", ikigai_fn::html::html_text(kind), ikigai_fn::html::html_text(property), ikigai_fn::html::html_text(what)));
+                        }
+                    }
+                    if support.loses.is_empty() {
+                        html.push_str("<li>No losses declared.</li>");
+                    }
+                    html.push_str("</ul>");
+                }
+                html.push_str("<h2>Renderers</h2>");
+                for (name, support) in &matrix {
+                    let words = match (support.renderer, support.status) {
+                        (Some(url), Some(status)) => format!("Outside this repository, at {url}: {}.", status.words()),
+                        _ => "In this repository.".into(),
+                    };
+                    html.push_str(&format!("<p>{}: {}</p>", ikigai_fn::html::html_text(name), ikigai_fn::html::html_text(&words)));
                 }
                 html.push_str("<h2>Limits</h2>");
                 for (name, support) in &matrix {

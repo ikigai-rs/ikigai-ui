@@ -3,8 +3,8 @@
 // `--config-switch shipped --config {form}` (scripts/screenshots.sh starts them):
 //
 // 1. At 320, 768, 1024, 1152 (72em, where the rail's column begins) and 1280 CSS px wide, with text at 100% and at 200%, the navigation never
-//    overflows; the lenses page never scrolls sideways; the contact page never scrolls sideways; the support page scrolls no further than it does without the navigation
-//    (NAV_PLAIN, switching off), and not at all where that one does not (ACCESSIBILITY.md).
+//    overflows, and the lenses, contact and support pages never scroll sideways (the support
+//    page's tables scroll inside their own boxes, ledger #5396).
 // 2. Keyboard order matches reading order: Tab walks the navigation's controls in document order,
 //    after the header's and before the page's.
 // 3. axe (WCAG 2.2 AA tags) finds nothing, light and dark, at 320 and 1280.
@@ -52,8 +52,7 @@ test("contact with the hand-written header reflows at each width and text size",
 
 for (const [form, base] of Object.entries(FORMS)) {
   test.describe(form, () => {
-    test(`${form}: no sideways scroll at 320, 768, 1024, 1152, 1280 px, text 100% and 200%`, async ({ page, browser }) => {
-      const plain = await browser.newContext();
+    test(`${form}: no sideways scroll at 320, 768, 1024, 1152, 1280 px, text 100% and 200%`, async ({ page }) => {
       for (const width of [320, 768, 1024, 1152, 1280]) {
         await page.setViewportSize({ width, height: 900 });
         for (const path of PAGES) {
@@ -68,32 +67,14 @@ for (const [form, base] of Object.entries(FORMS)) {
             // content is wider is that page's, not the navigation's.
             const over = await nav.evaluate((n) => n.scrollWidth - n.clientWidth);
             expect(over, `${form} ${path} ${width}px ${scale}: nothing in the navigation overflows`).toBeLessThanOrEqual(1);
-            // The lenses and contact pages never scroll sideways at any width or text size.
-            // Support: its five-column support matrix is wider than a narrow window whatever
-            // the header, so there the page may scroll only as far as the same page does
-            // without the navigation (the plain door, switching off, the hand-written header),
-            // and not at all wherever that one does not. ACCESSIBILITY.md lists this case. The
-            // gallery's own wide examples are the gallery's.
+            // The page as a whole never scrolls sideways at any width or size (the support
+            // page's tables scroll inside their own boxes, ledger #5396). The gallery's own wide
+            // examples are the gallery's.
             if (path === "/page/gallery") continue;
-            const by = await sideways(page);
-            const where = `${form} ${path} ${width}px ${scale}`;
-            if (path === "/page/support") {
-              const plainPage = await plain.newPage();
-              await plainPage.setViewportSize({ width, height: 900 });
-              await plainPage.goto(PLAIN + path, { waitUntil: "networkidle" });
-              await plainPage.evaluate((s) => { document.documentElement.style.fontSize = s; }, scale);
-              const without = await sideways(plainPage);
-              await plainPage.close();
-              console.log(`page-sideways ${where}: ${by}px with the navigation, ${without}px without`);
-              expect(by, `${where}: no wider than without the navigation (${without}px)`).toBeLessThanOrEqual(without + 1);
-              if (without <= 1) expect(by, `${where}: no sideways scroll`).toBeLessThanOrEqual(1);
-            } else {
-              expect(by, `${where}: no sideways scroll`).toBeLessThanOrEqual(1);
-            }
+            expect(await sideways(page), `${form} ${path} ${width}px ${scale}: no sideways scroll`).toBeLessThanOrEqual(1);
           }
         }
       }
-      await plain.close();
     });
 
     test(`${form}: keyboard order matches reading order`, async ({ page }) => {
@@ -209,8 +190,45 @@ for (const [form, base] of Object.entries(FORMS)) {
       });
     }
 
+    // The support page's tables (ledger #5396): each is in its own box, a region named by the
+    // table's caption; Tab reaches each box, its focus is visible, and the arrow keys scroll it
+    // where the table is wider than the box (320 px), while the page itself does not scroll.
+    test("rail: each support table's box is named, reached by Tab, shows focus and scrolls with the arrow keys", async ({ page }) => {
+      await page.setViewportSize({ width: 320, height: 900 });
+      await page.goto(base + "/page/support", { waitUntil: "networkidle" });
+      const boxes = page.locator("main .ui-table-scroll");
+      const count = await boxes.count();
+      expect(count, "one box per table").toBe(await page.locator("main table").count());
+      expect(count).toBeGreaterThan(0);
+      let scrolled = 0;
+      for (let i = 0; i < count; i += 1) {
+        const box = boxes.nth(i);
+        const caption = (await box.locator("caption").innerText()).trim();
+        await expect(box).toHaveAttribute("role", "region");
+        await expect(box).toHaveAttribute("tabindex", "0");
+        await expect(page.getByRole("region", { name: caption, exact: true })).toHaveCount(1);
+        let reached = false;
+        for (let t = 0; t < 200 && !reached; t += 1) {
+          await page.keyboard.press("Tab");
+          reached = await box.evaluate((b) => document.activeElement === b);
+        }
+        expect(reached, `Tab reaches the box "${caption}"`).toBe(true);
+        const outline = await box.evaluate((b) => getComputedStyle(b).outlineStyle);
+        expect(outline, `"${caption}": focus is visible`).not.toBe("none");
+        const [scrollWidth, clientWidth] = await box.evaluate((b) => [b.scrollWidth, b.clientWidth]);
+        if (scrollWidth <= clientWidth + 1) continue;
+        scrolled += 1;
+        await page.keyboard.press("ArrowRight");
+        await page.keyboard.press("ArrowRight");
+        await expect.poll(() => box.evaluate((b) => b.scrollLeft), `"${caption}": the arrow keys scroll it`).toBeGreaterThan(0);
+      }
+      expect(scrolled, "at 320 px at least the kinds table is wider than its box").toBeGreaterThan(0);
+      expect(await sideways(page), "the page itself does not scroll sideways").toBeLessThanOrEqual(1);
+    });
+
     // With the column shown, the root is a query container. The page's own background must still
-    // fill the window below a short page, and a region that scrolls must take keyboard focus.
+    // fill the window below a short page, and a region that scrolls must take keyboard focus (at
+    // 320 px the support page's table boxes scroll, ledger #5396).
     test("rail: with the column shown, the background fills the window and axe finds nothing in the support page", async ({ page }) => {
       for (const colorScheme of ["light", "dark"]) {
         await page.emulateMedia({ colorScheme });
@@ -219,7 +237,7 @@ for (const [form, base] of Object.entries(FORMS)) {
         const [root, body] = await page.evaluate(() =>
           [document.documentElement, document.body].map((e) => getComputedStyle(e).backgroundColor));
         expect(root, `${colorScheme}: the window's background is the page's`).toBe(body);
-        for (const width of [1152, 1280]) {
+        for (const width of [320, 1152, 1280]) {
           await page.setViewportSize({ width, height: 900 });
           await page.goto(base + "/page/support", { waitUntil: "networkidle" });
           const result = await new AxeBuilder({ page }).withTags(TAGS).analyze();
