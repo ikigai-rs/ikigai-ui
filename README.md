@@ -301,8 +301,8 @@ includes versioned capabilities and limits as well as kinds.
 The `emacs` descriptor (ledger #5396, `docs/design/emacs-target.md`) describes a renderer that
 lives outside this repository, the Emacs text face in
 [ikigai-emacs](https://github.com/ikigai-rs/ikigai-emacs), named by its `renderer` field. Its
-`status` field says that renderer is an experiment: not released, and not yet tested against
-this descriptor. It renders group, heading, text, link, table, form, field, choice, option and button. Nav and list
+`status` field says that renderer is released: its tests hold its drawers to this descriptor.
+It is installed from its main branch, which is tested against copies of this descriptor and the demo screens. It renders group, heading, text, link, table, form, field, choice, option and button. Nav and list
 become a group that keeps their items. Status, image, visual and scene become their fallback
 text. No element is claimed. Its optional `loses` field says, per rendered kind and property,
 what that face draws without the meaning (a heading's level, a cell's headers, a field's

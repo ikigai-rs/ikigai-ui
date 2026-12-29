@@ -20,8 +20,8 @@
 //!
 //! The `emacs` descriptor (ledger #5396, `docs/design/emacs-target.md`) is a contract for a
 //! renderer OUTSIDE this repository: [`Descriptor::renderer`] says where it lives, and
-//! [`Descriptor::status`] how far it is. Today it is an experiment
-//! ([`RendererStatus::Experiment`]): not released, and not yet tested against this descriptor.
+//! [`Descriptor::status`] how far it is. It is released ([`RendererStatus::Released`]):
+//! its tests hold its drawers to this descriptor.
 //! What it draws
 //! of a kind without the meaning is [`Descriptor::loses`]; [`Descriptor::losses`] says it for
 //! one screen.
