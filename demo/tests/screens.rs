@@ -19,8 +19,20 @@ fn the_contact_outline_compiles_to_the_generated_form_and_a_reference() {
     let form = format!("{}{}", ikigai_ui::FORM_RESOURCE, ikigai_ui_demo::CONTACT);
     let screen = read(&kernel, "urn:iki:ui:screen:name:contact", Scope::empty()).unwrap();
     assert_eq!(screen.kind, "group");
+    // The form is a reference since ledger #5205: a caller who may not send a message sees its
+    // fallback, and one who may sees the generated form in its place.
+    let gate = &screen.children[0];
+    assert_eq!(gate.kind, "reference");
     assert_eq!(
-        screen.children[0],
+        gate.properties["resource"],
+        Value::Text(ikigai_ui_demo::CONTACT_FORM.into())
+    );
+    assert_eq!(
+        gate.properties["fallback"],
+        Value::Text(ikigai_ui_demo::FORM_WITHHELD.into())
+    );
+    assert_eq!(
+        read(&kernel, ikigai_ui_demo::CONTACT_FORM, Scope::empty()).unwrap(),
         read(&kernel, &form, Scope::empty()).unwrap()
     );
     // The screen holds the inbox's name, never its value (ledger #3361).

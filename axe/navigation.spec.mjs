@@ -264,3 +264,81 @@ for (const [form, base] of Object.entries(FORMS)) {
     await context.close();
   });
 }
+
+// The "choose a demo person" step (ledger #5205), over two doors with `--person-step`: one with
+// the hand-written header (NAV_PERSON_PLAIN), one opened in the rail (NAV_PERSON). The step
+// page joins the sideways-scroll checks; it is a form whose controls are labeled, reachable and
+// operable by keyboard, with the demonstration notice read before them; axe finds nothing in it.
+const PERSON_DOORS = { plain: process.env.NAV_PERSON_PLAIN, rail: process.env.NAV_PERSON };
+for (const [name, base] of Object.entries(PERSON_DOORS)) {
+  if (!base) throw new Error("set NAV_PERSON and NAV_PERSON_PLAIN to demo doors with --person-step (scripts/screenshots.sh does)");
+}
+
+for (const [name, base] of Object.entries(PERSON_DOORS)) {
+  test.describe(`person step (${name})`, () => {
+    test(`person step (${name}): no sideways scroll at 320, 768, 1280 px, text 100% and 200%`, async ({ page }) => {
+      await page.context().addCookies([{ name: "uidemo-person", value: "narrow", url: base }]);
+      for (const width of [320, 768, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const path of ["/person", "/page/contact", "/page/preferences"]) {
+          for (const scale of ["100%", "200%"]) {
+            await page.goto(base + path, { waitUntil: "networkidle" });
+            await page.evaluate((s) => { document.documentElement.style.fontSize = s; }, scale);
+            expect(await sideways(page), `${name} ${path} ${width}px ${scale}: no sideways scroll`).toBeLessThanOrEqual(1);
+          }
+        }
+      }
+    });
+
+    test(`person step (${name}): axe finds nothing at 320 and 1280`, async ({ page }) => {
+      for (const width of [320, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const path of ["/person", "/page/gallery"]) {
+          await page.goto(base + path, { waitUntil: "networkidle" });
+          const result = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+          expect(result.violations.map((v) => `${v.id}: ${v.help}`), `${name} ${path} ${width}px`).toEqual([]);
+        }
+      }
+    });
+
+    test(`person step (${name}): the notice comes first, every control is labeled, and the keyboard chooses`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.goto(base + "/person", { waitUntil: "networkidle" });
+      await expect(page).toHaveTitle(/a demonstration, not authentication/);
+      // The notice is before the form in reading order, and describes it.
+      const before = await page.evaluate(() => {
+        const notice = document.getElementById("notice");
+        const form = document.querySelector("main form");
+        return !!(notice.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING);
+      });
+      expect(before, "the notice is read before the controls").toBe(true);
+      await expect(page.locator("main form")).toHaveAttribute("aria-describedby", "notice");
+      // Every control has a name.
+      for (const label of ["Owner", "Reader", "Narrow", "Nobody"]) {
+        await expect(page.getByRole("radio", { name: label, exact: true })).toHaveCount(1);
+      }
+      await expect(page.getByRole("button", { name: "Use this person" })).toHaveCount(1);
+      await expect(page.getByRole("group", { name: "Demo person" }).first()).toBeVisible();
+      // By keyboard alone: Tab to the checked radio (Nobody), arrow to Owner, Tab to the
+      // button, Enter. The page that follows says who is chosen, in the host's header.
+      let focused = "";
+      for (let i = 0; i < 20 && focused !== "person"; i++) {
+        await page.keyboard.press("Tab");
+        focused = await page.evaluate(() => document.activeElement && document.activeElement.getAttribute("name"));
+      }
+      expect(focused, "Tab reaches the choice").toBe("person");
+      await page.keyboard.press("ArrowDown");
+      await expect(page.getByRole("radio", { name: "Owner", exact: true })).toBeChecked();
+      await page.keyboard.press("Tab");
+      await expect(page.getByRole("button", { name: "Use this person" })).toBeFocused();
+      await Promise.all([page.waitForURL(base + "/"), page.keyboard.press("Enter")]);
+      await expect(page.locator(".uidemo-person strong")).toHaveText("Owner");
+      // "Switch person" and "Leave" are in the header, and Leave works by keyboard.
+      await expect(page.getByRole("link", { name: "Switch person" })).toHaveCount(1);
+      const leave = page.getByRole("button", { name: "Leave" });
+      await leave.focus();
+      await Promise.all([page.waitForURL(base + "/"), page.keyboard.press("Enter")]);
+      await expect(page.locator(".uidemo-person")).toContainText("nobody chosen");
+    });
+  });
+}

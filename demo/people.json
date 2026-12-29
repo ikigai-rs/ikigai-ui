@@ -1,0 +1,42 @@
+{
+  "note": "The demo's three people and every grant each holds (ledger #5205). A DEMONSTRATION, NOT AUTHENTICATION: choosing a person at /person is not signing in, the step is served only on a loopback door, and a real host binds a credential to its holder. Nothing here is real identity or data.",
+  "person": [
+    {
+      "name": "owner",
+      "label": "Owner",
+      "iri": "urn:person:owner",
+      "summary": "May read and write everything the demo has.",
+      "grant": [
+        "urn:cap:uidemo:contact:write",
+        "urn:cap:uidemo:submission:read",
+        "urn:cap:uidemo:inbox:read",
+        "urn:cap:uidemo:submission:field:email:read",
+        "urn:cap:ui:workspace:write:person:urn:person:demo",
+        "urn:cap:ui:workspace:write:person:urn:person:owner",
+        "urn:cap:kernel:inspect"
+      ]
+    },
+    {
+      "name": "reader",
+      "label": "Reader",
+      "iri": "urn:person:reader",
+      "summary": "May read what the owner may, and write nothing: no message, no workspace change.",
+      "grant": [
+        "urn:cap:uidemo:submission:read",
+        "urn:cap:uidemo:inbox:read",
+        "urn:cap:uidemo:submission:field:email:read"
+      ]
+    },
+    {
+      "name": "narrow",
+      "label": "Narrow",
+      "iri": "urn:person:narrow",
+      "summary": "May send a message and arrange their own workspace, may read the stored messages without the sender's email, and may not read the inbox.",
+      "grant": [
+        "urn:cap:uidemo:contact:write",
+        "urn:cap:uidemo:submission:read",
+        "urn:cap:ui:workspace:write:person:urn:person:narrow"
+      ]
+    }
+  ]
+}

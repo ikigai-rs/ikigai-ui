@@ -19,11 +19,20 @@
 //! | `urn:iki:ui:screen:name:preferences` | composition | the demo person's preferences screen ([`ikigai_ui::preference::screen_at`]), read fresh from their preferences and hanging from that one resource, so a change recomputes it; the page `preferences` shows it |
 //! | `urn:iki:uidemo:page:workspace:{iri}` | composition | a workspace in the shell ([`ikigai_ui::Pages::workspaces`]); the door's `/workspace/{iri}` ([`WORKSPACE_PATH`]) |
 //!
+//! | `urn:iki:uidemo:person` | service | with `--person-step` only (ledger #5205): the "choose a demo person" step, a demonstration and NOT authentication ([`people`]); the door's `/person` |
+//! | `urn:iki:uidemo:my:workspace` | composition | with `--person-step`: the viewer's own `contacts` workspace in the shell ([`MY_WORKSPACE`]); the door's `/my/workspace` |
+//!
+//! With the step off the demo has one fixed person ([`PERSON`]) and no sign-in. With it on,
+//! every request composes under the chosen demo person's capability, resolved per request by
+//! the door ([`people::People::cap_fn`]); [`viewer`] reads who that is from the capability.
+//!
 //! The contact form is not written by hand: it is the `form` node ikigai-ui generates from the
 //! contact resource's own contract (the same model its OpenAPI description is projected from),
 //! rendered by the html target and submitted to the Sink that contract describes.
 
 #![forbid(unsafe_code)]
+
+pub mod people;
 
 use std::sync::{Arc, Mutex};
 
@@ -59,8 +68,20 @@ pub const CONTACT_WRITE: &str = "urn:cap:uidemo:contact:write";
 /// What reading the submissions requires; the door does NOT grant it (who wrote what is not
 /// public, and sign-in comes later, ledger #2169).
 pub const SUBMISSION_READ: &str = "urn:cap:uidemo:submission:read";
-/// The latest submission's sender, as a UI node: read only under [`SUBMISSION_READ`].
+/// The latest submission's sender, as a UI node: read only under [`SUBMISSION_READ`] and
+/// [`INBOX_READ`].
 pub const INBOX: &str = "urn:iki:uidemo:inbox";
+/// What reading the inbox requires beside [`SUBMISSION_READ`] (ledger #5205): the narrow demo
+/// person may read the stored messages but not the inbox. The door grants neither.
+pub const INBOX_READ: &str = "urn:cap:uidemo:inbox:read";
+/// What reading a stored message's `email` field requires (ledger #5205): a caller without it
+/// reads every message with that field absent.
+pub const EMAIL_READ: &str = "urn:cap:uidemo:submission:field:email:read";
+/// The contact form, read only under [`CONTACT_WRITE`]: the contact screen references it, so a
+/// caller who may not send a message sees [`FORM_WITHHELD`] and no form (ledger #5205).
+pub const CONTACT_FORM: &str = "urn:iki:uidemo:contact:form";
+/// What the contact screen shows of [`CONTACT_FORM`] to a caller without the write grant.
+pub const FORM_WITHHELD: &str = "Sending a message needs the contact write grant.";
 /// What the contact screen shows of [`INBOX`] to a caller without the grant: its reference's
 /// fallback text (ledger #3361). The door grants no read, so every visitor sees this.
 pub const INBOX_WITHHELD: &str =
@@ -152,6 +173,8 @@ pub const CONFIG_SEXPRS: [(&str, &str); 7] = [
 pub const MESSAGE_COUNT: &str = "urn:iki:uidemo:count:name:message";
 /// How many example lenses the lenses page lists, as a whole number: the lenses entry's count.
 pub const LENS_COUNT: &str = "urn:iki:uidemo:count:name:lens";
+/// The viewer's own workspace page (ledger #5205), served at [`people::MY_WORKSPACE_PATH`].
+pub const MY_WORKSPACE: &str = "urn:iki:uidemo:my:workspace";
 /// The "Go to" box's address: a plain GET form whose field `q` names a page.
 pub const GOTO_PATH: &str = "/goto";
 /// The page "Go to" shows when no page has the name asked for.
@@ -162,7 +185,18 @@ pub const GOTO_PAGE: (&str, &str) = ("goto", "Go to");
 /// ui-config, or when the config the host opens in arranges one; otherwise the demo serves its
 /// hand-written header as before.
 pub fn navigation() -> ikigai_ui::navigation::Navigation {
+    navigation_for(false)
+}
+
+/// [`navigation`]; with the person step on (`step`, ledger #5205) its Workspace entry is the
+/// viewer's own workspace ([`people::MY_WORKSPACE_PATH`]).
+pub fn navigation_for(step: bool) -> ikigai_ui::navigation::Navigation {
     use ikigai_ui::navigation::{Entry, Navigation};
+    let workspace = if step {
+        people::MY_WORKSPACE_PATH
+    } else {
+        WORKSPACE_PATH
+    };
     Navigation::new(
         &[("explore", "Explore"), ("talk", "Talk to us")],
         vec![
@@ -171,7 +205,7 @@ pub fn navigation() -> ikigai_ui::navigation::Navigation {
             Entry::new("lenses", "Lenses", &page_href(LENSES_PAGE), "explore")
                 .page(LENSES_PAGE)
                 .count(LENS_COUNT, "lenses to try"),
-            Entry::new("workspace", "Workspace", WORKSPACE_PATH, "explore")
+            Entry::new("workspace", "Workspace", workspace, "explore")
                 .page_ending(&format!(":resource:{WORKSPACE}")),
             Entry::new("contact", "Contact", &page_href("contact"), "talk")
                 .page("contact")
@@ -200,6 +234,9 @@ pub struct Host {
     pub configs: ikigai_ui::config::Configs,
     /// The preferences, offering the configs a person may choose.
     pub preferences: ikigai_ui::preference::Preferences,
+    /// The "choose a demo person" step (ledger #5205) and its people, when `--person-step`
+    /// turns it on; `None` (the default) is the demo as before, its one fixed person included.
+    pub people: Option<people::People>,
 }
 
 impl Host {
@@ -209,6 +246,7 @@ impl Host {
         Ok(Host {
             preferences: ikigai_ui::preference::Preferences::new().offering(configs.clone()),
             configs,
+            people: None,
         })
     }
 
@@ -220,7 +258,14 @@ impl Host {
         Ok(Host {
             preferences: ikigai_ui::preference::Preferences::new().offering(configs.clone()),
             configs,
+            people: self.people.clone(),
         })
+    }
+
+    /// This host with the "choose a demo person" step on, over the shipped people.
+    pub fn with_people(mut self) -> Self {
+        self.people = Some(people::People::shipped());
+        self
     }
 }
 
@@ -254,15 +299,19 @@ pub struct Submission {
 }
 
 impl Submission {
-    fn json(&self) -> serde_json::Value {
-        serde_json::json!({
+    /// As JSON; `email` is absent unless `email` (the caller holds [`EMAIL_READ`]).
+    fn json(&self, email: bool) -> serde_json::Value {
+        let mut v = serde_json::json!({
             "@id": format!("{SUBMISSION_ID}{}", self.id),
             "id": self.id,
             "name": self.name,
-            "email": self.email,
             "topic": self.topic,
             "message": self.message,
-        })
+        });
+        if email {
+            v["email"] = self.email.clone().into();
+        }
+        v
     }
 }
 
@@ -404,12 +453,38 @@ fn contact(store: Store) -> FnEndpoint {
     .with_description(contact_description())
 }
 
+/// [`CONTACT_FORM`]: the form generated from the contact contract, read only by a caller who may
+/// send a message. The contact screen references it, so a caller without [`CONTACT_WRITE`] gets
+/// the withheld text and no control (ledger #5205).
+fn contact_form() -> AsyncFnEndpoint {
+    AsyncFnEndpoint::new(
+        "uidemo-contact-form",
+        |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+            Box::pin(async move {
+                let form = format!("{}{CONTACT}", ikigai_ui::FORM_RESOURCE);
+                inv.issue(Request::new(Verb::Source, Iri::parse(form).expect("an IRI")))
+                    .await
+            })
+        },
+    )
+    .with_description(
+        Description::new("uidemo-contact-form")
+            .title("The contact form")
+            .summary("The form generated from the contact service's contract, for a caller who may send a message.")
+            .verb(Verb::Source)
+            .verb(Verb::Meta)
+            .requires(CONTACT_WRITE)
+            .output(ikigai_ui::model::MEDIA_TYPE),
+    )
+}
+
 fn submissions(store: Store) -> FnEndpoint {
-    FnEndpoint::new("uidemo-submission", move |_: &Invocation<'_>| {
+    FnEndpoint::new("uidemo-submission", move |inv: &Invocation<'_>| {
         let held = store
             .lock()
             .map_err(|_| Error::Endpoint("poisoned".into()))?;
-        let all: Vec<_> = held.iter().map(Submission::json).collect();
+        let email = inv.capability.satisfies(EMAIL_READ);
+        let all: Vec<_> = held.iter().map(|s| s.json(email)).collect();
         Ok(Representation::new(
             ReprType::new(JSON),
             serde_json::to_vec(&all).map_err(|e| Error::Endpoint(e.to_string()))?,
@@ -439,7 +514,8 @@ fn submission(store: Store) -> FnEndpoint {
             .ok_or_else(|| Error::NotFound(format!("no submission `{id}`")))?;
         Ok(Representation::new(
             ReprType::new(JSON),
-            serde_json::to_vec(&found.json()).map_err(|e| Error::Endpoint(e.to_string()))?,
+            serde_json::to_vec(&found.json(inv.capability.satisfies(EMAIL_READ)))
+                .map_err(|e| Error::Endpoint(e.to_string()))?,
         ))
     })
     .with_description(
@@ -455,15 +531,16 @@ fn submission(store: Store) -> FnEndpoint {
 }
 
 fn inbox(store: Store) -> FnEndpoint {
-    FnEndpoint::new("uidemo-inbox", move |_: &Invocation<'_>| {
+    FnEndpoint::new("uidemo-inbox", move |inv: &Invocation<'_>| {
         let held = store
             .lock()
             .map_err(|_| Error::Endpoint("poisoned".into()))?;
         let content = match held.last() {
-            Some(s) => format!(
+            Some(s) if inv.capability.satisfies(EMAIL_READ) => format!(
                 "Latest message from {} ({}), about {}.",
                 s.name, s.email, s.topic
             ),
+            Some(s) => format!("Latest message from {}, about {}.", s.name, s.topic),
             None => "No messages yet.".to_string(),
         };
         let node = serde_json::json!({"kind": "text", "properties": {"content": content}});
@@ -479,6 +556,7 @@ fn inbox(store: Store) -> FnEndpoint {
             .verb(Verb::Source)
             .verb(Verb::Meta)
             .requires(SUBMISSION_READ)
+            .requires(INBOX_READ)
             .output(ikigai_ui::model::MEDIA_TYPE),
     )
 }
@@ -503,6 +581,10 @@ pub const SHARED_WORKSPACE: &str = "urn:iki:ui:workspace:person:urn:person:alice
 /// What a write to [`SHARED_WORKSPACE`]'s partition requires: Alice's own write, which the
 /// demo's door never grants, so Alice's atom is never written.
 pub const SHARED_WRITE: &str = "urn:cap:ui:workspace:write:person:urn:person:alice";
+/// Any person's workspace write, the copy's declared need with the person step on (ledger
+/// #5205): a required scope ending in `*` is held by any scope it prefixes. The copy itself
+/// then requires the viewer's own write ([`ikigai_ui::workspace::write_scope`]).
+pub const ANY_WORKSPACE_WRITE: &str = "urn:cap:ui:workspace:write:person:*";
 /// Where the door serves [`SHARED_WORKSPACE`].
 pub const SHARED_PATH: &str =
     "/workspace/urn:iki:ui:workspace:person:urn:person:alice:name:contacts";
@@ -515,7 +597,15 @@ fn shared_atom() -> Vec<u8> {
     ikigai_ui::workspace::atom(&ws)
 }
 
-fn layouts() -> Layouts {
+/// The store at start: the demo's workspace and Alice's, and with the person step on, each
+/// demo person's own `contacts` workspace, from the same fixture (ledger #5205).
+fn layouts(people: Option<&people::People>) -> Layouts {
+    let own = people.into_iter().flat_map(|p| p.all()).map(|p| {
+        (
+            own_workspace(&p.iri),
+            vec![WORKSPACE_ATOM.as_bytes().to_vec()],
+        )
+    });
     Arc::new(Mutex::new(
         [
             (
@@ -525,8 +615,27 @@ fn layouts() -> Layouts {
             (SHARED_WORKSPACE.to_string(), vec![shared_atom()]),
         ]
         .into_iter()
+        .chain(own)
         .collect(),
     ))
+}
+
+/// The viewer a request composes for: the person its capability names, else the demo's one
+/// fixed person ([`PERSON`]), who is the viewer with the step off and for nobody chosen.
+/// Resolved per request from the capability, never from a global.
+pub fn viewer(cap: &ikigai_core::Capability) -> &str {
+    cap.principal().unwrap_or(PERSON)
+}
+
+/// `person`'s kernel debugger workspace: their `debug`, as [`DEBUG_WORKSPACE`] is the demo
+/// person's. With the person step on, each demo person's is mounted (ledger #5205).
+pub fn own_debug_workspace(person: &str) -> String {
+    ikigai_ui::workspace::name(person, ikigai_ui::debug::WORKSPACE_NAME).expect("a person's IRI")
+}
+
+/// `person`'s own workspace: their `contacts`, as [`WORKSPACE`] is the demo person's.
+pub fn own_workspace(person: &str) -> String {
+    ikigai_ui::workspace::name(person, "contacts").expect("a person's IRI")
 }
 
 fn held(layouts: &Layouts) -> Result<std::sync::MutexGuard<'_, Versions>, Error> {
@@ -536,9 +645,9 @@ fn held(layouts: &Layouts) -> Result<std::sync::MutexGuard<'_, Versions>, Error>
 }
 
 /// The workspace a binding names (`who`, `name`), as its IRI, when the store holds it.
-fn bound(inv: &Invocation<'_>) -> Result<String, Error> {
-    // A binding in the demo's own partition names no `who`.
-    let who = inv.bindings.get("who").unwrap_or(PERSON);
+fn bound(inv: &Invocation<'_>, partition: &str) -> Result<String, Error> {
+    // A binding in one person's own partition names no `who`: it is `partition`.
+    let who = inv.bindings.get("who").unwrap_or(partition);
     let name = inv.bindings.get("name").unwrap_or_default();
     let iri = ikigai_ui::workspace::name(who, name)?;
     match ikigai_ui::workspace::parse_name(&iri) {
@@ -565,7 +674,7 @@ fn saved_rep(n: usize, bytes: &[u8]) -> Representation {
 
 fn workspace_atom(layouts: Layouts) -> FnEndpoint {
     FnEndpoint::new("uidemo-workspace", move |inv: &Invocation<'_>| {
-        let iri = bound(inv)?;
+        let iri = bound(inv, PERSON)?;
         let held = held(&layouts)?;
         let versions = held
             .get(&iri)
@@ -594,7 +703,7 @@ fn workspace_atom(layouts: Layouts) -> FnEndpoint {
 
 fn workspace_version(layouts: Layouts) -> FnEndpoint {
     FnEndpoint::new("uidemo-workspace-version", move |inv: &Invocation<'_>| {
-        let iri = bound(inv)?;
+        let iri = bound(inv, PERSON)?;
         let n = inv.bindings.get("n").unwrap_or_default();
         let held = held(&layouts)?;
         let versions = held
@@ -635,9 +744,13 @@ fn body_pairs(inv: &Invocation<'_>) -> Result<std::collections::BTreeMap<String,
         .collect())
 }
 
-fn workspace_edit(id: &'static str, layouts: Layouts, write: &'static str) -> FnEndpoint {
+/// `partition`: the one person whose partition the binding's template writes out (it names no
+/// `{who}`), else `None` for a template that binds `{who}`.
+fn workspace_edit(id: &str, layouts: Layouts, write: &str, partition: Option<&str>) -> FnEndpoint {
+    let who = partition.is_none();
+    let partition = partition.unwrap_or(PERSON).to_string();
     FnEndpoint::new(id, move |inv: &Invocation<'_>| {
-        let iri = bound(inv)?;
+        let iri = bound(inv, &partition)?;
         let args = body_pairs(inv)?;
         let mut held = held(&layouts)?;
         let versions = held
@@ -658,13 +771,22 @@ fn workspace_edit(id: &'static str, layouts: Layouts, write: &'static str) -> Fn
          version and writes the next one; refused, naming why, when the result breaks a bound, \
          and as a conflict (409) when if-version is not the latest.",
         write,
-        write != WORKSPACE_WRITE,
+        who,
     ))
 }
 
-fn workspace_revert(id: &'static str, layouts: Layouts, write: &'static str) -> FnEndpoint {
+/// `partition`: the one person whose partition the binding's template writes out (it names no
+/// `{who}`), else `None` for a template that binds `{who}`.
+fn workspace_revert(
+    id: &str,
+    layouts: Layouts,
+    write: &str,
+    partition: Option<&str>,
+) -> FnEndpoint {
+    let who = partition.is_none();
+    let partition = partition.unwrap_or(PERSON).to_string();
     FnEndpoint::new(id, move |inv: &Invocation<'_>| {
-        let iri = bound(inv)?;
+        let iri = bound(inv, &partition)?;
         let args = body_pairs(inv)?;
         let mut held = held(&layouts)?;
         let versions = held
@@ -698,17 +820,22 @@ fn workspace_revert(id: &'static str, layouts: Layouts, write: &'static str) -> 
         "Writes the next version with the layout of an earlier one, to-version. History is \
          never rewritten.",
         write,
-        write != WORKSPACE_WRITE,
+        who,
     ))
 }
 
-/// `{workspace}:copy` (ledger #3954): version 1 of a new name in the demo viewer's own
-/// partition, with the latest version's layout and the body's `label`. A copy of someone
+/// `{workspace}:copy` (ledger #3954): version 1 of a new name in the viewer's own partition
+/// ([`viewer`]), with the latest version's layout and the body's `label`. A copy of someone
 /// else's workspace says the one sentence for a shared workspace; the owner's atom is read,
 /// never written.
-fn workspace_copy(layouts: Layouts) -> FnEndpoint {
+///
+/// With the person step on (`step`, ledger #5205) the copy is declared under any person's
+/// workspace write ([`ANY_WORKSPACE_WRITE`]), since a contract cannot name the caller, and the
+/// endpoint itself requires the viewer's OWN write: a person with no workspace write (the
+/// reader) is not offered it, and one who holds only someone else's is refused here.
+fn workspace_copy(layouts: Layouts, step: bool) -> FnEndpoint {
     FnEndpoint::new("uidemo-workspace-copy", move |inv: &Invocation<'_>| {
-        let from = bound(inv)?;
+        let from = bound(inv, PERSON)?;
         let args = body_pairs(inv)?;
         let mut held = held(&layouts)?;
         let latest = held
@@ -722,10 +849,22 @@ fn workspace_copy(layouts: Layouts) -> FnEndpoint {
             .filter(|l| !l.is_empty())
             .unwrap_or_else(|| ikigai_ui::workspace::copy_label(&latest.label));
         let copy = ikigai_ui::workspace::copied(&latest, &label)?;
-        let iri = ikigai_ui::workspace::copy_name(PERSON, &label, |n| held.contains_key(n))?;
+        // Into the viewer's own partition (ledger #5205), which they must be able to write.
+        let me = viewer(inv.capability);
+        if !inv
+            .capability
+            .satisfies(&ikigai_ui::workspace::write_scope(me))
+        {
+            let scope = ikigai_ui::workspace::write_scope(me);
+            return Err(Error::Denied(ikigai_core::Denial::lacking(
+                format!("a copy is written in your own partition, which you may not write ({me})"),
+                vec![scope],
+            )));
+        }
+        let iri = ikigai_ui::workspace::copy_name(me, &label, |n| held.contains_key(n))?;
         held.insert(iri.clone(), vec![ikigai_ui::workspace::atom(&copy)]);
         let owner = ikigai_ui::workspace::parse_name(&from).map(|(p, _)| p);
-        let sentence = match owner.filter(|p| *p != PERSON) {
+        let sentence = match owner.filter(|p| *p != me) {
             Some(p) => {
                 let who = PEOPLE
                     .iter()
@@ -744,7 +883,11 @@ fn workspace_copy(layouts: Layouts) -> FnEndpoint {
         "Copy a workspace into your own",
         "Writes version 1 of a new workspace in your own partition with this one's latest \
          layout and the label given (label); the workspace copied is only read.",
-        WORKSPACE_WRITE,
+        if step {
+            ANY_WORKSPACE_WRITE
+        } else {
+            WORKSPACE_WRITE
+        },
         true,
     ))
 }
@@ -818,13 +961,34 @@ fn edit_description(id: &str, title: &str, summary: &str, write: &str, who: bool
 
 /// The service: the contact Sink and the submissions, over `store`; and the workspace atom.
 pub fn service(store: Store) -> EndpointSpace {
-    let layouts = layouts();
+    service_for(store, None)
+}
+
+/// [`service`], and with `people` (the person step, ledger #5205) each demo person's own
+/// partition, seeded with their `contacts` workspace and written only under their own write
+/// ([`ikigai_ui::workspace::write_scope`]): a person without it sees no edit control.
+pub fn service_for(store: Store, people: Option<&people::People>) -> EndpointSpace {
+    let layouts = layouts(people);
     let p = "urn:iki:ui:workspace:person:";
     let t = |s: String| UriTemplate::parse(s).expect("a template");
+    let mut space = EndpointSpace::new();
+    for person in people.into_iter().flat_map(|p| p.all()) {
+        let (iri, write) = (&person.iri, ikigai_ui::workspace::write_scope(&person.iri));
+        let id = |op: &str| format!("uidemo-workspace-{op}-person-{}", person.name);
+        space = space
+            .bind(
+                t(format!("{p}{iri}:name:{{name}}:edit")),
+                workspace_edit(&id("edit"), layouts.clone(), &write, Some(iri)),
+            )
+            .bind(
+                t(format!("{p}{iri}:name:{{name}}:revert")),
+                workspace_revert(&id("revert"), layouts.clone(), &write, Some(iri)),
+            );
+    }
     // First match wins, so each suffix is bound before the bare name its `{name}` would
     // otherwise swallow. The demo's own partition is written under its own write; Alice's
     // under hers, which the door never grants (ledger #3954).
-    EndpointSpace::new()
+    space
         // The selection workspace is read only: its bare name and its one saved version are
         // bound before the templates, and no store holds it, so no edit is ever written.
         .bind(
@@ -837,11 +1001,16 @@ pub fn service(store: Store) -> EndpointSpace {
         )
         .bind(
             t(format!("{p}urn:person:demo:name:{{name}}:edit")),
-            workspace_edit("uidemo-workspace-edit", layouts.clone(), WORKSPACE_WRITE),
+            workspace_edit(
+                "uidemo-workspace-edit",
+                layouts.clone(),
+                WORKSPACE_WRITE,
+                Some(PERSON),
+            ),
         )
         .bind(
             t(format!("{p}{{who}}:name:{{name}}:edit")),
-            workspace_edit("uidemo-shared-edit", layouts.clone(), SHARED_WRITE),
+            workspace_edit("uidemo-shared-edit", layouts.clone(), SHARED_WRITE, None),
         )
         .bind(
             t(format!("{p}{{who}}:name:{{name}}:addable")),
@@ -849,15 +1018,20 @@ pub fn service(store: Store) -> EndpointSpace {
         )
         .bind(
             t(format!("{p}urn:person:demo:name:{{name}}:revert")),
-            workspace_revert("uidemo-workspace-revert", layouts.clone(), WORKSPACE_WRITE),
+            workspace_revert(
+                "uidemo-workspace-revert",
+                layouts.clone(),
+                WORKSPACE_WRITE,
+                Some(PERSON),
+            ),
         )
         .bind(
             t(format!("{p}{{who}}:name:{{name}}:revert")),
-            workspace_revert("uidemo-shared-revert", layouts.clone(), SHARED_WRITE),
+            workspace_revert("uidemo-shared-revert", layouts.clone(), SHARED_WRITE, None),
         )
         .bind(
             t(format!("{p}{{who}}:name:{{name}}:copy")),
-            workspace_copy(layouts.clone()),
+            workspace_copy(layouts.clone(), people.is_some()),
         )
         .bind(
             t(format!("{p}{{who}}:name:{{name}}:version:{{n}}")),
@@ -868,6 +1042,7 @@ pub fn service(store: Store) -> EndpointSpace {
             workspace_atom(layouts),
         )
         .bind(Exact::new(CONTACT), contact(store.clone()))
+        .bind(Exact::new(CONTACT_FORM), contact_form())
         .bind(Exact::new(INBOX), inbox(store.clone()))
         .bind(Exact::new(SUBMISSION), submissions(store.clone()))
         .bind(
@@ -904,19 +1079,24 @@ fn page_href(name: &str) -> String {
     format!("/page/{name}")
 }
 
-fn gallery_links() -> String {
+/// The gallery's links. `viewer` ([`viewer`]) opens their own workspace and debugger: with the
+/// step off, and for nobody chosen, that is the demo person's, as before (ledger #5205).
+fn gallery_links(viewer: &str) -> String {
+    let workspace = format!("/workspace/{}", own_workspace(viewer));
+    let debug = own_debug_workspace(viewer);
     format!(
         "<section aria-labelledby=\"explore-demo\">\n<h2 id=\"explore-demo\">Explore the demo</h2>\n<ul>\n\
-         <li><a href=\"{WORKSPACE_PATH}\">Workspace</a> — Arrange contact views with tabs and panes you can resize, collapse, maximize or add.</li>\n\
+         <li><a href=\"{workspace}\">Workspace</a> — Arrange contact views with tabs and panes you can resize, collapse, maximize or add.</li>\n\
          <li><a href=\"{}\">Lenses</a> — See the same contact data as a graph, table, list, dashboard or validation report.</li>\n\
-         <li><a href=\"/workspace/{DEBUG_WORKSPACE}\">Kernel debugger</a> — See what this host's kernel binds, what it caches and what you may do, and how a name resolves, in six linked panes.</li>\n\
+         <li><a href=\"/workspace/{debug}\">Kernel debugger</a> — See what this host's kernel binds, what it caches and what you may do, and how a name resolves, in six linked panes.</li>\n\
          </ul>\n</section>",
         page_href(LENSES_PAGE)
     )
 }
 
-/// The "Go to" page when no page has the name asked for: every page, by name.
-fn goto_fragment() -> String {
+/// The "Go to" page when no page has the name asked for: every page, by name, and the
+/// viewer's own workspace.
+fn goto_fragment(viewer: &str) -> String {
     let mut body =
         String::from("<h1>Go to</h1>\n<p>No page has that name. These are the pages:</p>\n<ul>\n");
     for (name, title) in PAGES {
@@ -926,7 +1106,8 @@ fn goto_fragment() -> String {
         ));
     }
     body.push_str(&format!(
-        "<li><a href=\"{WORKSPACE_PATH}\">Workspace</a></li>\n</ul>"
+        "<li><a href=\"/workspace/{}\">Workspace</a></li>\n</ul>",
+        own_workspace(viewer)
     ));
     body
 }
@@ -1101,7 +1282,13 @@ pub fn site_with(switching: bool) -> EndpointSpace {
 /// [`site`], with the layout link beside the theme chooser when `switching`, and the
 /// hand-written header left out when `declared`: the declared navigation draws the pages then.
 pub fn site_declared(switching: bool, declared: bool) -> EndpointSpace {
-    let space = site_space(!declared);
+    site_for(switching, declared, None)
+}
+
+/// [`site_declared`], and with `people` (the person step, ledger #5205) the host's own header
+/// carries the chosen person, "Switch person" and "Leave", on every page.
+pub fn site_for(switching: bool, declared: bool, people: Option<&people::People>) -> EndpointSpace {
+    let space = site_space(!declared, people.cloned());
     if !switching {
         return space;
     }
@@ -1132,9 +1319,27 @@ pub fn site_declared(switching: bool, declared: bool) -> EndpointSpace {
     )
 }
 
+/// The host's person bar (ledger #5205): who is chosen, labeled a demonstration, with
+/// "Switch person" (the step) and "Leave" (a form choosing nobody), reachable on every page.
+pub fn person_bar(chosen: Option<&people::Person>) -> String {
+    let who = match chosen {
+        Some(p) => format!("<strong>{}</strong>", html_text(&p.label)),
+        None => "nobody chosen".to_string(),
+    };
+    format!(
+        "<div class=\"uidemo-person\" role=\"group\" aria-label=\"Demo person\">\
+         <span>Demo person (a demonstration, not sign-in): {who}.</span> \
+         <a href=\"{step}\">Switch person</a> \
+         <form method=\"post\" action=\"{step}\" class=\"uidemo-leave\">\
+         <input type=\"hidden\" name=\"person\" value=\"\">\
+         <button type=\"submit\">Leave</button></form></div>",
+        step = people::STEP_PATH,
+    )
+}
+
 /// The demo's own names; `header` keeps its hand-written header (no declared navigation). Without it
 /// the header holds nothing of the demo's: the declared navigation draws the pages instead.
-fn site_space(header: bool) -> EndpointSpace {
+fn site_space(header: bool, people: Option<people::People>) -> EndpointSpace {
     let hand_written = header;
     let header = PAGES
         .iter()
@@ -1150,6 +1355,14 @@ fn site_space(header: bool) -> EndpointSpace {
         })
         .collect::<String>();
     let header = if hand_written {
+        // With the person step, the header's Workspace link is the viewer's own.
+        let header = match people {
+            Some(_) => header.replace(
+                &format!("href=\"{WORKSPACE_PATH}\""),
+                &format!("href=\"{}\"", people::MY_WORKSPACE_PATH),
+            ),
+            None => header,
+        };
         format!("<nav aria-label=\"Site\"><ul role=\"list\">{header}</ul></nav>")
     } else {
         String::new()
@@ -1157,8 +1370,14 @@ fn site_space(header: bool) -> EndpointSpace {
     EndpointSpace::new()
         .bind(
             Exact::new(format!("{BASE}header")),
-            FnEndpoint::new("uidemo-header", move |_: &Invocation<'_>| {
-                Ok(html(header.clone().into_bytes()).cacheable())
+            FnEndpoint::new("uidemo-header", move |inv: &Invocation<'_>| {
+                let Some(people) = &people else {
+                    return Ok(html(header.clone().into_bytes()).cacheable());
+                };
+                // Per request, under the caller's capability (whose principal partitions the
+                // cache): who is chosen, and the two ways out, always here.
+                let bar = person_bar(people.of(inv.capability));
+                Ok(html(format!("{bar}{header}").into_bytes()).cacheable())
             })
             .with_description(
                 Description::new("uidemo-header")
@@ -1222,7 +1441,7 @@ fn site_space(header: bool) -> EndpointSpace {
                             return lenses_fragment(inv).await;
                         }
                         if name == GOTO_PAGE.0 {
-                            return Ok(html(goto_fragment().into_bytes()));
+                            return Ok(html(goto_fragment(viewer(inv.capability)).into_bytes()));
                         }
                         let (head, iri, face) = fragment_parts(name);
                         let mut request =
@@ -1236,7 +1455,7 @@ fn site_space(header: bool) -> EndpointSpace {
                             body.push_str(&format!("\n<p>{}</p>", html_text(GENERATED_NOTE)));
                         } else if name == "gallery" {
                             body.push('\n');
-                            body.push_str(&gallery_links());
+                            body.push_str(&gallery_links(viewer(inv.capability)));
                         }
                         body.push('\n');
                         let mut bytes = body.into_bytes();
@@ -1325,7 +1544,17 @@ pub async fn prefixes(kernel: &Kernel) -> Result<ikigai_core::Scope, ikigai_core
     Ok(scope)
 }
 
-/// The demo person's preferences ([`PERSON`], one fixed person, no sign-in): the one resource
+/// Where the door takes `person`'s preferences: [`PREFERENCE_PATH`] for the demo's fixed
+/// person, else `/preference/person/{iri}` ([`people::PREFERENCE_PERSON_PATH`], ledger #5205).
+pub fn preference_path(person: &str) -> String {
+    if person == PERSON {
+        PREFERENCE_PATH.to_string()
+    } else {
+        format!("{}{person}", people::PREFERENCE_PERSON_PATH)
+    }
+}
+
+/// The viewer's preferences ([`viewer`]: the chosen demo person, else [`PERSON`]): the one resource
 /// every person's preferences are (readable and writable by that person only), and the
 /// preferences screen, built per read from the person's stated pairs.
 pub fn preferences(prefs: ikigai_ui::preference::Preferences) -> EndpointSpace {
@@ -1346,9 +1575,10 @@ pub fn preferences(prefs: ikigai_ui::preference::Preferences) -> EndpointSpace {
                 ikigai_ui::setting::CONFIG
             )),
             FnEndpoint::new("uidemo-setting-config", move |inv: &Invocation<'_>| {
-                inv.depends_on(preference::name(PERSON)?);
+                let person = viewer(inv.capability);
+                inv.depends_on(preference::name(person)?);
                 let value = settings
-                    .stack(PERSON, ikigai_ui::setting::Stack::new())
+                    .stack(person, ikigai_ui::setting::Stack::new())
                     .resolve(ikigai_ui::setting::CONFIG)
                     .map(|r| r.value)
                     .unwrap_or_default();
@@ -1375,11 +1605,13 @@ pub fn preferences(prefs: ikigai_ui::preference::Preferences) -> EndpointSpace {
             Exact::new(PREFERENCES_SCREEN),
             FnEndpoint::new("uidemo-preferences-screen", move |inv: &Invocation<'_>| {
                 // Hang from the person's one preferences resource: a Sink or Delete cuts it.
-                inv.depends_on(preference::name(PERSON)?);
+                let person = viewer(inv.capability);
+                inv.depends_on(preference::name(person)?);
+                let action = preference_path(person);
                 let node = preference::screen_offering(
-                    PERSON,
-                    &store.of(PERSON),
-                    Some(PREFERENCE_PATH),
+                    person,
+                    &store.of(person),
+                    Some(&action),
                     &store.config_choices(),
                 )?;
                 Ok(Representation::new(
@@ -1415,6 +1647,7 @@ pub fn root_with(store: Store, host: &Host) -> Arc<dyn Space> {
     // shipped default has no navigation part, so a host with switching off serves its
     // hand-written header, byte for byte.
     let declared = host.configs.declares_navigation();
+    let people = host.people.as_ref();
     let family = ikigai_ui::Pages::new("uidemo", BASE)
         .lenses(true)
         .workspaces(true)
@@ -1429,7 +1662,7 @@ pub fn root_with(store: Store, host: &Host) -> Arc<dyn Space> {
     #[allow(unused_mut)]
     let mut spaces: Vec<Arc<dyn Space>> = vec![
         Arc::new(ikigai_ui::navigation::space(
-            navigation(),
+            navigation_for(people.is_some()),
             Some(host.configs.clone()),
         )),
         Arc::new(preferences(host.preferences.clone())),
@@ -1443,9 +1676,9 @@ pub fn root_with(store: Store, host: &Host) -> Arc<dyn Space> {
         // `debug` workspace, its selection starting on the demo's own contact service.
         Arc::new(debugger().0),
         Arc::new(family),
-        Arc::new(site_declared(switching, declared)),
+        Arc::new(site_for(switching, declared, people)),
         Arc::new(counts(store.clone())),
-        Arc::new(service(store)),
+        Arc::new(service_for(store, people)),
         Arc::new(screens()),
         // The example lenses over the contact graph, and the SPARQL store they run on (#3518).
         Arc::new(ikigai_ui::lens::examples()),
@@ -1457,6 +1690,37 @@ pub fn root_with(store: Store, host: &Host) -> Arc<dyn Space> {
         Arc::new(ikigai_shacl::space()) as Arc<dyn Space>,
         Arc::new(ikigai_reason::space()),
     ]);
+    // The person step (ledger #5205): the host's own page, the viewer's own workspace, and
+    // each person's own kernel debugger, which the gallery opens for them.
+    if let Some(people) = people {
+        for person in people.all() {
+            let (space, _) =
+                ikigai_ui::debug::mount(&person.iri, CONTACT).expect("the debugger mounts");
+            spaces.insert(0, Arc::new(space));
+        }
+        spaces.insert(0, Arc::new(people.space().bind(
+            Exact::new(MY_WORKSPACE),
+            AsyncFnEndpoint::new("uidemo-my-workspace", |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+                Box::pin(async move {
+                    let page = format!("{BASE}page:workspace:{}", own_workspace(viewer(inv.capability)));
+                    let mut request = Request::new(Verb::Source, Iri::parse(page).expect("an IRI"));
+                    if let Some(theme) = inv.optional_str("theme")? {
+                        request = request.with_arg("theme", ArgRef::Inline(theme.into()));
+                    }
+                    inv.issue(request).await
+                })
+            })
+            .with_description(
+                Description::new("uidemo-my-workspace")
+                    .title("Your workspace")
+                    .summary("The viewer's own contacts workspace, in the shell: the chosen demo person's, else the demo's.")
+                    .verb(Verb::Source)
+                    .verb(Verb::Meta)
+                    .input(ArgSpec::new("theme").summary("the palette").class(XSD_STRING).optional())
+                    .output(HTML),
+            ),
+        )));
+    }
     spaces.push(Arc::new(ikigai_ui::screen::screens()));
     Arc::new(Fallback::new(spaces))
 }
@@ -1494,64 +1758,104 @@ pub fn door() -> EdgeConfig {
 /// default is selected for the run (`--config NAME`), so the run opens in that config.
 pub fn door_for(host: &Host) -> EdgeConfig {
     let policy = host.configs.policy();
-    match host.configs.selected() {
-        Some(c) if c != policy.default => door_with_root(HOME_PAGE.0),
-        _ => door_with(policy),
+    let root = match host.configs.selected() {
+        Some(c) if c != policy.default => HOME_PAGE.0,
+        _ => root_page(policy),
+    };
+    match &host.people {
+        Some(people) => with_person_step(root, people),
+        None => door_with_root(root, Vec::new()),
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// `door` with the person step (ledger #5205): its page at [`people::STEP_PATH`], the viewer's
+/// workspace and preferences, the chosen person read from the cookie per request as the
+/// principal ([`people::People::principal_fn`]), and `Set-Cookie` accepted from an endpoint.
+/// A demonstration, not authentication: see [`people`].
+fn with_person_step(root: &str, people: &people::People) -> EdgeConfig {
+    let routes: Vec<Route> = vec![
+        route(people::STEP_PATH, people::STEP),
+        route(people::MY_WORKSPACE_PATH, MY_WORKSPACE),
+        Route {
+            pattern: format!("{}{{+p}}", people::PREFERENCE_PERSON_PATH),
+            iri_template: format!("{}{{+p}}", ikigai_ui::preference::PREFIX),
+            redirect: Some(format!("{BASE}page:{}", PREFERENCES_PAGE.0)),
+            cap: None,
+            cors: None,
+            csp: None,
+        },
+    ];
+    let mut door = door_with_root(root, routes);
+    door.principal_fn = Some(people.principal_fn());
+    door.endpoint_headers
+        .push(ikigai_web::EndpointHeader::SetCookie);
+    door
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 /// [`door`] under a ui-config `policy` (ledger #5204): the root shows the entry page
 /// ([`HOME_PAGE`]) unless the policy is the default one, where it is the gallery as before.
 pub fn door_with(policy: &ikigai_ui::config::Policy) -> EdgeConfig {
-    door_with_root(if *policy == ikigai_ui::config::Policy::default() {
-        "gallery"
-    } else {
-        HOME_PAGE.0
-    })
+    door_with_root(root_page(policy), Vec::new())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-/// The door's routes with `/` on the page `root`.
-fn door_with_root(root: &str) -> EdgeConfig {
+/// The page `/` shows under `policy`.
+fn root_page(policy: &ikigai_ui::config::Policy) -> &'static str {
+    if *policy == ikigai_ui::config::Policy::default() {
+        "gallery"
+    } else {
+        HOME_PAGE.0
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// The door's routes with `/` on the page `root`, `first` before the rest.
+fn door_with_root(root: &str, first: Vec<Route>) -> EdgeConfig {
     EdgeConfig {
-        routes: RouteTable::new(vec![
-            route("/", &format!("{BASE}page:{root}")),
-            route(NAV_SCRIPT_PATH, &format!("{BASE}nav.js")),
-            route(GOTO_PATH, &format!("{BASE}goto")),
-            route("/page/{name}", &format!("{BASE}page:{{name}}")),
-            // A lensed view as a page in the shell (ledger #3538), the IRI one segment.
-            route(
-                "/lens/name/{lens}/resource/{+iri}",
-                &format!("{BASE}page:lens:{{lens}}:resource:{{+iri}}"),
-            ),
-            // A workspace as a page in the shell (ledger #3967), where its "Panes" list links.
-            route(
-                "/workspace/{+iri}",
-                &format!("{BASE}page:workspace:{{+iri}}"),
-            ),
-            // The demo person's preference (ledger #5203): this route alone carries their
-            // principal, which the preference's Sink requires; a post without script goes back
-            // to the page.
-            Route {
-                pattern: PREFERENCE_PATH.to_string(),
-                iri_template: format!("{}{PERSON}", ikigai_ui::preference::PREFIX),
-                redirect: Some(format!("{BASE}page:{}", PREFERENCES_PAGE.0)),
-                cap: Some(vec![format!("urn:cap:principal:{PERSON}")]),
-                cors: None,
-                csp: None,
-            },
-            // A resource's own view as a page (ledger #5404), where `ikigai_ui::view::href`
-            // links. Ahead of `/ui/{+rest}`, whose `{+rest}` is one segment, so without this
-            // route the door's mechanical default read `urn:ui:view:resource:…` and found nothing.
-            route(
-                "/ui/view/resource/{+iri}",
-                &format!("{BASE}page:view:resource:{{+iri}}"),
-            ),
-            route("/ui/{+rest}", "urn:iki:ui:{+rest}"),
-            route("/img/{name}", &format!("{BASE}img:{{name}}")),
-            route("/resolution/iri/{+iri}", "{+iri}"),
-        ]),
+        routes: RouteTable::new(
+            first
+                .into_iter()
+                .chain([
+                    route("/", &format!("{BASE}page:{root}")),
+                    route(NAV_SCRIPT_PATH, &format!("{BASE}nav.js")),
+                    route(GOTO_PATH, &format!("{BASE}goto")),
+                    route("/page/{name}", &format!("{BASE}page:{{name}}")),
+                    // A lensed view as a page in the shell (ledger #3538), the IRI one segment.
+                    route(
+                        "/lens/name/{lens}/resource/{+iri}",
+                        &format!("{BASE}page:lens:{{lens}}:resource:{{+iri}}"),
+                    ),
+                    // A workspace as a page in the shell (ledger #3967), where its "Panes" list links.
+                    route(
+                        "/workspace/{+iri}",
+                        &format!("{BASE}page:workspace:{{+iri}}"),
+                    ),
+                    // The demo person's preference (ledger #5203): this route alone carries their
+                    // principal, which the preference's Sink requires; a post without script goes back
+                    // to the page.
+                    Route {
+                        pattern: PREFERENCE_PATH.to_string(),
+                        iri_template: format!("{}{PERSON}", ikigai_ui::preference::PREFIX),
+                        redirect: Some(format!("{BASE}page:{}", PREFERENCES_PAGE.0)),
+                        cap: Some(vec![format!("urn:cap:principal:{PERSON}")]),
+                        cors: None,
+                        csp: None,
+                    },
+                    // A resource's own view as a page (ledger #5404), where `ikigai_ui::view::href`
+                    // links. Ahead of `/ui/{+rest}`, whose `{+rest}` is one segment, so without this
+                    // route the door's mechanical default read `urn:ui:view:resource:…` and found nothing.
+                    route(
+                        "/ui/view/resource/{+iri}",
+                        &format!("{BASE}page:view:resource:{{+iri}}"),
+                    ),
+                    route("/ui/{+rest}", "urn:iki:ui:{+rest}"),
+                    route("/img/{name}", &format!("{BASE}img:{{name}}")),
+                    route("/resolution/iri/{+iri}", "{+iri}"),
+                ])
+                .collect(),
+        ),
         ..EdgeConfig::default()
     }
 }
@@ -1583,9 +1887,29 @@ pub async fn serve_with(
         .check(&kernel)
         .await
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.0))?;
-    let door = door_for(&host);
-    ikigai_web::serve_with_listener(Arc::new(kernel), cap(), listener, door).await
+    let mut door = door_for(&host);
+    let cap = match &host.people {
+        Some(people) => {
+            // The step is a demonstration whose cookie is a bearer value: never off loopback.
+            let at = listener.local_addr()?;
+            people::refuse_unless_loopback(at)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, e))?;
+            // Only this door's own loopback names, and no write another site started.
+            people::door::guard(&mut door, at.port());
+            people.cap_fn()
+        }
+        None => cap(),
+    };
+    ikigai_web::serve_with_listener(Arc::new(kernel), cap, listener, door).await
 }
+
+/// The person step's option, as `--help` says it (ledger #5205).
+pub const PERSON_OPTIONS: &str = "\
+demonstration options:
+  --person-step             turn on the \"choose a demo person\" step at /person: three demo
+                            people with different grants. A demonstration, NOT authentication:
+                            refused unless ADDR is a loopback address
+";
 
 /// The five ui-config options both demo hosts take (ledger #5204), as their `--help` says them.
 /// One text, so the HTML demo and the native one never say them differently.
@@ -1615,6 +1939,9 @@ pub struct Command {
     pub list: bool,
     /// `--help` or `-h`.
     pub help: bool,
+    /// `--person-step`: turn on the "choose a demo person" step (ledger #5205), served only on
+    /// a loopback address. A demonstration, not authentication.
+    pub person_step: bool,
     /// The arguments that are none of these, in order.
     pub rest: Vec<String>,
 }
@@ -1624,12 +1951,33 @@ impl Command {
     /// ([`Host::select`]). Refused in words: a policy whose default is not shipped, a selection
     /// that is not available here (the sentence lists the ones that are).
     pub fn host(&self) -> Result<Host, String> {
-        let host = Host::new(self.policy.clone()).map_err(|e| e.0)?;
+        let mut host = Host::new(self.policy.clone()).map_err(|e| e.0)?;
+        if self.person_step {
+            host = host.with_people();
+        }
         match &self.select {
             Some(name) => host.select(name).map_err(|e| format!("--config: {}", e.0)),
             None => Ok(host),
         }
     }
+}
+
+/// What the native demo says when given `--person-step` (ledger #5205).
+pub const NATIVE_PERSON_STEP: &str = "--person-step is refused here: the \"choose a demo \
+person\" step is in the web demo only (ikigai-ui-demo), whose door checks that it listens on \
+loopback and applies the chosen person's grants. The native demo serves its door under its \
+one fixed person.";
+
+/// Read the NATIVE demo host's command line (`ikigai-ui-demo-native`): [`command_from_args`],
+/// refusing `--person-step` ([`NATIVE_PERSON_STEP`]). The native host serves its web door
+/// itself, under the fixed [`cap`], so it neither checks the loopback address nor applies a
+/// chosen person's grants: the step is in the web demo only (ledger #5205).
+pub fn native_command_from_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
+    let command = command_from_args(args)?;
+    if command.person_step {
+        return Err(NATIVE_PERSON_STEP.to_string());
+    }
+    Ok(command)
 }
 
 /// Read a demo host's command line (ledger #5204). `--config-file PATH` (the host's
@@ -1647,6 +1995,7 @@ pub fn command_from_args(args: impl IntoIterator<Item = String>) -> Result<Comma
         };
         match flag.as_str() {
             "--help" | "-h" if inline.is_none() => command.help = true,
+            "--person-step" if inline.is_none() => command.person_step = true,
             "--config-list" => {
                 if inline.is_some() {
                     return Err("--config-list takes no value".into());

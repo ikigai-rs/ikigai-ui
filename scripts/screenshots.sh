@@ -48,8 +48,15 @@ target/debug/ikigai-ui-demo "127.0.0.1:$rail_port" --config-switch shipped --con
 rail=$!
 target/debug/ikigai-ui-demo "127.0.0.1:$place_port" --config-switch shipped --config place &
 place=$!
-trap 'kill $demo $layout $board $rail $place 2>/dev/null || true' EXIT
-for p in "$port" "$layout_port" "$board_port" "$rail_port" "$place_port"; do
+# Two with the "choose a demo person" step (ledger #5205), loopback only as it must be: one with
+# the hand-written header, one opened in the rail, for the step's checks in navigation.spec.mjs.
+person_port=$((port + 5)); person_plain_port=$((port + 6))
+target/debug/ikigai-ui-demo "127.0.0.1:$person_port" --person-step --config-switch shipped --config rail &
+person=$!
+target/debug/ikigai-ui-demo "127.0.0.1:$person_plain_port" --person-step &
+person_plain=$!
+trap 'kill $demo $layout $board $rail $place $person $person_plain 2>/dev/null || true' EXIT
+for p in "$port" "$layout_port" "$board_port" "$rail_port" "$place_port" "$person_port" "$person_plain_port"; do
   for _ in $(seq 1 100); do
     curl -fsS -o /dev/null "http://127.0.0.1:$p/" && break
     sleep 0.2
@@ -63,5 +70,6 @@ node axe/screenshots.mjs "http://127.0.0.1:$port" "$out" ${check[@]+"${check[@]}
 (cd axe && DEMO_BASE="http://127.0.0.1:$layout_port" node node_modules/@playwright/test/cli.js test -c layout.config.mjs) || status=1
 (cd axe && NAV_BOARD="http://127.0.0.1:$board_port" NAV_RAIL="http://127.0.0.1:$rail_port" \
   NAV_PLACE="http://127.0.0.1:$place_port" NAV_PLAIN="http://127.0.0.1:$port" NAV_SHOTS="$shots" \
+  NAV_PERSON="http://127.0.0.1:$person_port" NAV_PERSON_PLAIN="http://127.0.0.1:$person_plain_port" \
   node node_modules/@playwright/test/cli.js test -c navigation.config.mjs) || status=1
 exit $status
