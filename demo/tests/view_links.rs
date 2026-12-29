@@ -77,7 +77,10 @@ async fn every_link_answers(addr: std::net::SocketAddr, path: &str) -> usize {
                 Some(format!("{t}: {status} {}", &body[..body.len().min(200)]))
             }
         })
-        .buffer_unordered(8)
+        // Two at a time: each debugger selection link re-renders the whole debugger, and more
+        // at once on a small CI runner starve the door until it times out reading the next
+        // request's headers (408), which says nothing about the link.
+        .buffer_unordered(2)
         .filter_map(|f| async move { f })
         .collect()
         .await;
