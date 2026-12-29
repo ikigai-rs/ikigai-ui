@@ -2,14 +2,13 @@
 //! people with different grants, each request composed under the chosen person's capability,
 //! resolved per request from the cookie. A demonstration, not authentication.
 
-use std::sync::Arc;
-
 use ikigai_core::{Iri, Request, Verb};
 use ikigai_ui_demo::people::{People, COOKIE, NOTICE, STEP_PATH, TITLE};
 use ikigai_ui_demo::{Host, Store, FORM_WITHHELD, INBOX_WITHHELD};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// One request; `person` the cookie's value, if any. HX-Request so a write answers in place.
+/// A write carries this door's own `Origin`, as a browser sends it from the door's own page.
 async fn call(
     addr: std::net::SocketAddr,
     method: &str,
@@ -17,11 +16,36 @@ async fn call(
     person: Option<&str>,
     body: &str,
 ) -> String {
+    let origin = if method == "GET" {
+        String::new()
+    } else {
+        format!("Origin: http://{addr}\r\n")
+    };
+    send(
+        addr,
+        method,
+        target,
+        person,
+        &format!("Host: {addr}\r\nHX-Request: true\r\n{origin}"),
+        body,
+    )
+    .await
+}
+
+/// One request with exactly the `headers` given (each ending in CRLF) beside the cookie.
+async fn send(
+    addr: std::net::SocketAddr,
+    method: &str,
+    target: &str,
+    person: Option<&str>,
+    headers: &str,
+    body: &str,
+) -> String {
     let cookie = person
         .map(|p| format!("Cookie: theme=x; {COOKIE}={p}\r\n"))
         .unwrap_or_default();
     let request = format!(
-        "{method} {target} HTTP/1.1\r\nHost: {addr}\r\nHX-Request: true\r\n{cookie}\
+        "{method} {target} HTTP/1.1\r\n{headers}{cookie}\
          Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\
          Connection: close\r\n\r\n{body}",
         body.len()
@@ -29,8 +53,20 @@ async fn call(
     let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
     stream.write_all(request.as_bytes()).await.unwrap();
     let mut answer = String::new();
-    stream.read_to_string(&mut answer).await.unwrap();
+    // A test that would otherwise hang (a door that never answers) fails instead.
+    tokio::time::timeout(LIMIT, stream.read_to_string(&mut answer))
+        .await
+        .expect("the door answers in time")
+        .unwrap();
     answer
+}
+
+/// How long any one step of these tests may take.
+const LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// `iri`, as a door path that resolves it.
+fn resolution(iri: &str) -> String {
+    format!("/resolution/iri/{}", iri.replace(':', "%3A"))
 }
 
 fn header<'a>(answer: &'a str, name: &str) -> Option<&'a str> {
@@ -151,14 +187,10 @@ async fn each_person_sees_exactly_what_their_grant_allows() {
     )
     .await;
     assert!(!refused.starts_with("HTTP/1.1 200"), "{refused}");
-    let edit = format!(
-        "/resolution/iri/{}",
-        format!(
-            "{}:edit",
-            ikigai_ui_demo::own_workspace("urn:person:reader")
-        )
-        .replace(':', "%3A")
-    );
+    let edit = resolution(&format!(
+        "{}:edit",
+        ikigai_ui_demo::own_workspace("urn:person:reader")
+    ));
     let refused = call(
         addr,
         "POST",
@@ -367,7 +399,8 @@ async fn two_people_never_share_a_cache_entry_or_a_preference() {
             "POST",
             "/preference/person/urn:person:owner",
             p,
-            "motion=no-preference",
+            // The value the owner saved above: only who posts it differs.
+            "motion=reduce",
         )
         .await;
         assert!(!refused.starts_with("HTTP/1.1 200"), "{p:?}: {refused}");
@@ -387,10 +420,10 @@ async fn two_people_never_share_a_cache_entry_or_a_preference() {
         );
     }
     // Their workspaces are distinct: an edit to the owner's leaves the narrow one's alone.
-    let edit = format!(
-        "/resolution/iri/{}",
-        format!("{}:edit", ikigai_ui_demo::own_workspace("urn:person:owner")).replace(':', "%3A")
-    );
+    let edit = resolution(&format!(
+        "{}:edit",
+        ikigai_ui_demo::own_workspace("urn:person:owner")
+    ));
     let edited = call(
         addr,
         "POST",
@@ -414,20 +447,30 @@ async fn two_people_never_share_a_cache_entry_or_a_preference() {
 #[tokio::test(flavor = "current_thread")]
 async fn a_non_loopback_address_refuses_to_start_with_the_step() {
     let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
-    let refused =
-        ikigai_ui_demo::serve_with(listener, Store::default(), Host::default().with_people())
-            .await
-            .unwrap_err();
+    // A door that wrongly starts serves until it fails: the limit turns that into a failure.
+    let refused = tokio::time::timeout(
+        LIMIT,
+        ikigai_ui_demo::serve_with(listener, Store::default(), Host::default().with_people()),
+    )
+    .await
+    .expect("a non-loopback door with the step refuses at once, never serves")
+    .unwrap_err();
     assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
     let said = refused.to_string();
     assert!(said.contains("not authentication"), "{said}");
     assert!(said.contains("loopback"), "{said}");
 
     // The binary says so before it binds, and exits 2.
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ikigai-ui-demo"))
-        .args(["0.0.0.0:0", "--person-step"])
-        .output()
-        .unwrap();
+    let out = tokio::time::timeout(
+        LIMIT,
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_ikigai-ui-demo"))
+            .args(["0.0.0.0:0", "--person-step"])
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .expect("the binary refuses at once, never serves")
+    .unwrap();
     assert_eq!(out.status.code(), Some(2));
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(
@@ -533,5 +576,483 @@ async fn the_grants_are_one_file_and_the_step_is_off_unless_asked() {
     let contact = call(addr, "GET", "/page/contact", Some("reader"), "").await;
     assert!(contact.contains(FORM), "{contact}");
     assert!(contact.contains(INBOX_WITHHELD), "{contact}");
-    let _ = Arc::new(());
+}
+
+/// The native demo serves its web door itself, under its one fixed person: the step's checks
+/// would never run there, so the function it reads its arguments with refuses the option, in
+/// words. The web demo's reader still takes it.
+#[test]
+fn the_native_demo_refuses_the_step() {
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    for given in [
+        args(&["--person-step"]),
+        args(&["127.0.0.1:8080", "--person-step"]),
+        args(&["0.0.0.0:8095", "auto", "--person-step"]),
+    ] {
+        let refused = ikigai_ui_demo::native_command_from_args(given.clone()).unwrap_err();
+        assert_eq!(refused, ikigai_ui_demo::NATIVE_PERSON_STEP, "{given:?}");
+        assert!(refused.contains("web demo only"), "{refused}");
+        assert!(
+            ikigai_ui_demo::command_from_args(given)
+                .unwrap()
+                .person_step
+        );
+    }
+    let plain = ikigai_ui_demo::native_command_from_args(args(&["127.0.0.1:8080"])).unwrap();
+    assert!(!plain.person_step);
+    assert_eq!(plain.rest, ["127.0.0.1:8080"]);
+}
+
+/// Each person who may write their own workspace edits and reverts it under their OWN write,
+/// and saves a copy into their OWN partition: the narrow person, who holds no other workspace
+/// write, included. The reader, who holds none, is refused each, and offered none.
+#[tokio::test(flavor = "current_thread")]
+async fn a_person_edits_reverts_and_copies_in_their_own_partition() {
+    let (addr, _) = stepped().await;
+    let narrow = ikigai_ui_demo::own_workspace("urn:person:narrow");
+    let owner = ikigai_ui_demo::own_workspace("urn:person:owner");
+
+    // The narrow person's page offers every write control.
+    let page = call(addr, "GET", "/my/workspace", Some("narrow"), "").await;
+    assert!(!page.contains(WRITE_OFF), "{page}");
+    assert!(page.contains("Save as a new workspace"), "{page}");
+
+    let edited = call(
+        addr,
+        "POST",
+        &resolution(&format!("{narrow}:edit")),
+        Some("narrow"),
+        "if-version=1&op=collapse&pane=table",
+    )
+    .await;
+    assert!(edited.starts_with("HTTP/1.1 200"), "{edited}");
+    let reverted = call(
+        addr,
+        "POST",
+        &resolution(&format!("{narrow}:revert")),
+        Some("narrow"),
+        "if-version=2&to-version=1",
+    )
+    .await;
+    assert!(reverted.starts_with("HTTP/1.1 200"), "{reverted}");
+    let page = call(addr, "GET", "/my/workspace", Some("narrow"), "").await;
+    assert!(page.contains("name=\"if-version\" value=\"3\""), "{page}");
+
+    // A copy of their own, and of the owner's (which anyone may read), lands in theirs.
+    let mine = "urn:iki:ui:workspace:person:urn:person:narrow:name:";
+    for (from, label) in [(&narrow, "Mine"), (&owner, "Theirs")] {
+        let copied = call(
+            addr,
+            "POST",
+            &resolution(&format!("{from}:copy")),
+            Some("narrow"),
+            &format!("label={label}"),
+        )
+        .await;
+        assert!(copied.starts_with("HTTP/1.1 200"), "{from}: {copied}");
+        let at = copied
+            .find(mine)
+            .expect("the copy is in narrow's partition");
+        let copy = &copied[at..at + copied[at..].find(['"', '<', '&']).unwrap()];
+        let read = call(addr, "GET", &resolution(copy), Some("narrow"), "").await;
+        assert!(read.starts_with("HTTP/1.1 200"), "{copy}: {read}");
+        assert!(read.contains(label), "{copy}: {read}");
+        assert!(!copied.contains("urn:person:owner:name:theirs"), "{copied}");
+    }
+
+    // The reader may write no workspace: each write is refused, and none is offered.
+    let page = call(addr, "GET", "/my/workspace", Some("reader"), "").await;
+    assert!(page.contains(WRITE_OFF), "{page}");
+    assert!(!page.contains("Save as a new workspace"), "{page}");
+    let reader = ikigai_ui_demo::own_workspace("urn:person:reader");
+    for (target, body) in [
+        (
+            format!("{reader}:edit"),
+            "if-version=1&op=collapse&pane=table",
+        ),
+        (format!("{reader}:revert"), "if-version=1&to-version=1"),
+        (format!("{reader}:copy"), "label=R"),
+        (format!("{owner}:copy"), "label=R"),
+    ] {
+        let refused = call(addr, "POST", &resolution(&target), Some("reader"), body).await;
+        assert!(refused.starts_with("HTTP/1.1 403"), "{target}: {refused}");
+    }
+    // And the narrow person may not write the owner's.
+    let refused = call(
+        addr,
+        "POST",
+        &resolution(&format!("{owner}:edit")),
+        Some("narrow"),
+        "if-version=1&op=collapse&pane=table",
+    )
+    .await;
+    assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
+}
+
+/// The owner may read everything the demo has, the kernel debugger included: every one of its
+/// panes has content. For the reader, the narrow person and nobody, the five panes that need
+/// `urn:cap:kernel:inspect` are withheld, as before.
+#[tokio::test(flavor = "current_thread")]
+async fn the_owner_alone_reads_the_kernel_debugger() {
+    let (addr, _) = stepped().await;
+    let people = People::shipped();
+    for p in people.all() {
+        let inspect = p.grant.iter().any(|g| g == "urn:cap:kernel:inspect");
+        assert_eq!(inspect, p.name == "owner", "{}", p.name);
+    }
+    for (person, withheld) in [
+        (Some("owner"), 0),
+        (Some("reader"), 5),
+        (Some("narrow"), 5),
+        (None, 5),
+    ] {
+        let viewer = person
+            .map(|p| format!("urn:person:{p}"))
+            .unwrap_or(ikigai_ui_demo::PERSON.to_string());
+        let debug = ikigai_ui_demo::own_debug_workspace(&viewer);
+        // The gallery opens the viewer's own debugger and workspace.
+        let gallery = call(addr, "GET", "/page/gallery", person, "").await;
+        assert!(
+            gallery.contains(&format!(
+                "<a href=\"/workspace/{debug}\">Kernel debugger</a>"
+            )),
+            "{person:?}: {gallery}"
+        );
+        let page = call(addr, "GET", &format!("/workspace/{debug}"), person, "").await;
+        assert!(page.starts_with("HTTP/1.1 200"), "{person:?}: {page}");
+        assert_eq!(
+            page.matches(": withheld.").count(),
+            withheld,
+            "{person:?}: {page}"
+        );
+    }
+}
+
+/// With a person chosen, "Workspace" opens that person's own, on the gallery and on the
+/// "Go to" page; nobody chosen opens the demo person's, as before.
+#[tokio::test(flavor = "current_thread")]
+async fn workspace_links_open_the_viewers_own() {
+    let (addr, _) = stepped().await;
+    for person in [Some("owner"), Some("reader"), Some("narrow"), None] {
+        let viewer = person
+            .map(|p| format!("urn:person:{p}"))
+            .unwrap_or(ikigai_ui_demo::PERSON.to_string());
+        let own = format!(
+            "<a href=\"/workspace/{}\">Workspace</a>",
+            ikigai_ui_demo::own_workspace(&viewer)
+        );
+        let gallery = call(addr, "GET", "/page/gallery", person, "").await;
+        assert!(gallery.contains(&own), "{person:?}: {gallery}");
+        let goto = call(addr, "GET", "/goto?q=nowhere", person, "").await;
+        assert!(goto.contains(&own), "{person:?}: {goto}");
+        if person.is_some() {
+            assert!(
+                !gallery.contains(ikigai_ui_demo::WORKSPACE_PATH),
+                "{gallery}"
+            );
+            assert!(!goto.contains(ikigai_ui_demo::WORKSPACE_PATH), "{goto}");
+            assert!(
+                !gallery.contains(ikigai_ui_demo::DEBUG_WORKSPACE),
+                "{gallery}"
+            );
+        }
+    }
+}
+
+/// Another website cannot choose the person, nor write anything else at the door: a write
+/// whose `Origin` (or, without one, `Sec-Fetch-Site`) is not this door is refused, and sets no
+/// cookie. The form on the door's own page, posted without script, still works.
+#[tokio::test(flavor = "current_thread")]
+async fn a_write_from_another_site_is_refused() {
+    let (addr, _) = stepped().await;
+    let host = format!("Host: {addr}\r\n");
+    for (headers, person) in [
+        (format!("{host}Origin: http://evil.example\r\n"), None),
+        (format!("{host}Origin: null\r\n"), None),
+        (
+            format!("{host}Origin: http://localhost:1\r\n"),
+            Some("reader"),
+        ),
+        (format!("{host}Sec-Fetch-Site: cross-site\r\n"), None),
+        (
+            format!("{host}Sec-Fetch-Site: same-site\r\n"),
+            Some("reader"),
+        ),
+        // A cookie without Origin or Sec-Fetch-Site: no current browser sends that.
+        (host.clone(), Some("reader")),
+    ] {
+        let refused = send(addr, "POST", STEP_PATH, person, &headers, "person=owner").await;
+        assert!(refused.starts_with("HTTP/1.1 403"), "{headers}: {refused}");
+        assert!(header(&refused, "set-cookie").is_none(), "{refused}");
+        // Nor any other write: the owner's own preference, posted from elsewhere.
+        let refused = send(
+            addr,
+            "POST",
+            "/preference/person/urn:person:owner",
+            Some("owner"),
+            &headers,
+            "motion=reduce",
+        )
+        .await;
+        assert!(refused.starts_with("HTTP/1.1 403"), "{headers}: {refused}");
+    }
+    // The form without script, from the door's own page: each of its names, and the browser's
+    // own `Sec-Fetch-Site` alone.
+    for origin in [
+        format!("Origin: http://{addr}\r\n"),
+        format!("Origin: http://localhost:{}\r\n", addr.port()),
+        "Sec-Fetch-Site: same-origin\r\n".to_string(),
+    ] {
+        let chosen = send(
+            addr,
+            "POST",
+            STEP_PATH,
+            Some("reader"),
+            &format!("{host}{origin}"),
+            "person=narrow",
+        )
+        .await;
+        assert!(chosen.starts_with("HTTP/1.1 303"), "{origin}: {chosen}");
+        assert_eq!(header(&chosen, "location"), Some("/"));
+        assert!(
+            header(&chosen, "set-cookie").is_some_and(|c| c.starts_with("uidemo-person=narrow;")),
+            "{chosen}"
+        );
+    }
+}
+
+/// With the step on, the door answers only to its own loopback names with its port: a page
+/// that points another name at this computer reads nothing and chooses nobody. With the step
+/// off, nothing changes.
+#[tokio::test(flavor = "current_thread")]
+async fn the_door_answers_only_to_its_own_loopback_names() {
+    let (addr, _) = stepped().await;
+    let port = addr.port();
+    for host in [
+        format!("evil.example:{port}"),
+        "evil.example".to_string(),
+        format!("127.0.0.1:{}", port.wrapping_add(1)),
+        format!("localhost.evil.example:{port}"),
+        String::new(),
+    ] {
+        let headers = format!("Host: {host}\r\n");
+        let read = send(addr, "GET", "/page/contact", Some("owner"), &headers, "").await;
+        assert!(read.starts_with("HTTP/1.1 421"), "{host}: {read}");
+        assert!(read.ends_with(ikigai_ui_demo::people::WRONG_HOST), "{read}");
+        assert!(!read.contains("Ada"), "{read}");
+        let record = send(
+            addr,
+            "GET",
+            "/resolution/iri/urn:iki:uidemo:submission",
+            Some("owner"),
+            &headers,
+            "",
+        )
+        .await;
+        assert!(record.starts_with("HTTP/1.1 421"), "{host}: {record}");
+        let chose = send(
+            addr,
+            "POST",
+            STEP_PATH,
+            None,
+            &format!("{headers}Origin: http://{host}\r\n"),
+            "person=owner",
+        )
+        .await;
+        assert!(chose.starts_with("HTTP/1.1 421"), "{host}: {chose}");
+        assert!(header(&chose, "set-cookie").is_none(), "{chose}");
+    }
+    // Two Host headers are refused too.
+    let two = send(
+        addr,
+        "GET",
+        "/page/gallery",
+        None,
+        &format!("Host: {addr}\r\nHost: evil.example\r\n"),
+        "",
+    )
+    .await;
+    assert!(two.starts_with("HTTP/1.1 4"), "{two}");
+    for host in [
+        format!("127.0.0.1:{port}"),
+        format!("localhost:{port}"),
+        format!("LOCALHOST:{port}"),
+        format!("[::1]:{port}"),
+    ] {
+        let read = send(
+            addr,
+            "GET",
+            "/page/contact",
+            Some("owner"),
+            &format!("Host: {host}\r\n"),
+            "",
+        )
+        .await;
+        assert!(read.starts_with("HTTP/1.1 200"), "{host}: {read}");
+        assert!(read.contains(INBOX), "{host}: {read}");
+    }
+    assert_eq!(
+        ikigai_ui_demo::people::hosts(80),
+        [
+            "127.0.0.1:80",
+            "127.0.0.1",
+            "[::1]:80",
+            "[::1]",
+            "localhost:80",
+            "localhost"
+        ]
+    );
+
+    // The step off: any Host is answered, as on main.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let off = listener.local_addr().unwrap();
+    tokio::spawn(ikigai_ui_demo::serve_with(
+        listener,
+        Store::default(),
+        Host::default(),
+    ));
+    let page = send(
+        off,
+        "GET",
+        "/page/gallery",
+        None,
+        &format!("Host: evil.example:{}\r\n", off.port()),
+        "",
+    )
+    .await;
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+}
+
+/// The cookie is read only from a loopback peer: the same request from any other address is
+/// nobody chosen.
+#[test]
+fn the_cookie_is_read_only_from_a_loopback_peer() {
+    let people = People::shipped();
+    let request = |peer: Option<&str>| ikigai_web::HttpRequest {
+        method: "GET".into(),
+        path: "/page/contact".into(),
+        raw_target: "/page/contact".into(),
+        query: vec![],
+        headers: vec![("cookie".into(), format!("theme=x; {COOKIE}=owner"))],
+        body: vec![],
+        peer: peer.map(|p| p.parse().unwrap()),
+    };
+    for loopback in ["127.0.0.1", "::1", "127.0.0.2"] {
+        let chosen = people.chosen(&request(Some(loopback)));
+        assert_eq!(chosen.map(|p| p.name.as_str()), Some("owner"), "{loopback}");
+    }
+    for elsewhere in [Some("192.168.1.2"), Some("10.0.0.1"), Some("::2"), None] {
+        assert!(
+            people.chosen(&request(elsewhere)).is_none(),
+            "{elsewhere:?}"
+        );
+        let cap = (people.cap_fn())(&request(elsewhere));
+        assert!(!cap.satisfies(ikigai_ui_demo::INBOX_READ), "{elsewhere:?}");
+        assert!((people.principal_fn())(&request(elsewhere)).is_none());
+    }
+}
+
+/// A person's label and summary are text, escaped wherever the host draws them: the step's
+/// page and the header's person bar.
+#[test]
+fn labels_are_escaped() {
+    let people = People::parse(
+        r#"{"person": [{"name": "odd", "label": "<b>Odd</b> & \"co\"", "iri": "urn:person:odd",
+            "summary": "<script>alert(1)</script>", "grant": []}]}"#,
+    )
+    .unwrap();
+    let odd = people.by_name("odd");
+    for page in [
+        people.page(odd, "auto"),
+        people.page(None, "auto"),
+        ikigai_ui_demo::person_bar(odd),
+    ] {
+        assert!(!page.contains("<b>Odd"), "{page}");
+        assert!(!page.contains("<script>"), "{page}");
+    }
+    let page = people.page(odd, "auto");
+    assert!(
+        page.contains("&lt;b&gt;Odd&lt;/b&gt; &amp; &quot;co&quot;"),
+        "{page}"
+    );
+    assert!(
+        page.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
+        "{page}"
+    );
+    assert!(ikigai_ui_demo::person_bar(odd).contains("<strong>&lt;b&gt;Odd"));
+}
+
+/// The `config` setting resolves for the viewer: a ui-config one person chooses is theirs
+/// alone, and nobody chosen keeps the demo person's.
+#[tokio::test(flavor = "current_thread")]
+async fn the_config_setting_is_the_viewers_own() {
+    let policy =
+        ikigai_ui::config::Policy::new("default", ikigai_ui::config::Switch::Shipped).unwrap();
+    let host = Host::new(policy).unwrap().with_people();
+    let addr = serve(Store::default(), host).await;
+    let setting = resolution(&format!(
+        "{}{}",
+        ikigai_ui::setting::PREFIX,
+        ikigai_ui::setting::CONFIG
+    ));
+    let read = |person| {
+        let setting = setting.clone();
+        async move {
+            let answer = call(addr, "GET", &setting, person, "").await;
+            assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+            answer.split_once("\r\n\r\n").unwrap().1.to_string()
+        }
+    };
+    for p in [Some("owner"), Some("narrow"), None] {
+        assert_eq!(read(p).await, "default", "{p:?}");
+    }
+    let saved = call(
+        addr,
+        "POST",
+        "/preference/person/urn:person:narrow",
+        Some("narrow"),
+        "config=compact",
+    )
+    .await;
+    assert!(saved.starts_with("HTTP/1.1 200"), "{saved}");
+    assert_eq!(read(Some("narrow")).await, "compact");
+    for p in [Some("owner"), Some("reader"), None] {
+        assert_eq!(read(p).await, "default", "{p:?}");
+    }
+}
+
+/// A copy needs the viewer's OWN write, not any workspace write: a person who holds only the
+/// demo person's write may change that workspace, and may not copy it into their own partition.
+#[tokio::test(flavor = "current_thread")]
+async fn a_copy_needs_the_viewers_own_write() {
+    let people = People::parse(&format!(
+        r#"{{"person": [{{"name": "stranger", "label": "Stranger", "iri": "urn:person:stranger",
+            "summary": "Holds the demo person's write, not their own.",
+            "grant": ["{}"]}}]}}"#,
+        ikigai_ui_demo::WORKSPACE_WRITE
+    ))
+    .unwrap();
+    let host = Host {
+        people: Some(people),
+        ..Host::default()
+    };
+    let addr = serve(Store::default(), host).await;
+    let copy = resolution(&format!("{}:copy", ikigai_ui_demo::WORKSPACE));
+    let refused = call(addr, "POST", &copy, Some("stranger"), "label=Mine").await;
+    assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
+    assert!(refused.contains("your own partition"), "{refused}");
+    let mine = ikigai_ui::workspace::name("urn:person:stranger", "mine").unwrap();
+    let read = call(addr, "GET", &resolution(&mine), Some("stranger"), "").await;
+    assert!(read.starts_with("HTTP/1.1 404"), "{read}");
+    // The workspace they may write, they may change.
+    let edit = resolution(&format!("{}:edit", ikigai_ui_demo::WORKSPACE));
+    let edited = call(
+        addr,
+        "POST",
+        &edit,
+        Some("stranger"),
+        "if-version=1&op=collapse&pane=table",
+    )
+    .await;
+    assert!(edited.starts_with("HTTP/1.1 200"), "{edited}");
 }

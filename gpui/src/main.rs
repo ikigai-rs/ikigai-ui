@@ -17,10 +17,12 @@ fn main() {
     // `--config-switch`, `--config-list`, and `--config NAME` (or `=NAME`), which opens this
     // run's windows in that config (its entry screen, `home`, first).
     const WHO: &str = "ikigai-ui-demo-native";
-    let command = ikigai_ui_demo::command_from_args(std::env::args().skip(1)).unwrap_or_else(|e| {
-        eprintln!("{WHO}: {e}");
-        std::process::exit(2)
-    });
+    // `--person-step` is refused here: the step is in the web demo only (ledger #5205).
+    let command = ikigai_ui_demo::native_command_from_args(std::env::args().skip(1))
+        .unwrap_or_else(|e| {
+            eprintln!("{WHO}: {e}");
+            std::process::exit(2)
+        });
     if command.help {
         print!(
             "Usage: ikigai-ui-demo-native [ADDR [THEME [SCREEN...]]] [--size=WxH] [OPTIONS]\n\n\

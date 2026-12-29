@@ -6,8 +6,10 @@
 //! person's name: a bearer value anyone can write. That is acceptable only because this is a
 //! demonstration served on the loopback address, with no real identity and no real data behind
 //! it: the step is refused on a door bound to any other address ([`refuse_unless_loopback`]),
-//! and the cookie is ignored on a request whose peer is not loopback. A real host carries a
-//! credential bound to its holder (a passkey's signed session), never a name.
+//! and the cookie is ignored on a request whose peer is not loopback. While the step is on,
+//! the door also answers only to its own loopback names ([`hosts`]) and refuses a write another
+//! site started ([`door::admit_fn`]). A real host carries a credential bound to its holder (a
+//! passkey's signed session), never a name.
 //!
 //! | name | kind | what it is |
 //! |---|---|---|
@@ -330,11 +332,57 @@ pub fn refuse_unless_loopback(addr: std::net::SocketAddr) -> Result<(), String> 
     ))
 }
 
+/// What a request naming any other host is told, with the step on.
+pub const WRONG_HOST: &str = "This demo door answers only to 127.0.0.1, [::1] or localhost \
+with its own port, so a page that points another name at this computer cannot use the demo \
+person step.";
+
+/// The `Host` values a door on loopback `port` answers to with the step on: `127.0.0.1`,
+/// `[::1]` and `localhost`, each with the port (and bare too on port 80, where a browser
+/// leaves it out).
+pub fn hosts(port: u16) -> Vec<String> {
+    let mut hosts = Vec::new();
+    for name in ["127.0.0.1", "[::1]", "localhost"] {
+        hosts.push(format!("{name}:{port}"));
+        if port == 80 {
+            hosts.push(name.to_string());
+        }
+    }
+    hosts
+}
+
 /// The cookie's request side, at the door.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod door {
     use super::*;
-    use ikigai_web::{CapFn, HttpRequest, PrincipalFn};
+    use ikigai_web::{AdmitFn, CapFn, HttpRequest, OriginCheck, PrincipalFn, Refusal};
+
+    /// The door's admission rule with the step on, for a door listening on loopback `port`.
+    /// First the `Host`: one header naming one of [`hosts`], else `421` with [`WRONG_HOST`],
+    /// so a name another site points at 127.0.0.1 (DNS rebinding) reaches nothing. Then every
+    /// write (any method but GET, HEAD, OPTIONS) passes [`OriginCheck`] over this door's own
+    /// origins: a form another site submits is refused `403`, so it cannot choose a person,
+    /// and a form on this door's own page, which the browser sends with its `Origin`, works
+    /// without script.
+    pub fn admit_fn(port: u16) -> AdmitFn {
+        let hosts = super::hosts(port);
+        let origins = OriginCheck::new(hosts.iter().map(|h| format!("http://{h}")))
+            .expect("loopback origins parse");
+        Arc::new(move |req: &HttpRequest| {
+            let mut named = req.headers.iter().filter(|(k, _)| k == "host");
+            let host = match (named.next(), named.next()) {
+                (Some((_, h)), None) => h.trim(),
+                _ => "",
+            };
+            if !hosts.iter().any(|h| h.eq_ignore_ascii_case(host)) {
+                return Some(Refusal {
+                    status: 421,
+                    reason: WRONG_HOST.to_string(),
+                });
+            }
+            origins.check(req)
+        })
+    }
 
     pub(super) fn answer(page: Representation, cookie: &str) -> Result<Representation, Error> {
         ikigai_web::with_headers(page, &[("Set-Cookie", cookie), ("Location", "/")])

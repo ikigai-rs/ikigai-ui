@@ -581,6 +581,10 @@ pub const SHARED_WORKSPACE: &str = "urn:iki:ui:workspace:person:urn:person:alice
 /// What a write to [`SHARED_WORKSPACE`]'s partition requires: Alice's own write, which the
 /// demo's door never grants, so Alice's atom is never written.
 pub const SHARED_WRITE: &str = "urn:cap:ui:workspace:write:person:urn:person:alice";
+/// Any person's workspace write, the copy's declared need with the person step on (ledger
+/// #5205): a required scope ending in `*` is held by any scope it prefixes. The copy itself
+/// then requires the viewer's own write ([`ikigai_ui::workspace::write_scope`]).
+pub const ANY_WORKSPACE_WRITE: &str = "urn:cap:ui:workspace:write:person:*";
 /// Where the door serves [`SHARED_WORKSPACE`].
 pub const SHARED_PATH: &str =
     "/workspace/urn:iki:ui:workspace:person:urn:person:alice:name:contacts";
@@ -621,6 +625,12 @@ fn layouts(people: Option<&people::People>) -> Layouts {
 /// Resolved per request from the capability, never from a global.
 pub fn viewer(cap: &ikigai_core::Capability) -> &str {
     cap.principal().unwrap_or(PERSON)
+}
+
+/// `person`'s kernel debugger workspace: their `debug`, as [`DEBUG_WORKSPACE`] is the demo
+/// person's. With the person step on, each demo person's is mounted (ledger #5205).
+pub fn own_debug_workspace(person: &str) -> String {
+    ikigai_ui::workspace::name(person, ikigai_ui::debug::WORKSPACE_NAME).expect("a person's IRI")
 }
 
 /// `person`'s own workspace: their `contacts`, as [`WORKSPACE`] is the demo person's.
@@ -818,7 +828,12 @@ fn workspace_revert(
 /// ([`viewer`]), with the latest version's layout and the body's `label`. A copy of someone
 /// else's workspace says the one sentence for a shared workspace; the owner's atom is read,
 /// never written.
-fn workspace_copy(layouts: Layouts) -> FnEndpoint {
+///
+/// With the person step on (`step`, ledger #5205) the copy is declared under any person's
+/// workspace write ([`ANY_WORKSPACE_WRITE`]), since a contract cannot name the caller, and the
+/// endpoint itself requires the viewer's OWN write: a person with no workspace write (the
+/// reader) is not offered it, and one who holds only someone else's is refused here.
+fn workspace_copy(layouts: Layouts, step: bool) -> FnEndpoint {
     FnEndpoint::new("uidemo-workspace-copy", move |inv: &Invocation<'_>| {
         let from = bound(inv, PERSON)?;
         let args = body_pairs(inv)?;
@@ -868,7 +883,11 @@ fn workspace_copy(layouts: Layouts) -> FnEndpoint {
         "Copy a workspace into your own",
         "Writes version 1 of a new workspace in your own partition with this one's latest \
          layout and the label given (label); the workspace copied is only read.",
-        WORKSPACE_WRITE,
+        if step {
+            ANY_WORKSPACE_WRITE
+        } else {
+            WORKSPACE_WRITE
+        },
         true,
     ))
 }
@@ -1012,7 +1031,7 @@ pub fn service_for(store: Store, people: Option<&people::People>) -> EndpointSpa
         )
         .bind(
             t(format!("{p}{{who}}:name:{{name}}:copy")),
-            workspace_copy(layouts.clone()),
+            workspace_copy(layouts.clone(), people.is_some()),
         )
         .bind(
             t(format!("{p}{{who}}:name:{{name}}:version:{{n}}")),
@@ -1060,19 +1079,24 @@ fn page_href(name: &str) -> String {
     format!("/page/{name}")
 }
 
-fn gallery_links() -> String {
+/// The gallery's links. `viewer` ([`viewer`]) opens their own workspace and debugger: with the
+/// step off, and for nobody chosen, that is the demo person's, as before (ledger #5205).
+fn gallery_links(viewer: &str) -> String {
+    let workspace = format!("/workspace/{}", own_workspace(viewer));
+    let debug = own_debug_workspace(viewer);
     format!(
         "<section aria-labelledby=\"explore-demo\">\n<h2 id=\"explore-demo\">Explore the demo</h2>\n<ul>\n\
-         <li><a href=\"{WORKSPACE_PATH}\">Workspace</a> — Arrange contact views with tabs and panes you can resize, collapse, maximize or add.</li>\n\
+         <li><a href=\"{workspace}\">Workspace</a> — Arrange contact views with tabs and panes you can resize, collapse, maximize or add.</li>\n\
          <li><a href=\"{}\">Lenses</a> — See the same contact data as a graph, table, list, dashboard or validation report.</li>\n\
-         <li><a href=\"/workspace/{DEBUG_WORKSPACE}\">Kernel debugger</a> — See what this host's kernel binds, what it caches and what you may do, and how a name resolves, in six linked panes.</li>\n\
+         <li><a href=\"/workspace/{debug}\">Kernel debugger</a> — See what this host's kernel binds, what it caches and what you may do, and how a name resolves, in six linked panes.</li>\n\
          </ul>\n</section>",
         page_href(LENSES_PAGE)
     )
 }
 
-/// The "Go to" page when no page has the name asked for: every page, by name.
-fn goto_fragment() -> String {
+/// The "Go to" page when no page has the name asked for: every page, by name, and the
+/// viewer's own workspace.
+fn goto_fragment(viewer: &str) -> String {
     let mut body =
         String::from("<h1>Go to</h1>\n<p>No page has that name. These are the pages:</p>\n<ul>\n");
     for (name, title) in PAGES {
@@ -1082,7 +1106,8 @@ fn goto_fragment() -> String {
         ));
     }
     body.push_str(&format!(
-        "<li><a href=\"{WORKSPACE_PATH}\">Workspace</a></li>\n</ul>"
+        "<li><a href=\"/workspace/{}\">Workspace</a></li>\n</ul>",
+        own_workspace(viewer)
     ));
     body
 }
@@ -1416,7 +1441,7 @@ fn site_space(header: bool, people: Option<people::People>) -> EndpointSpace {
                             return lenses_fragment(inv).await;
                         }
                         if name == GOTO_PAGE.0 {
-                            return Ok(html(goto_fragment().into_bytes()));
+                            return Ok(html(goto_fragment(viewer(inv.capability)).into_bytes()));
                         }
                         let (head, iri, face) = fragment_parts(name);
                         let mut request =
@@ -1430,7 +1455,7 @@ fn site_space(header: bool, people: Option<people::People>) -> EndpointSpace {
                             body.push_str(&format!("\n<p>{}</p>", html_text(GENERATED_NOTE)));
                         } else if name == "gallery" {
                             body.push('\n');
-                            body.push_str(&gallery_links());
+                            body.push_str(&gallery_links(viewer(inv.capability)));
                         }
                         body.push('\n');
                         let mut bytes = body.into_bytes();
@@ -1663,8 +1688,14 @@ pub fn root_with(store: Store, host: &Host) -> Arc<dyn Space> {
         Arc::new(ikigai_shacl::space()) as Arc<dyn Space>,
         Arc::new(ikigai_reason::space()),
     ]);
-    // The person step (ledger #5205): the host's own page, and the viewer's own workspace.
+    // The person step (ledger #5205): the host's own page, the viewer's own workspace, and
+    // each person's own kernel debugger, which the gallery opens for them.
     if let Some(people) = people {
+        for person in people.all() {
+            let (space, _) =
+                ikigai_ui::debug::mount(&person.iri, CONTACT).expect("the debugger mounts");
+            spaces.insert(0, Arc::new(space));
+        }
         spaces.insert(0, Arc::new(people.space().bind(
             Exact::new(MY_WORKSPACE),
             AsyncFnEndpoint::new("uidemo-my-workspace", |inv: &Invocation<'_>| -> InvokeFuture<'_> {
@@ -1846,12 +1877,15 @@ pub async fn serve_with(
         .check(&kernel)
         .await
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.0))?;
-    let door = door_for(&host);
+    let mut door = door_for(&host);
     let cap = match &host.people {
         Some(people) => {
             // The step is a demonstration whose cookie is a bearer value: never off loopback.
-            people::refuse_unless_loopback(listener.local_addr()?)
+            let at = listener.local_addr()?;
+            people::refuse_unless_loopback(at)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, e))?;
+            // Only this door's own loopback names, and no write another site started.
+            door.admit_fn = Some(people::door::admit_fn(at.port()));
             people.cap_fn()
         }
         None => cap(),
@@ -1916,6 +1950,24 @@ impl Command {
             None => Ok(host),
         }
     }
+}
+
+/// What the native demo says when given `--person-step` (ledger #5205).
+pub const NATIVE_PERSON_STEP: &str = "--person-step is refused here: the \"choose a demo \
+person\" step is in the web demo only (ikigai-ui-demo), whose door checks that it listens on \
+loopback and applies the chosen person's grants. The native demo serves its door under its \
+one fixed person.";
+
+/// Read the NATIVE demo host's command line (`ikigai-ui-demo-native`): [`command_from_args`],
+/// refusing `--person-step` ([`NATIVE_PERSON_STEP`]). The native host serves its web door
+/// itself, under the fixed [`cap`], so it neither checks the loopback address nor applies a
+/// chosen person's grants: the step is in the web demo only (ledger #5205).
+pub fn native_command_from_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
+    let command = command_from_args(args)?;
+    if command.person_step {
+        return Err(NATIVE_PERSON_STEP.to_string());
+    }
+    Ok(command)
 }
 
 /// Read a demo host's command line (ledger #5204). `--config-file PATH` (the host's

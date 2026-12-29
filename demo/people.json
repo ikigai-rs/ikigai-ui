@@ -12,7 +12,8 @@
         "urn:cap:uidemo:inbox:read",
         "urn:cap:uidemo:submission:field:email:read",
         "urn:cap:ui:workspace:write:person:urn:person:demo",
-        "urn:cap:ui:workspace:write:person:urn:person:owner"
+        "urn:cap:ui:workspace:write:person:urn:person:owner",
+        "urn:cap:kernel:inspect"
       ]
     },
     {
