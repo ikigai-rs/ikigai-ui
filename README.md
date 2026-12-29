@@ -608,7 +608,8 @@ identity, and no data beyond the demo's fixtures held in memory. Its limits:
   127.0.0.1 reads nothing.
 - Every write the door takes (choosing a person included) must come from the door's own page:
   a cross-site post is refused `403` by `ikigai_web::OriginCheck`. The form works without
-  script.
+  script: the door sends `Referrer-Policy: same-origin` (not `no-referrer`, under which a
+  browser's form post says `Origin: null`).
 
 A real host carries a credential bound to its holder, such as a passkey's signed session.
 

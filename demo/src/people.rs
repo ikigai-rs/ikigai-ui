@@ -357,6 +357,22 @@ pub mod door {
     use super::*;
     use ikigai_web::{AdmitFn, CapFn, HttpRequest, OriginCheck, PrincipalFn, Refusal};
 
+    /// The `Referrer-Policy` a door with the step sends: `same-origin`, not the default
+    /// `no-referrer`. Under `no-referrer` a browser's form post (a navigation) carries
+    /// `Origin: null`, which [`OriginCheck`] refuses as opaque, so the step's form and "Leave"
+    /// would never work without script. Under `same-origin` the browser names this door's
+    /// origin on its own writes and still sends no referrer to any other origin.
+    pub const REFERRER_POLICY: &str = "same-origin";
+
+    /// Put the step's door rules on `door`, listening on loopback `port`: [`admit_fn`] and
+    /// [`REFERRER_POLICY`].
+    pub fn guard(door: &mut ikigai_web::EdgeConfig, port: u16) {
+        door.admit_fn = Some(admit_fn(port));
+        if let Some(security) = door.security.as_mut() {
+            security.referrer_policy = Some(REFERRER_POLICY.to_string());
+        }
+    }
+
     /// The door's admission rule with the step on, for a door listening on loopback `port`.
     /// First the `Host`: one header naming one of [`hosts`], else `421` with [`WRONG_HOST`],
     /// so a name another site points at 127.0.0.1 (DNS rebinding) reaches nothing. Then every

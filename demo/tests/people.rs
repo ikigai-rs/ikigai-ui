@@ -796,6 +796,37 @@ async fn a_write_from_another_site_is_refused() {
         .await;
         assert!(refused.starts_with("HTTP/1.1 403"), "{headers}: {refused}");
     }
+    // An opaque origin is refused even beside `Sec-Fetch-Site: same-origin`. A browser sends
+    // `Origin: null` on a form post under `Referrer-Policy: no-referrer`, the door's default,
+    // so with the step on every page says `same-origin`, under which it names this door.
+    let opaque = send(
+        addr,
+        "POST",
+        STEP_PATH,
+        None,
+        &format!("{host}Origin: null\r\nSec-Fetch-Site: same-origin\r\n"),
+        "person=owner",
+    )
+    .await;
+    assert!(opaque.starts_with("HTTP/1.1 403"), "{opaque}");
+    for target in [STEP_PATH, "/page/gallery", "/my/workspace"] {
+        let page = call(addr, "GET", target, Some("narrow"), "").await;
+        assert_eq!(
+            header(&page, "referrer-policy"),
+            Some(ikigai_ui_demo::people::door::REFERRER_POLICY),
+            "{target}"
+        );
+    }
+    let refused = send(
+        addr,
+        "POST",
+        STEP_PATH,
+        None,
+        &format!("{host}Origin: http://evil.example\r\n"),
+        "person=owner",
+    )
+    .await;
+    assert_eq!(header(&refused, "referrer-policy"), Some("same-origin"));
     // The form without script, from the door's own page: each of its names, and the browser's
     // own `Sec-Fetch-Site` alone.
     for origin in [
@@ -921,6 +952,7 @@ async fn the_door_answers_only_to_its_own_loopback_names() {
     )
     .await;
     assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert_eq!(header(&page, "referrer-policy"), Some("no-referrer"));
 }
 
 /// The cookie is read only from a loopback peer: the same request from any other address is

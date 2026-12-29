@@ -1895,7 +1895,7 @@ pub async fn serve_with(
             people::refuse_unless_loopback(at)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, e))?;
             // Only this door's own loopback names, and no write another site started.
-            door.admit_fn = Some(people::door::admit_fn(at.port()));
+            people::door::guard(&mut door, at.port());
             people.cap_fn()
         }
         None => cap(),
