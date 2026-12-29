@@ -65,7 +65,7 @@ fn host() -> Kernel {
 
 /// One render of the `n`-group screen on a fresh kernel: its HTML, how many times the html face
 /// read the screen's model, and how many node models it computed (not served from the cache).
-fn render(n: usize) -> (String, usize, usize, usize) {
+fn render(n: usize) -> (String, usize, usize) {
     let kernel = host();
     let seen = Arc::new(Seen::default());
     kernel.set_tracer(seen.clone());
@@ -86,16 +86,7 @@ fn render(n: usize) -> (String, usize, usize, usize) {
         .iter()
         .filter(|e| e.target.starts_with(&model) && !e.cache_hit)
         .count();
-    let visits = seen
-        .iter()
-        .filter(|e| e.target.starts_with("urn:iki:ui:html:screen:render-"))
-        .count();
-    (
-        String::from_utf8(rep.bytes).unwrap(),
-        reads,
-        computed,
-        visits,
-    )
+    (String::from_utf8(rep.bytes).unwrap(), reads, computed)
 }
 
 /// A render reads the screen's model once, whatever the size of the tree: 1 group or 32.
@@ -103,7 +94,7 @@ fn render(n: usize) -> (String, usize, usize, usize) {
 fn a_render_reads_the_screen_once_whatever_its_size() {
     let mut counts = Vec::new();
     for n in [1, 4, 8, 32] {
-        let (html, reads, computed, _) = render(n);
+        let (html, reads, computed) = render(n);
         assert!(html.contains(&format!("Second {}.", n - 1)), "{html}");
         counts.push((n, 4 * n + 1, reads, computed));
     }
@@ -114,73 +105,12 @@ fn a_render_reads_the_screen_once_whatever_its_size() {
         counts.iter().all(|&(_, _, reads, _)| reads == 1),
         "the screen is read once per render (groups, nodes, reads, models): {counts:?}"
     );
-    // Wide trees compose only the root model; small ones retain cached node models.
+    // Each node's composed model is computed once, from its parent's: the rest are the cache's.
     assert!(
         counts
             .iter()
-            .all(|&(groups, nodes, _, computed)| computed == if groups >= 32 { 1 } else { nodes }),
-        "bounded model composition (groups, nodes, reads, models): {counts:?}"
-    );
-}
-
-#[test]
-fn a_wide_tree_does_not_compose_each_child_from_its_whole_parent() {
-    for n in [32, 128, 256] {
-        let (_, _, computed, visits) = render(n);
-        assert_eq!(
-            computed, 1,
-            "only the root model is composed for {n} groups"
-        );
-        assert!(
-            visits > 0 && visits <= 100 * (4 * n + 1),
-            "{visits} held-tree requests for {n} groups"
-        );
-    }
-}
-
-#[test]
-fn a_direct_wide_node_also_uses_the_held_tree() {
-    let child: serde_json::Value = serde_json::from_slice(&tree(128)).unwrap();
-    let data = serde_json::to_vec(
-        &serde_json::json!({"kind":"group", "properties":{"label":"Outer"}, "children":[child]}),
-    )
-    .unwrap();
-    let screens = EndpointSpace::new().bind(
-        ikigai_core::Exact::new("urn:iki:ui:screen:name:direct-cost"),
-        FnEndpoint::new("direct-cost", move |_: &Invocation<'_>| {
-            Ok(Representation::new(ReprType::new(model::MEDIA_TYPE), data.clone()).cacheable())
-        }),
-    );
-    let root = Arc::new(ikigai_core::Fallback::new(vec![
-        Arc::new(screens) as Arc<dyn ikigai_core::Space>,
-        common::root(None, Vec::new()),
-    ]));
-    let kernel = common::kernel(root);
-    let seen = Arc::new(Seen::default());
-    kernel.set_tracer(seen.clone());
-    let iri = Iri::parse("urn:iki:ui:html:screen:direct-cost:node:n.0").unwrap();
-    let result =
-        block_on(kernel.issue(Request::new(Verb::Source, iri), &Capability::root())).unwrap();
-    assert!(String::from_utf8(result.bytes)
-        .unwrap()
-        .contains("Second 127."));
-    let events = seen.0.lock().unwrap();
-    let models = events
-        .iter()
-        .filter(|e| {
-            e.target
-                .starts_with("urn:iki:ui:html:screen:direct-cost:model:")
-                && !e.cache_hit
-        })
-        .count();
-    let visits = events
-        .iter()
-        .filter(|e| e.target.starts_with("urn:iki:ui:html:screen:render-"))
-        .count();
-    assert!(models <= 2, "{models} composed models");
-    assert!(
-        visits > 0 && visits <= 100 * (4 * 128 + 1),
-        "{visits} visits"
+            .all(|&(_, nodes, _, computed)| computed == nodes),
+        "one node model per node (groups, nodes, reads, models): {counts:?}"
     );
 }
 
@@ -447,51 +377,100 @@ fn a_pinned_name_spells_its_version_one_way() {
     }
 }
 
-/// A single-cell-per-row table, rendered on a fresh kernel; timing excludes fixture setup.
-fn render_table(
-    n: usize,
-) -> (
-    Result<Representation, ikigai_core::Error>,
-    std::time::Duration,
-) {
-    let rows: Vec<_> = (0..n).map(|i| serde_json::json!({"kind":"group", "properties":{"label":format!("Row {i}")}, "children":[{"kind":"text","properties":{"content":format!("Value {i}")}}]})).collect();
-    let data = serde_json::to_vec(
+const TABLE: &str = "urn:iki:ui:html:screen:measure";
+const TABLE_SCREEN: &str = "urn:iki:ui:screen:name:measure";
+
+fn table(n: usize) -> Vec<u8> {
+    let rows: Vec<_> = (0..n)
+        .map(|i| {
+            serde_json::json!({
+                "kind":"group", "properties":{"label":format!("Row {i}")},
+                "children":[{"kind":"text","properties":{"content":format!("Value {i}")}}]
+            })
+        })
+        .collect();
+    serde_json::to_vec(
         &serde_json::json!({"kind":"table", "properties":{"caption":"Rows"}, "children":rows}),
     )
-    .unwrap();
+    .unwrap()
+}
+
+fn table_host(data: Arc<Mutex<Vec<u8>>>) -> Kernel {
     let screens = EndpointSpace::new().bind(
-        ikigai_core::Exact::new("urn:iki:ui:screen:name:measure"),
+        ikigai_core::Exact::new(TABLE_SCREEN),
         FnEndpoint::new("measure", move |_: &Invocation<'_>| {
-            Ok(Representation::new(ReprType::new(model::MEDIA_TYPE), data.clone()).cacheable())
+            Ok(Representation::new(
+                ReprType::new(model::MEDIA_TYPE),
+                data.lock().unwrap().clone(),
+            )
+            .cacheable())
         }),
     );
     let root = Arc::new(ikigai_core::Fallback::new(vec![
         Arc::new(screens) as Arc<dyn ikigai_core::Space>,
         common::root(None, Vec::new()),
     ]));
-    let kernel = common::kernel(root);
-    let now = std::time::Instant::now();
-    let result = block_on(kernel.issue(
-        Request::new(
-            Verb::Source,
-            Iri::parse("urn:iki:ui:html:screen:measure").unwrap(),
-        ),
-        &Capability::root(),
-    ));
-    (result, now.elapsed())
+    common::kernel(root)
+}
+
+fn read_table(kernel: &Kernel) -> ikigai_core::Result<Representation> {
+    common::issue(kernel, Verb::Source, TABLE, &[])
+}
+
+#[test]
+fn wide_table_is_cached_until_the_screen_is_cut() {
+    let data = Arc::new(Mutex::new(table(100)));
+    let kernel = table_host(data.clone());
+    let seen = Arc::new(Seen::default());
+    kernel.set_tracer(seen.clone());
+    let renders = || {
+        seen.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| e.target == TABLE && !e.cache_hit)
+            .count()
+    };
+    let first = read_table(&kernel).unwrap();
+    assert!(String::from_utf8_lossy(&first.bytes).contains("Value 99"));
+    assert_eq!(renders(), 1);
+    assert_eq!(read_table(&kernel).unwrap().bytes, first.bytes);
+    assert_eq!(renders(), 1, "repeat read rendered the table again");
+    assert_eq!(first.expiry, ikigai_core::Expiry::Never);
+    assert!(seen
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|e| e.target == TABLE && e.cache_hit));
+
+    *data.lock().unwrap() = String::from_utf8(table(100))
+        .unwrap()
+        .replace("Value 99", "Edited")
+        .into_bytes();
+    kernel.cut(TABLE_SCREEN);
+    let after = read_table(&kernel).unwrap();
+    assert_eq!(renders(), 2);
+    let html = String::from_utf8(after.bytes).unwrap();
+    assert!(html.contains("Edited") && !html.contains("Value 99"));
+
+    // The page also inherits dependencies read only while rendering a cell.
+    kernel.cut("urn:iki:ui:template:kind:text");
+    assert_eq!(read_table(&kernel).unwrap().bytes, html.as_bytes());
+    assert_eq!(renders(), 3);
 }
 
 #[test]
 fn wide_table_bytes_match_main_and_the_node_limit_suggests_paging() {
     use sha2::{Digest, Sha256};
-    let (result, _) = render_table(100);
+    let result = read_table(&table_host(Arc::new(Mutex::new(table(100)))));
     let hash = format!("{:x}", Sha256::digest(&result.unwrap().bytes));
     // Output of origin/main (7569747) for this fixture, before changing the renderer.
     assert_eq!(
         hash,
         "23e55d1c506f63889a53701df3b7e14b257fbe7602a5b61febba8e5c9f743f08"
     );
-    let (result, _) = render_table(5000);
+    let result = read_table(&table_host(Arc::new(Mutex::new(table(5000)))));
     let error = result.unwrap_err().to_string();
     assert!(error.contains("show the list a page at a time"), "{error}");
 }
@@ -500,14 +479,40 @@ fn wide_table_bytes_match_main_and_the_node_limit_suggests_paging() {
 #[ignore = "measurement: run with --ignored --nocapture"]
 fn measure_table_5425() {
     use sha2::{Digest, Sha256};
-    for n in [100, 1000, 4999, 5000] {
-        let (result, elapsed) = render_table(n);
+    for (n, large_cache) in [31, 32, 100, 1000, 4999, 5000]
+        .map(|n| (n, false))
+        .into_iter()
+        .chain([(4999, true)])
+    {
+        let kernel = table_host(Arc::new(Mutex::new(table(n))));
+        // Control for the default cache scanning its residents on each eviction.
+        let kernel = if large_cache {
+            eprintln!("32,768-entry cache:");
+            kernel.with_cache_policy(Arc::new(ikigai_core::Lru::with_bound(
+                ikigai_core::CacheBound::new(32768, 64 << 20),
+            )))
+        } else {
+            kernel
+        };
+        let start = std::time::Instant::now();
+        let result = read_table(&kernel);
+        let elapsed = start.elapsed();
         match result {
-            Ok(rep) => eprintln!(
-                "{n} rows: {elapsed:?}, {} bytes, sha256 {:x}",
-                rep.bytes.len(),
-                Sha256::digest(&rep.bytes)
-            ),
+            Ok(rep) => {
+                let mut repeats = [std::time::Duration::ZERO; 7];
+                for time in &mut repeats {
+                    let start = std::time::Instant::now();
+                    let next = read_table(&kernel).unwrap();
+                    *time = start.elapsed();
+                    assert_eq!(next.bytes, rep.bytes);
+                }
+                repeats.sort();
+                eprintln!(
+                    "{n} rows: {elapsed:?}, repeat {:?}, sha256 {:x}",
+                    repeats[3],
+                    Sha256::digest(&rep.bytes)
+                );
+            }
             Err(error) => eprintln!("{n} rows: {elapsed:?}, refused: {error}"),
         }
     }
