@@ -917,7 +917,7 @@ fn losses_say_what_a_screen_loses_on_a_face() {
     assert!(page.contains("<th scope=\"col\">emacs</th><th scope=\"col\">emacs accessibility</th>"));
     assert!(page.contains("<h2>What a face loses</h2>"));
     assert!(page.contains("<li>heading level: Not said: a heading is a line in bold, which speech does not announce.</li>"));
-    assert!(page.contains("<p>emacs: Outside this repository, at https://github.com/ikigai-rs/ikigai-emacs: an experiment, not released, and not yet tested against this descriptor.</p>"));
+    assert!(page.contains("<p>emacs: Outside this repository, at https://github.com/ikigai-rs/ikigai-emacs: released, and its tests hold its drawers to this descriptor.</p>"));
     assert!(page.contains("<p>html: In this repository.</p>"));
 }
 
@@ -979,13 +979,15 @@ fn loses_and_renderer_are_checked() {
 // Second round (ledger #5396): the page says what is so today, from the descriptor's data.
 
 #[test]
-fn the_emacs_renderer_is_said_to_be_an_experiment_not_tested() {
+fn the_emacs_renderer_is_tested_and_its_field_input_loss_is_said() {
     let kernel = common::host(None);
     let emacs = descriptor(&kernel, "emacs");
-    assert_eq!(emacs.status, Some(target::RendererStatus::Experiment));
+    assert_eq!(emacs.status, Some(target::RendererStatus::Released));
     let matrix: serde_json::Value =
         serde_json::from_slice(&common::source(&kernel, target::SUPPORT).unwrap().bytes).unwrap();
-    assert_eq!(matrix["emacs"]["status"], "experiment");
+    assert_eq!(matrix["emacs"]["status"], "released");
+    let loss = "A textarea takes several lines; other input types are drawn as plain text fields and their values are not checked.";
+    assert_eq!(matrix["emacs"]["loses"]["field"]["input"], loss);
     assert!(matrix["html"].get("status").is_none());
     let page = common::issue(
         &kernel,
@@ -995,29 +997,16 @@ fn the_emacs_renderer_is_said_to_be_an_experiment_not_tested() {
     )
     .unwrap();
     let page = String::from_utf8(page.bytes).unwrap();
-    assert!(
-        !page.contains("its tests hold its drawers"),
-        "the page claims tests the renderer does not have yet"
-    );
-    assert!(
-        page.contains("an experiment, not released, and not yet tested against this descriptor")
-    );
-    // Released is one line of data, and then the page says so.
+    assert!(page.contains(target::RendererStatus::Released.words()));
+    assert!(page.contains(loss));
     let mut json = serde_json::to_value(&emacs).unwrap();
-    json["status"] = "released".into();
-    let released = Descriptor::parse(&serde_json::to_vec(&json).unwrap(), "emacs").unwrap();
-    assert_eq!(released.status, Some(target::RendererStatus::Released));
-    assert_eq!(
-        target::RendererStatus::Released.words(),
-        "released, and its tests hold its drawers to this descriptor"
-    );
     // Only the two words.
     json["status"] = "tested".into();
     assert!(Descriptor::parse(&serde_json::to_vec(&json).unwrap(), "emacs").is_err());
 }
 
 /// Each property of each kind the Emacs text face draws that `ikigai-ui.el` reads (ikigai-emacs
-/// PR 10, head 4fad672, by drawer and `ikigai-ui--submit`).
+/// PR 11, by drawer and `ikigai-ui--submit`).
 const EMACS_READS: [(&str, &[&str]); 10] = [
     ("group", &["label"]),
     ("heading", &["content"]),
@@ -1027,7 +1016,7 @@ const EMACS_READS: [(&str, &[&str]); 10] = [
     ("form", &["label", "description"]),
     (
         "field",
-        &["label", "name", "value", "required", "description"],
+        &["label", "name", "value", "required", "description", "input"],
     ),
     (
         "choice",

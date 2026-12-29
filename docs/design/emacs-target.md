@@ -13,11 +13,10 @@ It loses a table cell's headers for speech, a heading's level, the tie between a
 description and its input, a field's type, and `error`. It also never reads a button's `name`
 or `value`: `ikigai-ui--submit` sends only the fields, so a form whose buttons mean different
 things (`op=save` in the gallery) does not say which one was pressed. Nor does it read a
-write-only field's own `resource`. The renderer is an experiment in an open pull request: it
-is not released, and no test there holds it to this descriptor yet. Its two test screens were copied by
-hand from this repository, so they drift. One drift is already there: the drawer reads a
-field's `type` to choose several lines, but the model's property is `input`, so every field is
-drawn as one line.
+write-only field's own `resource`. At the time of the first experiment, the renderer was in
+an open pull request, its screens were copied by hand, and it read a field's `type` instead
+of `input`, so every field was drawn as one line. That has since changed: a textarea takes
+several lines, while other input types are plain text fields and their values are not checked.
 
 ## What changes here
 
@@ -26,9 +25,9 @@ drawn as one line.
 - The descriptor gains three optional fields. `renderer` is the https URL of the outside
   renderer's repository. `status` says how far that renderer is: `experiment` (not released,
   and not yet tested against this descriptor) or `released` (its tests hold its drawers to
-  this descriptor). It is present exactly when `renderer` is. Emacs's is `experiment` today,
-  so the support page says that; when the ERT tests drafted below land in a release, the
-  change here is that one line of data. `loses` says, per kind it renders and per property,
+  this descriptor). It is present exactly when `renderer` is. Emacs's is `released`:
+  its main branch is tested against copies of this descriptor and the demo screens. It has
+  no numbered releases; users install from main. `loses` says, per kind it renders and per property,
   what it draws without the meaning, in words. All three are checked: `loses` names only a
   kind the descriptor renders, and only a property that kind has (not its fallback text, which
   every face draws).
@@ -102,34 +101,16 @@ text until the model says what a visual's datum is: today `visual` has only `lab
 ## 3. How the matrix stays true when the renderer changes in another repository
 
 The descriptor here is the claim. Its `status` says whether the outside repository's tests
-check it yet. Today they do not: the Emacs renderer is an experiment (`status: experiment`),
-and the tests below are only drafted. The page says so, from that field.
+check it. The Emacs renderer is `released`: its main branch is tested against copies of this
+descriptor and the demo screens (ikigai-emacs [PR 11](https://github.com/ikigai-rs/ikigai-emacs/pull/11),
+commit `ce268a09cbfe72bc6b1c593421d9358e74e53cc1`). It has no numbered releases.
 
-- **Here.** `tests/target.rs` holds the emacs descriptor to the kinds the experiment's drawers
-  draw (`EMACS_DRAWS`). It checks that the emacs face of the gallery and elements screens holds
-  no other kind, and that the support matrix shows `loses` and `renderer`.
-  `demo/tests/model_files.rs` checks the same of every exported emacs screen.
-- **There (not done yet; drafted below, for when the renderer is released).** Copy `assets/target/emacs.json` and
-  `demo/model/` at a named ikigai-ui commit. An ERT test fails when the keys of
-  `ikigai-ui-drawers` differ from the descriptor's `renders`, and when a property listed in
-  `loses` is in fact drawn (or one it does not draw is missing). It also draws every
-  `demo/model/emacs/*.json` with no error and no unknown-kind line.
-- **When it is released.** Once those tests run on ikigai-emacs's main branch, set `status`
-  to `released` here. That is one line, and the page then says its tests hold it.
-- **When either side changes.** A new drawer in Emacs fails that test until the copied
-  descriptor is changed too. That change is an ikigai-ui pull request to `assets/target/emacs.json`,
-  then a re-copy. A new kind or property here changes `demo/model/` (the test makes you
-  re-bless it). The Emacs copy then goes stale at its pinned commit and keeps passing until
-  someone moves the pin, so the drift is visible as an old pin rather than a wrong matrix.
-
-Drafted for ikigai-emacs (not filed from this item: its scope is this repository):
-
-> Replace `test/fixtures/ui/{contact,dashboard}.json` with copies of ikigai-ui's
-> `demo/model/emacs/*.json` and `assets/target/emacs.json` at a pinned commit, plus a script
-> that re-copies them. Add ERT tests: (1) `ikigai-ui-drawers`' keys equal the descriptor's
-> `renders`; (2) every copied screen draws with no `kind:` unknown line; (3) each `loses` entry
-> holds (for example, `field`'s `error` is not in the buffer). Read the field's `input`
-> property, not `type` (`textarea` → several lines).
+- **Here.** `tests/target.rs` holds the descriptor to the drawn kinds and checks the Support
+  page. `demo/tests/model_files.rs` checks every exported Emacs screen.
+- **There.** ERT tests check the copied descriptor and screens on Emacs 29.4 and 30.1.
+- **When either side changes.** Update the descriptor and exported screens here as needed,
+  then refresh the copies in ikigai-emacs with `scripts/update-ui-fixtures.sh`. Until the pin
+  moves, its tests run against the older copies.
 
 ## Not done here
 

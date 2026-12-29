@@ -21,4 +21,4 @@ JSON, `application/vnd.ikigai.ui+json`: `kind`, `properties`, `children`, and `r
 and `hint` where present.
 
 `assets/target/emacs.json` is the descriptor the Emacs renderer is to be held to; copy it at the
-same commit as these files. Its `status` is `experiment` until tests there do.
+same commit as these files. Its `status` is `released`: tests on ikigai-emacs main hold the renderer to its copied descriptor and screens.
