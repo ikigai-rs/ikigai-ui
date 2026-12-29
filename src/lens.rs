@@ -2690,8 +2690,11 @@ pub(crate) fn unpct(v: &str) -> Result<String, Error> {
 /// unescaped once; any other name as it is.
 pub fn unescape_screen(name: &str) -> String {
     let lower = name.get(..12).unwrap_or(name).to_ascii_lowercase();
-    // A workspace's face name (ledger #3950) escapes the same way.
-    if lower.starts_with("lens%3a") || lower.starts_with("workspace%3a") {
+    // A workspace's face name (ledger #3950) and a view's (ledger #5404) escape the same way.
+    if lower.starts_with("lens%3a")
+        || lower.starts_with("workspace%3a")
+        || lower.starts_with("view%3a")
+    {
         unpct(name).unwrap_or_else(|_| name.to_string())
     } else {
         name.to_string()

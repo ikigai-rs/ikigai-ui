@@ -35,6 +35,7 @@ pub fn demo_pages() -> ikigai_core::Alias {
         .push(PUSH_PATH)
         .lenses(true)
         .workspaces(true)
+        .views(true)
         .build()
         .unwrap()
 }
