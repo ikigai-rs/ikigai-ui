@@ -18,6 +18,27 @@ use ikigai_ui::scene::EXAMPLE_GRAPH;
 const ENUMERATION: &str = "http://schema.org/Enumeration";
 const WORKSPACE: &str = "urn:iki:ui:workspace:person:urn:person:alice:name:item";
 
+/// The test host with the fixture workspace bound at [`WORKSPACE`].
+fn workspace_host() -> Kernel {
+    use ikigai_core::{Description, EndpointSpace, Exact, FnEndpoint, ReprType, Representation};
+    let atom = EndpointSpace::new().bind(
+        Exact::new(WORKSPACE),
+        FnEndpoint::new("test-workspace", |_: &ikigai_core::Invocation<'_>| {
+            Ok(Representation::new(
+                ReprType::new("application/json"),
+                include_bytes!("fixtures/workspace/contacts.json").to_vec(),
+            )
+            .cacheable())
+        })
+        .with_description(
+            Description::new("test-workspace")
+                .verb(Verb::Source)
+                .output("application/json"),
+        ),
+    );
+    common::host_with(None, vec![std::sync::Arc::new(atom)])
+}
+
 fn answer(
     kernel: &Kernel,
     cap: &Capability,
@@ -61,6 +82,11 @@ fn reads_and_declares(
         without, with,
         "{target}: the answer does not change with `{name}`, so this endpoint does not read it"
     );
+    declares(kernel, verb, target, name, needs);
+}
+
+/// Whether the contract for `verb` at `target` covers `name` as `needs` says.
+fn declares(kernel: &Kernel, verb: Verb, target: &str, name: &str, needs: Needs) {
     let description = kernel
         .describe(&Iri::parse(target).unwrap())
         .unwrap_or_else(|| panic!("{target} is described"));
@@ -148,7 +174,11 @@ fn the_lensed_screen_declares_the_dropped_set() {
         &kernel,
         &Capability::root(),
         Verb::Source,
-        &lensed(ikigai_ui::screen::SCREEN_PREFIX, "operations", "urn:viewer:drop"),
+        &lensed(
+            ikigai_ui::screen::SCREEN_PREFIX,
+            "operations",
+            "urn:viewer:drop",
+        ),
         &[],
         ("dropped", r#"[{"iri":"urn:x:y"}]"#),
         Needs::Fixed,
@@ -170,7 +200,13 @@ fn the_lens_title_reads_no_request_argument() {
         ("maximize", "item"),
     ] {
         assert_eq!(
-            answer(&kernel, &Capability::root(), Verb::Source, &target, &[probe]),
+            answer(
+                &kernel,
+                &Capability::root(),
+                Verb::Source,
+                &target,
+                &[probe]
+            ),
             plain,
             "{probe:?}"
         );
@@ -207,7 +243,7 @@ fn the_html_face_declares_what_it_folds_into_a_lensed_screen() {
             ("type", ENUMERATION),
             Needs::Open("facet"),
         );
-        for name in ["selected", "target", "dropped"] {
+        for name in ["selected", "dropped"] {
             reads_and_declares(
                 &kernel,
                 &cap,
@@ -218,12 +254,15 @@ fn the_html_face_declares_what_it_folds_into_a_lensed_screen() {
                 Needs::Fixed,
             );
         }
+        // `lens::fold` reads `target` in the same loop as these two, but this lens draws
+        // nothing from it, so its answer cannot show the read.
+        declares(&kernel, Verb::Source, &target, "target", Needs::Fixed);
     }
 }
 
 #[test]
 fn the_html_face_declares_what_it_folds_into_a_workspace_screen() {
-    let kernel = common::host(None);
+    let kernel = workspace_host();
     let cap = Capability::root();
     let screen = format!("urn:iki:ui:html:screen:workspace:resource:{WORKSPACE}");
     for target in [screen.clone(), format!("{screen}:node:n")] {
@@ -233,7 +272,7 @@ fn the_html_face_declares_what_it_folds_into_a_workspace_screen() {
             Verb::Source,
             &target,
             &[],
-            ("maximize", "not a key!"),
+            ("maximize", "list"),
             Needs::Fixed,
         );
         reads_and_declares(
@@ -242,7 +281,7 @@ fn the_html_face_declares_what_it_folds_into_a_workspace_screen() {
             Verb::Source,
             &target,
             &[],
-            ("select.item", "urn:x:y"),
+            ("select.graph", "urn:x:y"),
             Needs::Open("select.{role}"),
         );
     }
@@ -262,7 +301,7 @@ fn the_lens_page_declares_what_it_folds() {
         ("type", ENUMERATION),
         Needs::Open("facet"),
     );
-    for name in ["selected", "target", "dropped"] {
+    for name in ["selected", "dropped"] {
         reads_and_declares(
             &kernel,
             &cap,
@@ -273,11 +312,12 @@ fn the_lens_page_declares_what_it_folds() {
             Needs::Fixed,
         );
     }
+    declares(&kernel, Verb::Source, &target, "target", Needs::Fixed);
 }
 
 #[test]
 fn the_workspace_page_declares_what_it_folds() {
-    let kernel = common::host(None);
+    let kernel = workspace_host();
     let cap = Capability::root();
     let target = format!("urn:demo:page:workspace:{WORKSPACE}");
     reads_and_declares(
@@ -286,7 +326,7 @@ fn the_workspace_page_declares_what_it_folds() {
         Verb::Source,
         &target,
         &[],
-        ("maximize", "not a key!"),
+        ("maximize", "list"),
         Needs::Fixed,
     );
     reads_and_declares(
@@ -295,7 +335,7 @@ fn the_workspace_page_declares_what_it_folds() {
         Verb::Source,
         &target,
         &[],
-        ("select.item", "urn:x:y"),
+        ("select.graph", "urn:x:y"),
         Needs::Open("select.{role}"),
     );
 }
@@ -329,7 +369,11 @@ fn the_operation_wrapper_refuses_a_name_its_target_does_not_declare() {
         &cap,
         Verb::Sink,
         &wrapper,
-        &[("person", "urn:test:Alice"), ("times", "3"), ("if_digst", "sha256:00")],
+        &[
+            ("person", "urn:test:Alice"),
+            ("times", "3"),
+            ("if_digst", "sha256:00"),
+        ],
     );
     let refusal = typo.expect_err("a name the target does not declare is refused");
     assert!(refusal.contains("if_digst"), "{refusal}");

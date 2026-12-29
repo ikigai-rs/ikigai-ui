@@ -504,9 +504,9 @@ impl Preferences {
                 }
                 Verb::Sink => {
                     let parsed = (|| {
-                        let content = inv.inline_arg("content")?.to_vec();
-                        let media = if inv.request.args.contains_key("content-type") {
-                            Some(inv.inline_str("content-type")?.to_string())
+                        let content = crate::args::inline_arg(inv, "content")?.to_vec();
+                        let media = if crate::args::given(inv, "content-type") {
+                            Some(crate::args::inline_str(inv, "content-type")?.to_string())
                         } else {
                             None
                         };

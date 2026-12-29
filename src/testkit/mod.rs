@@ -11,10 +11,12 @@
 //! - [`lint`]: no hex color outside the palette tables, and every `var(--x)` used is defined.
 //! - [`render`]: issue a Source and read the answer as text, the line every snapshot test needs.
 //! - [`site`]: write rendered pages and their assets as a static site, for axe.
+//! - [`arguments`]: every argument the crate's endpoints read is one their contract covers.
 //!
 //! axe is not a Rust check: it is the reusable workflow `.github/workflows/axe.yml` in this
 //! repository, which a UI repo calls from its CI over a directory [`site`] wrote.
 
+pub mod arguments;
 pub mod contrast;
 pub mod lint;
 pub mod site;

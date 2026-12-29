@@ -119,6 +119,7 @@ use ikigai_core::{
     Representation, Request, UriTemplate, Verb,
 };
 
+mod args;
 pub mod config;
 pub mod context;
 pub mod criterion;
@@ -1064,8 +1065,7 @@ fn the_kind(inv: &Invocation<'_>) -> Result<&'static model::Kind, Error> {
 /// The requested media type, without parameters. At this layer a face the endpoint
 /// does not offer is not a match; the door handles negotiation against the contract.
 fn requested_face<'a>(inv: &'a Invocation<'_>) -> Result<Option<&'a str>, Error> {
-    Ok(inv
-        .optional_str("as")?
+    Ok(crate::args::optional_str(inv, "as")?
         .map(|t| t.split_once(';').map_or(t, |(base, _)| base).trim()))
 }
 
@@ -1749,7 +1749,7 @@ fn page_name_ok(name: &str) -> bool {
 }
 
 fn page_theme<'a>(inv: &'a Invocation<'_>) -> Result<&'a str, Error> {
-    let theme = inv.optional_str("theme")?.unwrap_or("auto");
+    let theme = crate::args::optional_str(inv, "theme")?.unwrap_or("auto");
     if !THEMES.contains(&theme) {
         return Err(Error::InvalidArgument {
             name: "theme".into(),
@@ -1793,6 +1793,10 @@ fn lens_page_endpoint(family: String) -> AsyncFnEndpoint {
                 .one_of(THEMES)
                 .default_value("auto"),
         )
+        .input(lens::selected_arg())
+        .input(lens::target_arg())
+        .input(lens::dropped_arg())
+        .open_arguments(lens::FACET_ARGUMENTS)
         .output(HTML);
     AsyncFnEndpoint::new(id, move |inv: &Invocation<'_>| -> InvokeFuture<'_> {
         let composer = composer.clone();
@@ -1838,6 +1842,8 @@ fn workspace_page_endpoint(family: String) -> AsyncFnEndpoint {
                 .one_of(THEMES)
                 .default_value("auto"),
         )
+        .input(workspace::maximize_arg())
+        .open_arguments(workspace::SELECT_ARGUMENTS)
         .output(HTML);
     AsyncFnEndpoint::new(id, move |inv: &Invocation<'_>| -> InvokeFuture<'_> {
         let composer = composer.clone();

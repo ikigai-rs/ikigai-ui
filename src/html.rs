@@ -798,6 +798,12 @@ fn screen_arg() -> ArgSpec {
     argument("screen", "the screen, urn:iki:ui:screen:name:{screen}")
 }
 
+/// What the html face's open set says its other names are (ledger #5353): what [`view`] folds
+/// into a lensed or a workspace screen's name that no contract can list.
+const FOLDED_ARGUMENTS: &str = "on a lensed screen, every other name is a facet of the lens: a \
+    name its definition's `facets` lists, its value one of that facet's values (empty chooses \
+    none); on a workspace screen, select.{role} chooses an IRI for a workspace selection role";
+
 fn node_arg() -> ArgSpec {
     argument("node", "the node's position: n, then .{index} per level")
 }
@@ -964,6 +970,12 @@ pub(crate) fn screen_endpoint(renders: Renders) -> AsyncFnEndpoint {
             .verb(Verb::Source)
             .verb(Verb::Meta)
             .input(screen_arg())
+            .input(crate::lens::lens_arg())
+            .input(crate::lens::selected_arg())
+            .input(crate::lens::target_arg())
+            .input(crate::lens::dropped_arg())
+            .input(crate::workspace::maximize_arg())
+            .open_arguments(FOLDED_ARGUMENTS)
             .output(crate::HTML),
     )
 }
@@ -992,6 +1004,12 @@ pub(crate) fn node_endpoint(renders: Renders) -> AsyncFnEndpoint {
             .verb(Verb::Meta)
             .input(screen_arg())
             .input(node_arg())
+            .input(crate::lens::lens_arg())
+            .input(crate::lens::selected_arg())
+            .input(crate::lens::target_arg())
+            .input(crate::lens::dropped_arg())
+            .input(crate::workspace::maximize_arg())
+            .open_arguments(FOLDED_ARGUMENTS)
             .output(crate::HTML),
     )
 }

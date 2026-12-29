@@ -301,7 +301,7 @@ fn conforms() {
              tests/lens.rs resolves against the real reasoner (ledger #3521)",
         );
     }
-    let report = suite
+    let suite = suite
         .fixture(Fixture::new("ui-palette", Verb::Source).binding("name", "light"))
         .fixture(Fixture::new("ui-renderer", Verb::Source).binding("name", "table"))
         .fixture(Fixture::new("ui-home", Verb::Source).binding("iri", common::CONTACT))
@@ -610,10 +610,20 @@ fn conforms() {
             "its output is probed only through urn:lisp:eval, which the host binds \
              (tests/sexpr.rs)",
         )
-        .body_space(root)
-        .run_blocking(&kernel);
+        .body_space(root);
+    // Every argument an endpoint reads during the walk, for the check below (ledger #5353).
+    let (report, reads) = ikigai_ui::testkit::arguments::record(|| suite.run_blocking(&kernel));
     println!("{report}");
     report.assert_clean_with(&Expected::new().nothing_unprobed());
+    // The walk reaches every endpoint the host binds; each argument one of them read is one
+    // its contract covers, so a new endpoint reading a name it does not declare fails here.
+    assert!(!reads.is_empty(), "the walk recorded the arguments it read");
+    let uncovered = ikigai_ui::testkit::arguments::uncovered(&kernel, &reads);
+    assert!(
+        uncovered.is_empty(),
+        "read but not covered by the reader's contract:\n{}",
+        uncovered.join("\n")
+    );
     assert_eq!(ikigai_core::space_iri("ui").as_str(), ikigai_ui::SPACE_ID);
     for id in [
         "ui-htmx",
