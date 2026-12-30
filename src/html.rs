@@ -38,8 +38,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ikigai_core::{
-    ArgSpec, AsyncFnEndpoint, Bindings, Description, Endpoint, Error, FnEndpoint, Invocation,
-    InvokeFuture, Iri, ReprType, Representation, Request, Verb,
+    ArgSpec, AsyncFnEndpoint, Bindings, Bytes, Description, Endpoint, Error, FnEndpoint,
+    Invocation, InvokeFuture, Iri, ReprType, Representation, Request, Verb,
 };
 
 use crate::echo::echo;
@@ -580,13 +580,20 @@ struct Held {
     capability: ikigai_core::Capability,
 }
 
+/// Keep the 16 most recently used decoded answers per mount. Eviction only costs
+/// another decode on the next read, never a refusal or a slot for a live page.
+const MAX_DECODED: usize = 16;
+
 struct Table {
+    decoded: Vec<(Bytes, Arc<Node>)>,
+    #[cfg(test)]
+    decoded_nodes: usize,
     next: u64,
     max: usize,
     held: std::collections::HashMap<String, Held>,
 }
 
-/// The models one mounted html face holds while its pages render: one per page in flight.
+/// One mounted html face's live pages and decoded kernel answers.
 #[derive(Clone)]
 pub(crate) struct Renders(Arc<std::sync::Mutex<Table>>);
 
@@ -600,6 +607,9 @@ impl Renders {
     /// A table that holds at most `max` pages at once ([`MAX_HELD`] for a mounted face).
     pub(crate) fn at_most(max: usize) -> Self {
         Renders(Arc::new(std::sync::Mutex::new(Table {
+            decoded: Vec::new(),
+            #[cfg(test)]
+            decoded_nodes: 0,
             next: 0,
             max,
             held: Default::default(),
@@ -610,6 +620,42 @@ impl Renders {
         // A panic while holding the lock leaves the table whole: entries are only inserted and
         // removed, so a poisoned lock is read through.
         self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The kernel shares an immutable buffer on cache hits. Keep it alive with
+    /// the node so its address cannot be reused. Comparing slices by identity
+    /// also checks their lengths, without hashing a whole subtree per child.
+    fn decode(&self, bytes: Bytes, at: &str) -> Result<Arc<Node>, Error> {
+        {
+            let mut table = self.table();
+            let entries = &mut table.decoded;
+            if let Some(i) = entries
+                .iter()
+                .position(|(key, _)| std::ptr::eq(&key[..], &bytes[..]))
+            {
+                let entry = entries.remove(i);
+                let node = entry.1.clone();
+                entries.push(entry);
+                return Ok(node);
+            }
+        }
+        let node: Node = serde_json::from_slice(&bytes)
+            .map_err(|e| Error::Endpoint(format!("{at}: not a composed node: {e}")))?;
+        let node = Arc::new(node);
+        let mut table = self.table();
+        #[cfg(test)]
+        {
+            fn count(node: &Node) -> usize {
+                1 + node.children.iter().map(count).sum::<usize>()
+                    + node.replacement.as_deref().map_or(0, count)
+            }
+            table.decoded_nodes += count(&node);
+        }
+        if table.decoded.len() == MAX_DECODED {
+            table.decoded.remove(0);
+        }
+        table.decoded.push((bytes, node.clone()));
+        Ok(node)
     }
 
     /// Hold `root`, read under `capability`, for one page; `None` when [`MAX_HELD`] are held.
@@ -669,7 +715,7 @@ impl Drop for Rendering {
 /// A node of the page: its own composed model (read through the kernel), or a place in the
 /// one model this page holds.
 enum NodeRef {
-    Owned(Node),
+    Shared(Arc<Node>),
     Held(Arc<Node>, String),
 }
 
@@ -677,7 +723,7 @@ impl std::ops::Deref for NodeRef {
     type Target = Node;
     fn deref(&self) -> &Node {
         match self {
-            NodeRef::Owned(node) => node,
+            NodeRef::Shared(node) => node,
             NodeRef::Held(root, at) => locate(root, at).expect("located when held").0,
         }
     }
@@ -718,11 +764,10 @@ async fn node_at(inv: &Invocation<'_>, renders: &Renders, at: &str) -> Result<No
         return Ok(NodeRef::Held(root, at.to_string()));
     }
     let rep = inv
-        .issue(Request::new(Verb::Source, model_iri(screen, at)?))
+        .issue_body(Request::new(Verb::Source, model_iri(screen, at)?))
         .await?;
-    serde_json::from_slice(&rep.bytes)
-        .map(NodeRef::Owned)
-        .map_err(|e| Error::Endpoint(format!("{at}: not a composed node: {e}")))
+    let bytes = inv.collect(rep.bytes).await?;
+    renders.decode(bytes, at).map(NodeRef::Shared)
 }
 
 /// The parent's position of `at`: `n.1.2` is in `n.1`; `n` has none.
@@ -742,34 +787,29 @@ pub(crate) fn model_endpoint(renders: Renders) -> AsyncFnEndpoint {
             Box::pin(async move {
                 let renders = &renders;
                 let at = inv.bindings.get("node").unwrap_or_default();
-                let node = match parent_of(at) {
+                let root;
+                let parent;
+                let node = match at.rsplit_once('.') {
                     None => {
-                        let root = screen(inv).await?;
+                        root = screen(inv).await?;
                         // Only `n` has no parent; anything else is no node.
                         locate(&root, at)?;
-                        root
+                        &root
                     }
-                    Some(parent) => {
-                        let mut parent = match node_at(inv, renders, parent).await? {
-                            NodeRef::Owned(node) => node,
-                            held => (*held).clone(),
-                        };
+                    Some((path, last)) => {
+                        parent = node_at(inv, renders, path).await?;
                         let missing = || Error::NotFound(format!("{at}: no such node"));
-                        match at.rsplit_once('.').map(|(_, last)| last) {
-                            Some("r") => *parent.replacement.take().ok_or_else(missing)?,
-                            Some(i) => {
-                                let i: usize = i.parse().map_err(|_| missing())?;
-                                if i >= parent.children.len() {
-                                    return Err(missing());
-                                }
-                                parent.children.swap_remove(i)
-                            }
-                            None => return Err(missing()),
+                        match last {
+                            "r" => parent.replacement.as_deref(),
+                            i => parent
+                                .children
+                                .get(i.parse::<usize>().map_err(|_| missing())?),
                         }
+                        .ok_or_else(missing)?
                     }
                 };
                 let bytes =
-                    serde_json::to_vec(&node).map_err(|e| Error::Endpoint(format!("{at}: {e}")))?;
+                    serde_json::to_vec(node).map_err(|e| Error::Endpoint(format!("{at}: {e}")))?;
                 Ok(answer(
                     inv,
                     renders,
@@ -861,10 +901,10 @@ async fn view(
     let mut held = None;
     let screen = if !renders.is_held(&screen) {
         let rep = inv
-            .issue(Request::new(Verb::Source, model_iri(&screen, "n")?))
+            .issue_body(Request::new(Verb::Source, model_iri(&screen, "n")?))
             .await?;
         if rep.expiry == ikigai_core::Expiry::Always {
-            let root: Node = serde_json::from_slice(&rep.bytes)
+            let root: Node = serde_json::from_slice(&inv.collect(rep.bytes).await?)
                 .map_err(|e| Error::Endpoint(format!("n: not a composed node: {e}")))?;
             locate(&root, at)?;
             let root = Arc::new(root);
@@ -1582,6 +1622,80 @@ pub(crate) fn child_endpoint(renders: Renders) -> AsyncFnEndpoint {
             .input(node_arg())
             .output(crate::HTML),
     )
+}
+
+#[cfg(test)]
+mod decoded {
+    use super::*;
+    use futures::executor::block_on;
+    use ikigai_core::{Capability, EndpointSpace, Exact, Fallback, Kernel};
+
+    #[test]
+    fn eviction_decodes_again_and_mounts_do_not_share_nodes() {
+        let renders = Renders::default();
+        let bytes = Bytes::from_static(br#"{"kind":"text"}"#);
+        let first = renders.decode(bytes.clone(), "n").unwrap();
+        assert!(Arc::ptr_eq(
+            &first,
+            &renders.decode(bytes.clone(), "n").unwrap()
+        ));
+        assert!(!Arc::ptr_eq(
+            &first,
+            &Renders::default().decode(bytes.clone(), "n").unwrap()
+        ));
+        for i in 0..MAX_DECODED {
+            let next = Bytes::from(format!(
+                r#"{{"kind":"text","properties":{{"content":"{i}"}}}}"#
+            ));
+            renders.decode(next, "n").unwrap();
+        }
+        assert_eq!(renders.table().decoded.len(), MAX_DECODED);
+        assert!(!Arc::ptr_eq(&first, &renders.decode(bytes, "n").unwrap()));
+    }
+
+    #[test]
+    fn decoded_nodes_grow_linearly_with_table_rows() {
+        for n in [32, 100, 1000] {
+            let rows: Vec<_> = (0..n)
+                .map(|i| {
+                    serde_json::json!({
+                        "kind":"group", "properties":{"label":format!("Row {i}")},
+                        "children":[{"kind":"text","properties":{"content":format!("Value {i}")}}]
+                    })
+                })
+                .collect();
+            let data = serde_json::to_vec(&serde_json::json!({
+                "kind":"table", "properties":{"caption":"Rows"}, "children":rows
+            }))
+            .unwrap();
+            let screens = EndpointSpace::new().bind(
+                Exact::new("urn:iki:ui:screen:name:cost"),
+                FnEndpoint::new("cost", move |_: &Invocation<'_>| {
+                    Ok(
+                        Representation::new(ReprType::new(model::MEDIA_TYPE), data.clone())
+                            .cacheable(),
+                    )
+                }),
+            );
+            // No slots for live pages. A cacheable table needs none.
+            let renders = Renders::at_most(0);
+            let kernel = Kernel::new(Arc::new(Fallback::new(vec![
+                Arc::new(screens),
+                Arc::new(crate::space_holding(renders.clone())),
+            ])));
+            let iri = Iri::parse("urn:iki:ui:html:screen:cost").unwrap();
+            let rep = block_on(kernel.issue(Request::new(Verb::Source, iri), &Capability::root()))
+                .unwrap();
+            assert!(String::from_utf8_lossy(&rep.bytes).contains(&format!("Value {}", n - 1)));
+            let decoded = renders.table().decoded_nodes;
+            eprintln!("{n} rows: {decoded} nodes decoded");
+            // The table (2n + 1), each row (2) and each cell (1).
+            assert!(
+                (2 * n + 1..=5 * n + 1).contains(&decoded),
+                "{n} rows: {decoded} nodes decoded"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

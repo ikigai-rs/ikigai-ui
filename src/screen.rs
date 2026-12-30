@@ -612,7 +612,7 @@ impl Build<'_> {
                 self.screen,
                 self.unit,
                 line,
-                format!("the screen produces more than {MAX_NODES} nodes"),
+                format!("the screen produces more than {MAX_NODES} nodes; show the list a page at a time"),
             ));
         }
         Ok(())

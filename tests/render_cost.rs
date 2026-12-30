@@ -376,3 +376,144 @@ fn a_pinned_name_spells_its_version_one_way() {
         );
     }
 }
+
+const TABLE: &str = "urn:iki:ui:html:screen:measure";
+const TABLE_SCREEN: &str = "urn:iki:ui:screen:name:measure";
+
+fn table(n: usize) -> Vec<u8> {
+    let rows: Vec<_> = (0..n)
+        .map(|i| {
+            serde_json::json!({
+                "kind":"group", "properties":{"label":format!("Row {i}")},
+                "children":[{"kind":"text","properties":{"content":format!("Value {i}")}}]
+            })
+        })
+        .collect();
+    serde_json::to_vec(
+        &serde_json::json!({"kind":"table", "properties":{"caption":"Rows"}, "children":rows}),
+    )
+    .unwrap()
+}
+
+fn table_host(data: Arc<Mutex<Vec<u8>>>) -> Kernel {
+    let screens = EndpointSpace::new().bind(
+        ikigai_core::Exact::new(TABLE_SCREEN),
+        FnEndpoint::new("measure", move |_: &Invocation<'_>| {
+            Ok(Representation::new(
+                ReprType::new(model::MEDIA_TYPE),
+                data.lock().unwrap().clone(),
+            )
+            .cacheable())
+        }),
+    );
+    let root = Arc::new(ikigai_core::Fallback::new(vec![
+        Arc::new(screens) as Arc<dyn ikigai_core::Space>,
+        common::root(None, Vec::new()),
+    ]));
+    common::kernel(root)
+}
+
+fn read_table(kernel: &Kernel) -> ikigai_core::Result<Representation> {
+    common::issue(kernel, Verb::Source, TABLE, &[])
+}
+
+#[test]
+fn wide_table_is_cached_until_the_screen_is_cut() {
+    let data = Arc::new(Mutex::new(table(100)));
+    let kernel = table_host(data.clone());
+    let seen = Arc::new(Seen::default());
+    kernel.set_tracer(seen.clone());
+    let renders = || {
+        seen.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| e.target == TABLE && !e.cache_hit)
+            .count()
+    };
+    let first = read_table(&kernel).unwrap();
+    assert!(String::from_utf8_lossy(&first.bytes).contains("Value 99"));
+    assert_eq!(renders(), 1);
+    assert_eq!(read_table(&kernel).unwrap().bytes, first.bytes);
+    assert_eq!(renders(), 1, "repeat read rendered the table again");
+    assert_eq!(first.expiry, ikigai_core::Expiry::Never);
+    assert!(seen
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|e| e.target == TABLE && e.cache_hit));
+
+    *data.lock().unwrap() = String::from_utf8(table(100))
+        .unwrap()
+        .replace("Value 99", "Edited")
+        .into_bytes();
+    kernel.cut(TABLE_SCREEN);
+    let after = read_table(&kernel).unwrap();
+    assert_eq!(renders(), 2);
+    let html = String::from_utf8(after.bytes).unwrap();
+    assert!(html.contains("Edited") && !html.contains("Value 99"));
+
+    // The page also inherits dependencies read only while rendering a cell.
+    kernel.cut("urn:iki:ui:template:kind:text");
+    assert_eq!(read_table(&kernel).unwrap().bytes, html.as_bytes());
+    assert_eq!(renders(), 3);
+}
+
+#[test]
+fn wide_table_bytes_match_main_and_the_node_limit_suggests_paging() {
+    use sha2::{Digest, Sha256};
+    let result = read_table(&table_host(Arc::new(Mutex::new(table(100)))));
+    let hash = format!("{:x}", Sha256::digest(&result.unwrap().bytes));
+    // Output of origin/main (7569747) for this fixture, before changing the renderer.
+    assert_eq!(
+        hash,
+        "23e55d1c506f63889a53701df3b7e14b257fbe7602a5b61febba8e5c9f743f08"
+    );
+    let result = read_table(&table_host(Arc::new(Mutex::new(table(5000)))));
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("show the list a page at a time"), "{error}");
+}
+
+#[test]
+#[ignore = "measurement: run with --ignored --nocapture"]
+fn measure_table_5425() {
+    use sha2::{Digest, Sha256};
+    for (n, large_cache) in [31, 32, 100, 1000, 4999, 5000]
+        .map(|n| (n, false))
+        .into_iter()
+        .chain([(4999, true)])
+    {
+        let kernel = table_host(Arc::new(Mutex::new(table(n))));
+        // Control for the default cache scanning its residents on each eviction.
+        let kernel = if large_cache {
+            eprintln!("32,768-entry cache:");
+            kernel.with_cache_policy(Arc::new(ikigai_core::Lru::with_bound(
+                ikigai_core::CacheBound::new(32768, 64 << 20),
+            )))
+        } else {
+            kernel
+        };
+        let start = std::time::Instant::now();
+        let result = read_table(&kernel);
+        let elapsed = start.elapsed();
+        match result {
+            Ok(rep) => {
+                let mut repeats = [std::time::Duration::ZERO; 7];
+                for time in &mut repeats {
+                    let start = std::time::Instant::now();
+                    let next = read_table(&kernel).unwrap();
+                    *time = start.elapsed();
+                    assert_eq!(next.bytes, rep.bytes);
+                }
+                repeats.sort();
+                eprintln!(
+                    "{n} rows: {elapsed:?}, repeat {:?}, sha256 {:x}",
+                    repeats[3],
+                    Sha256::digest(&rep.bytes)
+                );
+            }
+            Err(error) => eprintln!("{n} rows: {elapsed:?}, refused: {error}"),
+        }
+    }
+}
