@@ -1137,6 +1137,55 @@ async fn lenses_fragment(inv: &Invocation<'_>) -> Result<Representation, Error> 
     Ok(html(body.into_bytes()))
 }
 
+/// Each written form a ui-config answers with `as=` (ledger #5217), what a link to it says, and
+/// the query that asks for it.
+pub const WRITTEN_FORMS: [(&str, &str); 5] = [
+    ("outline", "text/plain"),
+    ("s-expression", "text/x-ikigai-ui-sexpr"),
+    ("Turtle", "text/turtle"),
+    ("JSON-LD", "application/ld%2Bjson"),
+    ("JSON", "application/json"),
+];
+
+/// Where the door answers config `name` in the form `as` names: `/ui/config:name:{name}?as=…`.
+pub fn written_form_href(name: &str, query_as: &str) -> String {
+    format!("/ui/config:name:{name}?as={query_as}")
+}
+
+/// The preferences page's list of every ui-config this caller may choose here, each linking
+/// to each of its written forms (ledger #5217). Read from the listing, under the caller's
+/// capability, so it names only the configs this host offers and that load.
+async fn written_forms(inv: &Invocation<'_>) -> Result<String, Error> {
+    let listing = Iri::parse(ikigai_ui::config::LISTING).expect("an IRI");
+    let Ok(listed) = inv.issue(Request::new(Verb::Source, listing)).await else {
+        return Ok(String::new());
+    };
+    let configs: Vec<serde_json::Value> = serde_json::from_slice(&listed.bytes)
+        .map_err(|e| invalid("config", format!("the listing is not JSON: {e}")))?;
+    let mut out = String::from(
+        "\n<section aria-labelledby=\"written-forms\">\n<h2 id=\"written-forms\">Each layout, written out</h2>\n<ul class=\"demo-written-forms\">\n",
+    );
+    for c in &configs {
+        let (Some(name), Some(label)) = (c["name"].as_str(), c["label"].as_str()) else {
+            continue;
+        };
+        let links: Vec<String> = WRITTEN_FORMS
+            .iter()
+            .map(|(word, as_)| {
+                format!(
+                    "<a href=\"{}\">{} as {}</a>",
+                    html_text(&written_form_href(name, as_)),
+                    html_text(label),
+                    html_text(word)
+                )
+            })
+            .collect();
+        out.push_str(&format!("<li>{}</li>\n", links.join(", ")));
+    }
+    out.push_str("</ul>\n</section>\n");
+    Ok(out)
+}
+
 /// What a page's fragment shows: a note, and the resource (and its `as=`) it splices.
 fn fragment_parts(name: &str) -> (&'static str, &'static str, Option<&'static str>) {
     match name {
@@ -1288,7 +1337,7 @@ pub fn site_declared(switching: bool, declared: bool) -> EndpointSpace {
 /// [`site_declared`], and with `people` (the person step, ledger #5205) the host's own header
 /// carries the chosen person, "Switch person" and "Leave", on every page.
 pub fn site_for(switching: bool, declared: bool, people: Option<&people::People>) -> EndpointSpace {
-    let space = site_space(!declared, people.cloned());
+    let space = site_space(!declared, switching, people.cloned());
     if !switching {
         return space;
     }
@@ -1339,7 +1388,9 @@ pub fn person_bar(chosen: Option<&people::Person>) -> String {
 
 /// The demo's own names; `header` keeps its hand-written header (no declared navigation). Without it
 /// the header holds nothing of the demo's: the declared navigation draws the pages instead.
-fn site_space(header: bool, people: Option<people::People>) -> EndpointSpace {
+/// `switching`: the preferences page lists each config with its written forms (ledger #5217);
+/// with switching off it is as before, byte for byte.
+fn site_space(header: bool, switching: bool, people: Option<people::People>) -> EndpointSpace {
     let hand_written = header;
     let header = PAGES
         .iter()
@@ -1434,7 +1485,7 @@ fn site_space(header: bool, people: Option<people::People>) -> EndpointSpace {
             UriTemplate::parse(format!("{BASE}fragment:{{name}}")).expect("a template"),
             AsyncFnEndpoint::new(
                 "uidemo-fragment",
-                |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+                move |inv: &Invocation<'_>| -> InvokeFuture<'_> {
                     Box::pin(async move {
                         let (name, _) = page_name(inv)?;
                         if name == LENSES_PAGE {
@@ -1460,6 +1511,9 @@ fn site_space(header: bool, people: Option<people::People>) -> EndpointSpace {
                         body.push('\n');
                         let mut bytes = body.into_bytes();
                         bytes.extend_from_slice(support_body(name, &inner.bytes));
+                        if switching && name == PREFERENCES_PAGE.0 {
+                            bytes.extend_from_slice(written_forms(inv).await?.as_bytes());
+                        }
                         Ok(html(bytes))
                     })
                 },

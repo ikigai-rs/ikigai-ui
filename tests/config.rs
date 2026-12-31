@@ -1259,3 +1259,378 @@ fn a_save_keeps_a_stored_name_this_host_does_not_know() {
         ]
     );
 }
+
+// --- writing a config back out (ledger #5217) -------------------------------------------------
+
+/// Write `c` in both forms, read each back, and hold it equal to `c` by `positionless`.
+fn round_trips(c: &config::Config) {
+    let outline = c.outline().unwrap();
+    let back = config::parse(&c.name, outline.as_bytes(), config::OUTLINE)
+        .unwrap_or_else(|e| panic!("{e}\n{outline}"));
+    assert_eq!(back.positionless(), c.positionless(), "outline:\n{outline}");
+    let sexpr = c.sexpr().unwrap();
+    let back = config::parse(&c.name, sexpr.as_bytes(), config::SEXPR)
+        .unwrap_or_else(|e| panic!("{e}\n{sexpr}"));
+    assert_eq!(
+        back.positionless(),
+        c.positionless(),
+        "s-expression:\n{sexpr}"
+    );
+}
+
+#[test]
+fn every_shipped_config_round_trips_through_both_written_forms() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/demo/config");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_stem().unwrap().to_str().unwrap().to_string();
+        let media = match path.extension().and_then(|e| e.to_str()) {
+            Some("outline") => config::OUTLINE,
+            Some("sexpr") => config::SEXPR,
+            _ => continue,
+        };
+        let c = config::parse(&name, &std::fs::read(&path).unwrap(), media).unwrap();
+        round_trips(&c);
+        seen += 1;
+    }
+    assert!(seen >= 14, "the demo's seven configs in both forms: {seen}");
+    for (name, text) in shipped().iter().map(|a| {
+        let n = a
+            .iri
+            .trim_start_matches(config::PREFIX)
+            .trim_end_matches(":source");
+        (n.to_string(), a.bytes)
+    }) {
+        round_trips(&config::parse(&name, text, config::OUTLINE).unwrap());
+    }
+    round_trips(&config::parse("calm", CALM_SEXPR.as_bytes(), config::SEXPR).unwrap());
+}
+
+/// A config with an arrangement, replaced screens, its own elements, a deep screen, a prefix
+/// table, and values holding quotes, a backslash, a line break, a tab and non-ASCII letters.
+fn hard() -> String {
+    let mut deep = String::new();
+    for i in 0..25 {
+        deep.push_str(&format!(
+            "{}group label=\"level {i}\"\n",
+            " ".repeat(4 + 2 * i)
+        ));
+    }
+    deep.push_str(&format!(
+        "{}text content=\"the bottom\"\n",
+        " ".repeat(4 + 2 * 25)
+    ));
+    format!(
+        "\
+config name=hard label=\"Härd \\\"quoted\\\" back\\\\slash\" summary=\"Çà et là, 日本語.\"
+  setting name=density value=\"compact\"
+  replace screen=about
+  replace screen=contact
+  navigation form=rail
+    group name=explore label=\"Explore — ünïcode\"
+      entry name=gallery
+      entry name=lenses
+    group name=talk
+      entry name=contact
+  element name=note
+    text content=\"line one\\nline two\\ttabbed \\\"q\\\" \\\\ é ß 🙂\" level=2
+  element name=pair
+    group label=\"Pair\"
+      urn:iki:ui:config:name:hard:element:name:note
+      urn:iki:ui:form:resource:urn:iki:uidemo:contact description=\"We answer\\r\\nwithin a day\"
+  screen name=home
+    @prefixes urn:iki:uidemo:prefixes
+    group label=\"Home\"
+      urn:iki:ui:config:name:hard:element:name:pair
+      heading content=\"Welcome\" level=1
+  screen name=about
+    group label=\"About\"
+      text content=bare-word
+  screen name=contact
+{deep}"
+    )
+}
+
+#[test]
+fn a_config_with_every_part_and_hard_values_round_trips_through_both_written_forms() {
+    let c = config::parse("hard", hard().as_bytes(), config::OUTLINE).unwrap();
+    assert!(c.navigation.is_some() && c.replaces.len() == 2 && c.elements.len() == 2);
+    let note = &c.element("note").unwrap().body.root.properties[0].1.text;
+    assert_eq!(note, "line one\nline two\ttabbed \"q\" \\ é ß 🙂");
+    round_trips(&c);
+    // And from the s-expression it writes, back again.
+    let from_sexpr = config::parse("hard", c.sexpr().unwrap().as_bytes(), config::SEXPR).unwrap();
+    round_trips(&from_sexpr);
+}
+
+#[test]
+fn a_replacement_has_no_outline_spelling_and_is_refused_not_dropped() {
+    let text = r#"(config :name "rep" :label "Rep"
+  (screen :name "home" (scene :label "S" :replacement (text :content "described"))))"#;
+    let c = config::parse("rep", text.as_bytes(), config::SEXPR).unwrap();
+    let e = c.outline().unwrap_err().to_string();
+    assert!(e.contains(":replacement"), "{e}");
+    let back = config::parse("rep", c.sexpr().unwrap().as_bytes(), config::SEXPR).unwrap();
+    assert_eq!(back.positionless(), c.positionless());
+}
+
+#[test]
+fn the_graph_has_no_blank_node_and_names_every_node_under_the_config() {
+    let c = config::parse("hard", hard().as_bytes(), config::OUTLINE).unwrap();
+    let turtle = c.turtle();
+    assert!(!turtle.contains("_:") && !turtle.contains('['), "{turtle}");
+    for line in turtle.lines().filter(|l| l.starts_with('<')) {
+        assert!(
+            line.starts_with("<urn:iki:ui:config:name:hard"),
+            "a subject outside the config's name: {line}"
+        );
+    }
+    let ld = c.json_ld();
+    let graph = ld["@graph"].as_array().unwrap();
+    assert!(graph.iter().all(|n| n["@id"]
+        .as_str()
+        .unwrap()
+        .starts_with("urn:iki:ui:config:name:hard")));
+    let subjects = turtle.lines().filter(|l| l.starts_with('<')).count();
+    assert_eq!(
+        subjects,
+        graph.len(),
+        "Turtle and JSON-LD hold the same nodes"
+    );
+    assert!(turtle.contains("\"line one\\nline two\\ttabbed \\\"q\\\" \\\\ é ß 🙂\""));
+}
+
+fn face(
+    kernel: &Kernel,
+    iri: &str,
+    cap: &Capability,
+    as_: Option<&str>,
+) -> Result<(String, Vec<u8>), Error> {
+    let mut r = Request::new(Verb::Source, Iri::parse(iri).unwrap());
+    if let Some(a) = as_ {
+        r = r.with_arg("as", ArgRef::Inline(a.as_bytes().to_vec()));
+    }
+    block_on(kernel.issue(r, cap)).map(|r| (r.repr_type.media_type.to_string(), r.bytes))
+}
+
+#[test]
+fn a_config_answers_each_face_with_as_and_json_stays_the_default() {
+    let configs = configs(policy("plain", Switch::Shipped));
+    let prefs = Preferences::new().offering(configs.clone());
+    let kernel = host(&configs, &prefs, None);
+    let iri = "urn:iki:ui:config:name:calm";
+    let me = person(ALICE);
+    let calm = config::parse("calm", CALM.as_bytes(), config::OUTLINE).unwrap();
+    let (t, json) = face(&kernel, iri, &me, None).unwrap();
+    assert_eq!(t, config::JSON);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&json).unwrap(),
+        calm.json()
+    );
+    assert_eq!(
+        face(&kernel, iri, &me, Some("application/json")).unwrap().1,
+        json
+    );
+    let (t, outline) = face(&kernel, iri, &me, Some("text/plain")).unwrap();
+    assert!(t.starts_with("text/plain"));
+    let back = config::parse("calm", &outline, config::OUTLINE).unwrap();
+    assert_eq!(back.positionless(), calm.positionless());
+    let (t, sexpr) = face(&kernel, iri, &me, Some(config::SEXPR)).unwrap();
+    assert_eq!(t, config::SEXPR);
+    let back = config::parse("calm", &sexpr, config::SEXPR).unwrap();
+    assert_eq!(back.positionless(), calm.positionless());
+    let (t, turtle) = face(&kernel, iri, &me, Some("text/turtle")).unwrap();
+    assert_eq!(
+        (t.as_str(), turtle),
+        ("text/turtle", calm.turtle().into_bytes())
+    );
+    let (t, ld) = face(&kernel, iri, &me, Some("application/ld+json")).unwrap();
+    assert_eq!(t, "application/ld+json");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&ld).unwrap(),
+        calm.json_ld()
+    );
+}
+
+#[test]
+fn an_unknown_face_is_refused_naming_the_ones_there_are() {
+    let configs = configs(policy("plain", Switch::Shipped));
+    let prefs = Preferences::new().offering(configs.clone());
+    let kernel = host(&configs, &prefs, None);
+    let e = face(
+        &kernel,
+        "urn:iki:ui:config:name:calm",
+        &person(ALICE),
+        Some("text/html"),
+    )
+    .unwrap_err();
+    let Error::InvalidArgument { name, detail } = &e else {
+        panic!("{e:?}")
+    };
+    assert_eq!(name, "as");
+    assert_eq!(
+        detail,
+        "`text/html` is not a face of urn:iki:ui:config:name:calm: it answers application/json, \
+         text/plain, text/x-ikigai-ui-sexpr, text/turtle, application/ld+json"
+    );
+}
+
+#[test]
+fn a_caller_who_may_not_read_the_config_gets_the_same_refusal_in_every_face() {
+    // The host gates calm's source behind a scope: the config is read through the kernel under
+    // the caller's capability, so a caller without that scope may not read it.
+    const SCOPE: &str = "urn:cap:test:calm";
+    let gated = EndpointSpace::new().bind(
+        ikigai_core::Exact::new("urn:iki:ui:config:name:calm:source"),
+        ikigai_core::FnEndpoint::new("gated-calm", |_: &ikigai_core::Invocation<'_>| {
+            Ok(ikigai_core::Representation::new(
+                ikigai_core::ReprType::new(config::OUTLINE),
+                CALM.as_bytes().to_vec(),
+            )
+            .cacheable())
+        })
+        .with_description(
+            ikigai_core::Description::new("gated-calm").action(
+                ikigai_core::ActionSpec::new(Verb::Source)
+                    .summary("calm's source, gated")
+                    .requires(SCOPE),
+            ),
+        ),
+    );
+    let configs = configs(policy("plain", Switch::Shipped));
+    let kernel = common::host_with(
+        None,
+        vec![
+            Arc::new(gated),
+            Arc::new(configs.space(DIR).unwrap()),
+            Arc::new(ikigai_ui::screen::screens()),
+        ],
+    );
+    let iri = "urn:iki:ui:config:name:calm";
+    let nobody = person(ALICE);
+    let plain = face(&kernel, iri, &nobody, None).unwrap_err();
+    assert!(!plain.to_string().contains("Less at once"), "{plain}");
+    let plain = plain.to_string();
+    for f in config::FACES.iter().copied().chain(["text/html"]) {
+        assert_eq!(
+            face(&kernel, iri, &nobody, Some(f))
+                .unwrap_err()
+                .to_string(),
+            plain,
+            "{f}"
+        );
+    }
+    // The holder of the scope reads every face.
+    let holder = Capability::scoped(["urn:cap:demo:ui", SCOPE])
+        .with_principal(ALICE)
+        .unwrap();
+    for f in config::FACES {
+        face(&kernel, iri, &holder, Some(f)).unwrap();
+    }
+    // Under switching off, another config is not one this host offers: NotFound in every face.
+    let off = self::configs(policy("plain", Switch::Off));
+    let prefs = Preferences::new().offering(off.clone());
+    let kernel = host(&off, &prefs, None);
+    let first = face(&kernel, iri, &person(ALICE), None)
+        .unwrap_err()
+        .to_string();
+    for f in config::FACES {
+        assert_eq!(
+            face(&kernel, iri, &person(ALICE), Some(f))
+                .unwrap_err()
+                .to_string(),
+            first
+        );
+    }
+    println!("refusal: {plain}\nnot offered: {first}");
+}
+
+#[test]
+fn an_edit_to_a_config_file_ends_every_cached_face() {
+    let dir = common::scratch("config-faces");
+    let configs = configs(policy("plain", Switch::Shipped));
+    let prefs = Preferences::new().offering(configs.clone());
+    let kernel = host(&configs, &prefs, Some(&dir));
+    let iri = "urn:iki:ui:config:name:calm";
+    let root = Capability::root();
+    let before: Vec<_> = config::FACES
+        .iter()
+        .map(|f| face(&kernel, iri, &root, Some(f)).unwrap().1)
+        .collect();
+    let edited = CALM.replace("Less at once.", "Even less at once.");
+    let r = Request::new(
+        Verb::Sink,
+        Iri::parse(format!("{DIR}config/calm.outline")).unwrap(),
+    )
+    .with_arg("content", ArgRef::Inline(edited.into_bytes()));
+    block_on(kernel.issue(r, &root)).unwrap();
+    for (f, old) in config::FACES.iter().zip(before) {
+        let (_, new) = face(&kernel, iri, &root, Some(f)).unwrap();
+        assert_ne!(new, old, "{f} still answers the old file");
+        assert!(
+            String::from_utf8_lossy(&new).contains("Even less at once."),
+            "{f}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// What a writer answers, its reader reads: a config the other form would write past the reader's
+/// bounds (nested lists, bytes, lines) is refused in words, never answered unreadable.
+#[test]
+fn a_form_the_reader_would_refuse_is_refused_by_the_writer() {
+    let deep = |n: usize| {
+        let mut t = String::from("config name=p label=L\n  screen name=home\n");
+        for i in 0..n {
+            t.push_str(&format!("{}group\n", " ".repeat(4 + 2 * i)));
+        }
+        config::parse("p", t.as_bytes(), config::OUTLINE).unwrap()
+    };
+    round_trips(&deep(30));
+    for n in [31, 32] {
+        let c = deep(n);
+        config::parse("p", c.outline().unwrap().as_bytes(), config::OUTLINE).unwrap();
+        let e = c.sexpr().unwrap_err().to_string();
+        assert!(
+            e.contains("could not be read back") && e.contains("32 lists"),
+            "{e}"
+        );
+    }
+    let many = format!(
+        "(config :name \"p\" :label \"L\" (screen :name \"home\" (group {})))",
+        "(text)".repeat(5000)
+    );
+    let c = config::parse("p", many.as_bytes(), config::SEXPR).unwrap();
+    let e = c.outline().unwrap_err().to_string();
+    assert!(
+        e.contains("could not be read back") && e.contains("4096 lines"),
+        "{e}"
+    );
+}
+
+/// The graph uses the terms the crate publishes as it publishes them: `ui:order` for a place
+/// among siblings, an integer `level`, a boolean `required`, and an element's `4` and `"4"` apart.
+#[test]
+fn the_graph_types_its_values_as_the_model_does_and_orders_with_the_published_term() {
+    let text = "config name=p label=L\n  screen name=home\n    group\n      heading content=\"4\" level=2\n      field name=n label=N required=true\n      urn:acme:ui:element:name:rating value=4 shown=\"4\"\n";
+    let c = config::parse("p", text.as_bytes(), config::OUTLINE).unwrap();
+    let t = c.turtle();
+    let p = "urn:iki:ui:property:name:";
+    for want in [
+        format!("<{p}content> \"4\""),
+        format!("<{p}level> 2"),
+        format!("<{p}required> true"),
+        format!("<{p}value> 4"),
+        format!("<{p}shown> \"4\""),
+        format!("<{}> 2", ikigai_ui::lens::ORDER),
+    ] {
+        assert!(t.contains(&want), "{want}\n{t}");
+    }
+    assert!(!t.contains("name:position>"), "{t}");
+    let ld = c.json_ld().to_string();
+    assert!(
+        ld.contains(&format!("\"{p}level\":[{{\"@value\":2}}]")),
+        "{ld}"
+    );
+}

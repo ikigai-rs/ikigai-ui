@@ -328,3 +328,58 @@ async fn the_go_to_box_opens_the_page_it_names_and_otherwise_lists_them() {
     let page = call(addr, "GET", "/", "").await;
     assert!(page.contains("<nav class=\"ui-nav ui-nav-rail\""), "{page}");
 }
+
+/// Each shipped config links, on the preferences page, to each of its written forms (ledger
+/// #5217), and each link answers that form through the door, which reads back to the config.
+#[tokio::test(flavor = "current_thread")]
+async fn each_config_links_to_each_of_its_written_forms() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(ikigai_ui_demo::serve_with(
+        listener,
+        Arc::default(),
+        Host::new(shipped()).unwrap(),
+    ));
+    let screen = call(addr, "GET", "/page/preferences", "").await;
+    assert!(
+        screen.contains(">Each layout, written out</h2>"),
+        "{screen}"
+    );
+    for (artifact, name) in CONFIGS.iter().zip(NAMES) {
+        let config =
+            ikigai_ui::config::parse(name, artifact.bytes, ikigai_ui::config::OUTLINE).unwrap();
+        for (word, query_as) in ikigai_ui_demo::WRITTEN_FORMS {
+            let href = ikigai_ui_demo::written_form_href(name, query_as);
+            assert!(
+                screen.contains(&format!("href=\"{href}\">{} as {word}</a>", config.label)),
+                "{name} {word}: {screen}"
+            );
+            let answer = call(addr, "GET", &href, "").await;
+            assert!(answer.starts_with("HTTP/1.1 200"), "{href}: {answer}");
+            let body = answer.split_once("\r\n\r\n").unwrap().1;
+            match word {
+                "outline" | "s-expression" => {
+                    let media = if word == "outline" {
+                        ikigai_ui::config::OUTLINE
+                    } else {
+                        ikigai_ui::config::SEXPR
+                    };
+                    let back = ikigai_ui::config::parse(name, body.as_bytes(), media)
+                        .unwrap_or_else(|e| panic!("{href}: {e}\n{body}"));
+                    assert_eq!(back.positionless(), config.positionless(), "{href}");
+                }
+                "Turtle" => assert_eq!(body, config.turtle(), "{href}"),
+                "JSON-LD" => assert_eq!(
+                    serde_json::from_str::<serde_json::Value>(body).unwrap(),
+                    config.json_ld(),
+                    "{href}"
+                ),
+                _ => assert_eq!(
+                    serde_json::from_str::<serde_json::Value>(body).unwrap(),
+                    config.json(),
+                    "{href}"
+                ),
+            }
+        }
+    }
+}

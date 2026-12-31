@@ -5,7 +5,7 @@
 //! | name | kind | what it is |
 //! |---|---|---|
 //! | `urn:iki:ui:config` | composition | the configs this caller may choose here, as JSON ([`LISTING`]) |
-//! | `urn:iki:ui:config:name:{c}` | data | one config, as JSON: its label, summary, setting defaults, the host screens it replaces, its own screens and elements |
+//! | `urn:iki:ui:config:name:{c}` | data | one config, as JSON (the default): its label, summary, setting defaults, the host screens it replaces, its own screens and elements; with `as=` ([`FACES`], ledger #5217) written out as an outline (`text/plain`), an s-expression (`text/x-ikigai-ui-sexpr`), Turtle (`text/turtle`) or JSON-LD (`application/ld+json`), each from the one compiled [`Config`] ([`Config::outline`], [`Config::sexpr`], [`Config::turtle`], [`Config::json_ld`]); cacheable, hanging from its `:source`; any other `as=` refused, the sentence naming these |
 //! | `urn:iki:ui:config:name:{c}:source` | a host's artifact | its written form: compiled in, or the file `config/{c}.outline` (or `.sexpr`) under the host's UI directory, which wins |
 //! | `urn:iki:ui:config:name:{c}:screen:name:{s}` | composition | a config's own screen, compiled like any screen ([`crate::screen::compile`]) |
 //! | `urn:iki:ui:config:name:{c}:element:name:{e}` | composition | a config's own custom element, an expansion into kinds, usable only inside that config |
@@ -110,6 +110,8 @@ use crate::screen::{Head, Line, Outline};
 use crate::setting::{self, Source, Stack};
 use crate::{Artifact, ConfigError};
 
+mod write;
+
 /// The listing: the configs this caller may choose here.
 pub const LISTING: &str = "urn:iki:ui:config";
 /// One config is `{PREFIX}{c}`.
@@ -126,6 +128,20 @@ pub const DEFAULT: &str = setting::CONFIG_DEFAULT;
 pub const ENTRY: &str = "home";
 /// What the listing and a config answer.
 pub const JSON: &str = "application/json";
+/// A config's graph as Turtle (`as=text/turtle`).
+pub const TURTLE: &str = "text/turtle";
+/// A config's graph as JSON-LD (`as=application/ld+json`).
+pub const JSON_LD: &str = model::JSON_LD;
+/// Every face `urn:iki:ui:config:name:{c}` answers with `as=`, the first the default: today's
+/// JSON, the outline, the s-expression, Turtle and JSON-LD, each written from the one compiled
+/// [`Config`] ([`Config::outline`], [`Config::sexpr`], [`Config::turtle`], [`Config::json_ld`]).
+pub const FACES: [&str; 5] = [
+    JSON,
+    "text/plain",
+    "text/x-ikigai-ui-sexpr",
+    TURTLE,
+    JSON_LD,
+];
 /// The settings a config may give a default for: every setting but the host's own (`target`,
 /// `viewer`) and the active config itself.
 pub fn defaultable(name: &str) -> bool {
@@ -1992,6 +2008,38 @@ fn noted(node: Node) -> Node {
     }
 }
 
+/// Config `c` in the face `as=` names ([`FACES`]), JSON when it names none. The answer is
+/// cacheable and depends on what [`Configs::fetch`] read through the kernel: the config's
+/// `:source` (the compiled-in artifact, or `config/{c}.outline` under the host's UI directory),
+/// so an edit to that file ends every cached face.
+fn face(inv: &Invocation<'_>, c: &Config) -> Result<Representation, Error> {
+    let (media_type, bytes) = match crate::requested_face(inv)? {
+        None | Some(JSON) => (
+            JSON,
+            serde_json::to_vec(&c.json()).map_err(|e| Error::Endpoint(e.to_string()))?,
+        ),
+        Some("text/plain") => (OUTLINE, c.outline()?.into_bytes()),
+        Some(s) if s == SEXPR => (SEXPR, c.sexpr()?.into_bytes()),
+        Some(TURTLE) => (TURTLE, c.turtle().into_bytes()),
+        Some(JSON_LD) => (
+            JSON_LD,
+            serde_json::to_vec(&c.json_ld()).map_err(|e| Error::Endpoint(e.to_string()))?,
+        ),
+        Some(other) => {
+            return Err(Error::InvalidArgument {
+                name: "as".into(),
+                detail: format!(
+                    "`{}` is not a face of {PREFIX}{}: it answers {}",
+                    echo(other),
+                    c.name,
+                    FACES.join(", ")
+                ),
+            })
+        }
+    };
+    Ok(Representation::new(ReprType::new(media_type), bytes).cacheable())
+}
+
 /// What a compiled screen's description declares beside its own arguments: the screens open
 /// above it, and the three faces it serves.
 fn faces(description: Description) -> Description {
@@ -2013,11 +2061,19 @@ fn endpoint(id: &'static str, configs: Configs, kind: Kind) -> AsyncFnEndpoint {
             .title("The ui-configs")
             .summary("The ui-configs this caller may choose here, as JSON: each one's name, label and summary.")
             .output(JSON),
-        Kind::Config => Description::new(id)
-            .title("A ui-config")
-            .summary("One ui-config, as JSON: its setting defaults, the host screens it replaces, its own screens and elements.")
-            .input(ArgSpec::new("c").summary("the config").class(crate::XSD_STRING).binding())
-            .output(JSON),
+        Kind::Config => FACES.iter().fold(
+            Description::new(id)
+                .title("A ui-config")
+                .summary("One ui-config: as JSON (the default), its setting defaults, the host screens it replaces, its own screens and elements; with as=, written out as an outline (text/plain), an s-expression (text/x-ikigai-ui-sexpr), Turtle (text/turtle) or JSON-LD (application/ld+json).")
+                .input(ArgSpec::new("c").summary("the config").class(crate::XSD_STRING).binding())
+                .input(
+                    ArgSpec::new("as")
+                        .summary("the face: application/json (the default), text/plain, text/x-ikigai-ui-sexpr, text/turtle or application/ld+json")
+                        .class(crate::XSD_STRING)
+                        .optional(),
+                ),
+            |d, f| d.output(*f),
+        ),
         Kind::Screen | Kind::Element => faces(Description::new(id)
             .title("A ui-config's own screen or element")
             .summary("Compiled from the config's written form like any screen, under the viewer's capability: application/vnd.ikigai.ui+json, JSON-LD with as=application/ld+json, or the s-expression face with as=text/x-ikigai-ui-sexpr.")
@@ -2056,10 +2112,10 @@ fn endpoint(id: &'static str, configs: Configs, kind: Kind) -> AsyncFnEndpoint {
                 }
                 Kind::Config => {
                     let name = inv.bindings.get("c").unwrap_or_default().to_string();
+                    // The read comes first: a caller who may not read the config gets the
+                    // kernel's refusal, in the same words, whatever face it asked for.
                     let c = configs.fetch(inv, &name).await?;
-                    let bytes = serde_json::to_vec(&c.json())
-                        .map_err(|e| Error::Endpoint(e.to_string()))?;
-                    Ok(Representation::new(ReprType::new(JSON), bytes).cacheable())
+                    face(inv, &c)
                 }
                 Kind::Screen | Kind::Element => {
                     let name = inv.bindings.get("c").unwrap_or_default().to_string();
