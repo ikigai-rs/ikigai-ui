@@ -19,7 +19,8 @@
 //!   curated view), followed by `key=value` OVERRIDES.
 //! - Indentation (spaces) nests: a line's children are the more-indented lines below it. A
 //!   reference's children follow the referenced node's own. One line is the root.
-//! - A value is a bare word or `"quoted"` (`\"` and `\\` escape). It is typed by the property
+//! - A value is a bare word or `"quoted"` (`\"`, `\\`, and `\n`, `\r`, `\t` for a line break,
+//!   a carriage return and a tab, escape). It is typed by the property
 //!   it sets: a heading's `level` is a number, a `required` a flag, everything else text. On an
 //!   element a bare integer is a number, a bare `true`/`false` a flag.
 //! - `#` starts a comment line; `@prefixes <iri>`, before the first node, names the screen's
@@ -274,11 +275,16 @@ pub(crate) fn pairs(screen: &str, number: usize, rest: &str) -> Result<Vec<(Stri
                     }
                     '\\' => match chars.next() {
                         Some((_, e @ ('"' | '\\'))) => text.push(e),
+                        Some((_, 'n')) => text.push('\n'),
+                        Some((_, 'r')) => text.push('\r'),
+                        Some((_, 't')) => text.push('\t'),
                         _ => {
                             return Err(at(
                                 screen,
                                 number,
-                                format!("`{key}`: only \\\" and \\\\ escape in a quoted value"),
+                                format!(
+                                    "`{key}`: only \\\", \\\\, \\n, \\r and \\t escape in a quoted value"
+                                ),
                             ))
                         }
                     },
