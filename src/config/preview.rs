@@ -20,7 +20,7 @@
 //! `Capability::attenuate` keeps a grant only when it is held exactly, so the check is the same
 //! rule, stated before any read: a BROAD grant (a path prefix a module reads as covering a
 //! narrower path, as `urn:cap:fs:read:/` covers `urn:cap:fs:read:/notes` in `ikigai-fs`, or a
-//! family form ending in `*`) is not counted as holding the narrower grant a set names, and
+//! grant spelled with a final `*`, as `urn:cap:browse:read:*`) is not counted as holding the narrower grant a set names, and
 //! the preview is refused. This crate cannot read every module's grammar, and counting the
 //! broad grant would let attenuation drop the set's grant silently, so the preview would show
 //! LESS than the set while saying it shows the set. Refusing fails closed and says so; a host
@@ -35,17 +35,36 @@
 //!
 //! ## What the set may not read is absent
 //!
-//! A config screen the set may not read (the kernel refuses it, `Denied`) is left out of the
-//! preview, even when the caller may read it; a reference inside a screen the set may not read
-//! shows its fallback text ([`crate::reference`]); a `scene` whose datum the set may not read is
-//! withheld as a region withholds it, shown as its replacement (a face reads a datum after
-//! composition, under the CALLER's capability, so it is checked here, under the set's).
+//! A config the set may not read has no preview (`Denied`, before its label is said). A screen
+//! the set may not read (the kernel refuses it, or a custom element in it, `Denied`) is left out
+//! of the preview, even when the caller may read it; a reference inside a screen the set may not
+//! read shows its fallback text ([`crate::reference`]).
+//!
+//! Whatever a face or a browser would read AFTER composition is read under the CALLER's
+//! capability, so nothing in a preview is left to be read then: a `scene` is its replacement (its
+//! accessible form, composed here), an `image` its alternative text, a map its table of places.
+//! Checking such a name under the set first would not be enough: a resource may answer more to a
+//! caller who holds more.
+//!
+//! A screen that does not load for any other reason says so in its place ([`NOT_LOADED`]), so a
+//! broken screen is not taken for a withheld one and does not cost the rest of the preview.
+//!
+//! ## Never a preview inside a preview
+//!
+//! Every read carries the exclusion [`INSIDE`], and a preview asked for under it is refused, so
+//! a config whose screen names its own preview cannot recurse (each level is a deep stack).
 //!
 //! ## Nothing in it can write
 //!
 //! Every `form` becomes a `group` with its label and description as text, and every `button`
 //! becomes `text` saying it is not sent: there is no form to submit, at any target. Fields show
 //! as they would; nothing carries them anywhere.
+//!
+//! ## What it does not show
+//!
+//! The config's navigation and its setting defaults. And a screen that names a HOST screen by
+//! its own name (`urn:iki:ui:screen:name:{s}`) gets the active config's answer for that name, as
+//! any read of it does, not the previewed config's.
 //!
 //! ## The preview line
 //!
@@ -66,7 +85,7 @@ use ikigai_core::{
     is_deny_scope, Capability, Error, Invocation, Iri, Representation, Request, Verb,
 };
 
-use super::{Config, Configs, ENTRY, PREFIX};
+use super::{Config, Configs, ENTRY, PREFIX, SOURCE_SUFFIX};
 use crate::model::{self, Node, Value};
 use crate::ConfigError;
 
@@ -76,6 +95,18 @@ pub const PREVIEW: &str = ":preview:grant:";
 pub const NOT_SENT: &str = "(a button: a preview does not send it)";
 /// What a form in a preview says after its label.
 pub const FORM_NOTE: &str = "a form: it shows here and cannot be sent from a preview";
+
+/// What a preview says in place of a screen that does not load for a reason other than its grants.
+pub const NOT_LOADED: &str = "This screen does not load, for a reason other than its grants. Open \
+     the screen itself to see why.";
+/// What a preview says when the set may read none of the screens.
+pub const NONE_READABLE: &str = "Under these grants, none of this layout's screens can be read.";
+/// What an image in a preview says after its alternative text.
+pub const IMAGE_NOTE: &str = "(an image: a preview does not load it)";
+/// The exclusion every read inside a preview carries: a preview refuses to answer under it. An
+/// exclusion, because narrowing never sheds one; a family of its own, so it satisfies no
+/// contract's `urn:cap:…:*`.
+pub const INSIDE: &str = "urn:cap:ui-preview:-nested";
 
 /// The html face's screen name for the preview of `c` under `set`
 /// (`config:name:{c}:preview:grant:{set}`, its `:` escaped in a page's node names as a lensed
@@ -109,8 +140,9 @@ pub struct GrantSet {
 impl GrantSet {
     /// A set named `name`, called `label`, holding `scopes`. Refused in words: a name that is
     /// not `[a-z0-9-]`, a label that is empty or holds a control character, a scope that is not
-    /// `urn:cap:`, a family form ending in `*` (a requirement, not a grant), a principal (a set
-    /// is grants, not someone), and a scope named twice.
+    /// `urn:cap:`, a principal (a set is grants, not someone), and a scope named twice. A grant
+    /// ending in `*` is taken as spelled: hosts mint them (`urn:cap:browse:read:*`), and like any
+    /// other it must be held exactly.
     pub fn new(name: &str, label: &str, scopes: &[&str]) -> Result<Self, ConfigError> {
         if !super::segment_ok(name) {
             return Err(ConfigError(format!(
@@ -127,8 +159,6 @@ impl GrantSet {
         for s in scopes {
             let why = if !s.starts_with("urn:cap:") {
                 Some("is not a grant (`urn:cap:`)")
-            } else if s.ends_with('*') {
-                Some("is a family form, which a contract requires and no one holds")
             } else if s.starts_with(PRINCIPAL) {
                 Some("names someone; a set is grants, and a preview carries no principal")
             } else if !seen.insert(*s) {
@@ -221,34 +251,26 @@ fn prop<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
     }
 }
 
-/// Every scene's datum in `node`.
-fn datums(node: &Node, out: &mut BTreeSet<String>) {
-    let mut stack = vec![node];
-    while let Some(n) = stack.pop() {
-        if n.kind == "scene" {
-            if let Some(d) = prop(n, "datum") {
-                out.insert(d.to_string());
-            }
-        }
-        stack.extend(n.children.iter());
+fn heading(content: String, level: i64) -> Node {
+    Node {
+        kind: "heading".into(),
+        properties: [
+            ("content".to_string(), Value::Text(content)),
+            ("level".to_string(), Value::Number(level)),
+        ]
+        .into(),
+        ..text(String::new())
     }
 }
 
-/// `node` with nothing that writes: each form a group, each button text (in a replacement
-/// too), each scene whose datum is not in `readable` its replacement, or left out.
-pub fn read_only(node: &Node, readable: &BTreeSet<String>) -> Option<Node> {
-    if node.kind == "scene" && !prop(node, "datum").is_some_and(|d| readable.contains(d)) {
-        // Withheld as a region withholds it: its replacement, which names no datum.
-        return node
-            .replacement
-            .as_deref()
-            .and_then(|r| read_only(r, readable));
+/// `node` with nothing that writes and nothing left for a face to read: each form a group, each
+/// button and image text, each scene its replacement, each map its table (in a replacement
+/// too); and its headings below the preview's own two levels.
+pub fn read_only(node: &Node) -> Option<Node> {
+    if node.kind == "scene" {
+        return node.replacement.as_deref().and_then(read_only);
     }
-    let children: Vec<Node> = node
-        .children
-        .iter()
-        .filter_map(|c| read_only(c, readable))
-        .collect();
+    let children: Vec<Node> = node.children.iter().filter_map(read_only).collect();
     Some(match node.kind.as_str() {
         "form" => {
             let label = prop(node, "label").unwrap_or("A form").to_string();
@@ -263,13 +285,32 @@ pub fn read_only(node: &Node, readable: &BTreeSet<String>) -> Option<Node> {
             "{} {NOT_SENT}",
             prop(node, "label").unwrap_or("A button")
         )),
+        "image" => text(format!(
+            "{} {IMAGE_NOTE}",
+            prop(node, "alt").unwrap_or("An image")
+        )),
+        "heading" => {
+            let level = match node.properties.get("level") {
+                Some(Value::Number(n)) => (n + 1).clamp(3, 6),
+                _ => 3,
+            };
+            Node {
+                hint: node.hint.clone(),
+                ..heading(prop(node, "content").unwrap_or_default().into(), level)
+            }
+        }
         _ => Node {
             kind: node.kind.clone(),
-            hint: node.hint.clone(),
+            hint: node
+                .hint
+                .iter()
+                .filter(|(k, _)| !k.starts_with(crate::map::HINTS))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
             replacement: node
                 .replacement
                 .as_deref()
-                .and_then(|r| read_only(r, readable))
+                .and_then(read_only)
                 .map(Box::new),
             properties: node.properties.clone(),
             children,
@@ -319,7 +360,7 @@ fn ordered(configs: &Configs, config: &Config) -> Vec<(String, From)> {
 }
 
 /// One screen of the preview as the set reads it, compiled; `None` when the set may not read
-/// it (`Denied`), which leaves it out.
+/// it (`Denied`), or it is a host screen the host does not have, which leaves it out.
 async fn screen(
     inv: &Invocation<'_>,
     config: &Config,
@@ -355,8 +396,8 @@ async fn screen(
     };
     match read {
         Ok(rep) => Ok(Some(model::parse(&rep.bytes)?)),
-        // What the set may not read is absent; so is a host screen the host does not have.
-        Err(Error::Denied(_) | Error::NotFound(_) | Error::Unresolved(_)) => Ok(None),
+        Err(Error::Denied(_)) => Ok(None),
+        Err(Error::NotFound(_) | Error::Unresolved(_)) if !matches!(from, From::Own(_)) => Ok(None),
         Err(e) => Err(e),
     }
 }
@@ -368,48 +409,69 @@ pub(super) async fn answer(
     name: &str,
     set: &GrantSet,
 ) -> Result<Representation, Error> {
+    if inv
+        .capability
+        .scopes()
+        .is_some_and(|held| held.contains(INSIDE))
+    {
+        return Err(Error::InvalidArgument {
+            name: "preview".into(),
+            detail: "a preview cannot show a preview".into(),
+        });
+    }
     holds(inv.capability, set)?;
-    let config = configs.fetch(inv, name).await?;
+    let mut scopes = set.scopes.clone();
+    scopes.push(INSIDE.to_string());
+    // Whether this host offers it, under the caller; then what it says, as the set reads it.
+    configs.fetch(inv, name).await?;
+    let source = Iri::parse(format!("{PREFIX}{name}{SOURCE_SUFFIX}"))
+        .map_err(|e| Error::NotFound(e.to_string()))?;
+    let config = match inv
+        .issue_attenuated(Request::new(Verb::Source, source), scopes.clone())
+        .await
+    {
+        Ok(source) => configs.read(name, &source)?,
+        Err(Error::Denied(_)) => {
+            return Err(Error::Denied(
+                format!(
+                    "the grant set `{}` may not read this layout, so there is nothing to preview",
+                    set.name
+                )
+                .into(),
+            ))
+        }
+        Err(e) => return Err(e),
+    };
     let target = crate::setting::read(inv, "target")
         .await
         .unwrap_or_else(|_| "html".to_string());
     let descriptor = crate::target::read_descriptor(inv, &target).await?;
-    let reach = crate::region::Reach::attenuated(set.scopes.clone());
-    let mut children = vec![
-        Node {
-            kind: "heading".into(),
-            hint: Default::default(),
-            replacement: None,
-            properties: [
-                ("content".to_string(), Value::Text(line(&config, set))),
-                ("level".to_string(), Value::Number(1)),
-            ]
-            .into(),
-            children: Vec::new(),
-        },
-        text(sentence(set)),
-    ];
+    let reach = crate::region::Reach::attenuated(scopes.clone());
+    let mut children = vec![heading(line(&config, set), 1), text(sentence(set))];
+    let before = children.len();
     for (label, from) in ordered(configs, &config) {
-        let Some(node) = screen(inv, &config, &from, &set.scopes).await? else {
-            continue;
-        };
-        let node = crate::target::compose_within(inv, &node, &descriptor, &reach).await?;
-        let node = descriptor.apply(&node)?;
-        let mut wanted = BTreeSet::new();
-        datums(&node, &mut wanted);
-        let mut readable = BTreeSet::new();
-        for d in wanted {
-            let Ok(iri) = Iri::parse(d.as_str()) else {
-                continue;
-            };
-            if reach.source(inv, iri).await.is_ok() {
-                readable.insert(d);
+        let drawn = match screen(inv, &config, &from, &scopes).await {
+            Ok(None) => continue,
+            Ok(Some(node)) => {
+                match crate::target::compose_within(inv, &node, &descriptor, &reach).await {
+                    Ok(node) => descriptor.apply(&node),
+                    Err(e) => Err(e),
+                }
             }
-        }
-        let Some(node) = read_only(&node, &readable) else {
-            continue;
+            Err(e) => Err(e),
         };
-        children.push(group(format!("Screen: {label}"), vec![node]));
+        let node = match drawn {
+            Ok(node) => read_only(&node),
+            // A custom element in it the set may not read: the person would be refused it.
+            Err(Error::Denied(_)) => continue,
+            Err(_) => Some(text(NOT_LOADED.to_string())),
+        };
+        let Some(node) = node else { continue };
+        let label = format!("Screen: {label}");
+        children.push(group(label.clone(), vec![heading(label, 2), node]));
+    }
+    if children.len() == before {
+        children.push(text(NONE_READABLE.to_string()));
     }
     let root = group(line(&config, set), children);
     model::validate(&root)?;

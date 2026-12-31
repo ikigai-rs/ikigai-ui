@@ -1276,11 +1276,16 @@ pub fn written_form_href(name: &str, query_as: &str) -> String {
 /// capability, so it names only the configs this host offers and that load.
 ///
 /// With the person step (ledger #5534), each config also links its preview as each demo person
-/// (`previews`: each person's name and label), at [`preview_href`].
+/// (`previews`) whose grants this viewer holds, at [`preview_href`].
 async fn written_forms(
     inv: &Invocation<'_>,
-    previews: &[(String, String)],
+    previews: &[ikigai_ui::config::GrantSet],
 ) -> Result<String, Error> {
+    // Only the people this viewer may preview as: any other link would answer a refusal.
+    let previews: Vec<_> = previews
+        .iter()
+        .filter(|set| ikigai_ui::config::holds(inv.capability, set).is_ok())
+        .collect();
     let listing = Iri::parse(ikigai_ui::config::LISTING).expect("an IRI");
     let Ok(listed) = inv.issue(Request::new(Verb::Source, listing)).await else {
         return Ok(String::new());
@@ -1309,11 +1314,11 @@ async fn written_forms(
         if !previews.is_empty() {
             let people: Vec<String> = previews
                 .iter()
-                .map(|(set, person)| {
+                .map(|set| {
                     format!(
                         "<a href=\"{}\">{}</a>",
-                        html_text(&preview_href(name, set)),
-                        html_text(person)
+                        html_text(&preview_href(name, &set.name)),
+                        html_text(&set.label)
                     )
                 })
                 .collect();
@@ -1538,15 +1543,7 @@ pub fn person_bar(chosen: Option<&people::Person>) -> String {
 fn site_space(header: bool, switching: bool, people: Option<people::People>) -> EndpointSpace {
     let hand_written = header;
     // Each demo person a config may be previewed as (ledger #5534): with the person step only.
-    let previews: Vec<(String, String)> = people
-        .as_ref()
-        .map(|p| {
-            p.all()
-                .iter()
-                .map(|x| (x.name.clone(), x.label.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
+    let previews = people.as_ref().map(|p| p.grant_sets()).unwrap_or_default();
     let header = PAGES
         .iter()
         .map(|(name, title)| (page_href(name), *title, *name == "gallery"))

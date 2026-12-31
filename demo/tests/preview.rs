@@ -121,6 +121,12 @@ async fn what_the_person_may_not_read_is_absent_even_for_the_owner() {
 #[tokio::test(flavor = "current_thread")]
 async fn a_viewer_with_fewer_grants_is_refused() {
     let addr = serve().await;
+    // And is not offered the link: the preferences page lists only who they may preview as.
+    let preferences = get(addr, "/page/preferences", "reader").await;
+    assert!(preferences.contains(&preview_href("focus", "reader")));
+    for set in ["owner", "narrow"] {
+        assert!(!preferences.contains(&preview_href("focus", set)), "{set}");
+    }
     for (viewer, set) in [
         ("reader", "owner"),
         ("narrow", "reader"),

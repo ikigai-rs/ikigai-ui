@@ -38,8 +38,8 @@
 use std::sync::Arc;
 
 use ikigai_core::{
-    Description, EndpointSpace, Error, Exact, FnEndpoint, Invocation, Iri, Representation, Request,
-    Verb,
+    is_deny_scope, Description, EndpointSpace, Error, Exact, FnEndpoint, Invocation, Iri,
+    Representation, Request, Verb,
 };
 use sha2::{Digest, Sha256};
 
@@ -185,7 +185,17 @@ pub async fn narrow<'a>(
     let own = scopes(node).map_err(refuse)?;
     let scopes = match (outer.scopes.clone(), own) {
         (None, s) | (s, None) => s,
-        (Some(a), Some(b)) => Some(a.into_iter().filter(|s| b.contains(s)).collect()),
+        // As `Capability::attenuate`: the grants both name, and every exclusion either names. An
+        // exclusion only narrows, and a preview's grant set may hold one the caller does not.
+        (Some(a), Some(b)) => {
+            let mut both: Vec<String> = a
+                .iter()
+                .filter(|s| is_deny_scope(s) || b.contains(s))
+                .cloned()
+                .collect();
+            both.extend(b.into_iter().filter(|s| is_deny_scope(s) && !a.contains(s)));
+            Some(both)
+        }
     };
     // The screen's settings, and the context it was issued in (ledger #3943), pass inside.
     // Only `setting::NAMES`: each name passed is read here, so the region's cache entry hangs

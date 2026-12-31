@@ -511,13 +511,14 @@ fn locate<'a>(root: &'a Node, at: &str) -> Result<(&'a Node, Option<&'a Node>), 
 /// kernel's cache answers them all from one entry.
 fn model_iri(screen: &str, at: &str) -> Result<Iri, Error> {
     let name = crate::lens::unescape_screen(screen);
-    let name =
-        if name.starts_with("lens:") || name.starts_with("workspace:") || name.starts_with("view:")
-        {
-            crate::lens::pct(&name)
-        } else {
-            name
-        };
+    let name = if ["lens:", "workspace:", "view:", "config:"]
+        .iter()
+        .any(|p| name.starts_with(p))
+    {
+        crate::lens::pct(&name)
+    } else {
+        name
+    };
     Iri::parse(format!("{SCREEN_PREFIX}{name}:model:{at}")).map_err(|e| Error::InvalidArgument {
         name: "screen".into(),
         detail: e.to_string(),

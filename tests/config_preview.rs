@@ -291,7 +291,8 @@ fn a_grant_set_is_named_grants_only() {
     assert!(GrantSet::new("Reader", "Reader", &[A]).is_err());
     assert!(GrantSet::new("reader", "", &[A]).is_err());
     assert!(GrantSet::new("reader", "Reader", &["urn:other:a"]).is_err());
-    assert!(GrantSet::new("reader", "Reader", &["urn:cap:test:*"]).is_err());
+    // A grant hosts mint with a final `*` is a grant: held exactly, like any other.
+    assert!(GrantSet::new("reader", "Reader", &["urn:cap:test:*"]).is_ok());
     assert!(GrantSet::new("reader", "Reader", &["urn:cap:principal:urn:person:a"]).is_err());
     assert!(GrantSet::new("reader", "Reader", &[A, A]).is_err());
     let twice = vec![

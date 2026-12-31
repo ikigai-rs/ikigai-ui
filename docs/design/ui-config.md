@@ -63,9 +63,17 @@ own repositories).
 - A preview is config `c` as someone holding only set `s` would see it: the host's entry as
   `c` arranges it, each replaceable host screen (`c`'s where it replaces it, else the host's
   own), then `c`'s other screens, each read and composed under the caller's capability
-  attenuated to `s`. What `s` may not read is absent, even when the caller may read it.
+  attenuated to `s`. What `s` may not read is absent, even when the caller may read it; when
+  `s` may not read `c` itself, the preview is refused before its label is said.
+- Nothing is left for a face or a browser to read later, because it would be read under the
+  CALLER's capability: a scene is its replacement, an image its alternative text, a map its
+  table.
+- A screen that does not load for a reason other than its grants says so in its place.
+- It does not show `c`'s navigation or its setting defaults. A screen that names a host screen
+  by its own name gets the ACTIVE config's answer for it, not `c`'s (open).
+- A preview inside a preview is refused.
 - It never widens: refused (Denied) unless the caller is root or holds every grant of `s`
-  exactly. A broad grant (a path prefix, a family form) is not counted, because attenuation
+  exactly. A broad grant (a path prefix, a grant ending in `*`) is not counted, because attenuation
   keeps a grant only when it is held exactly: counting it would show less than `s` while
   saying it shows `s`.
 - Nothing in it can write: a form is shown as a group of its fields, with no submit; a button
