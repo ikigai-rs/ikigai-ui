@@ -17,6 +17,7 @@
 //! | `urn:iki:ui:workspace:person:{who}:name:{name}` with `:edit`, `:revert`, `:copy`, `:version:{n}`, `:addable` | service, data | the workspaces' edit, revert and copy Sinks over an in-memory store of every version of every workspace ([`Layouts`], ledgers #3952, #3954), and each version: the demo's own, Alice's shared one ([`SHARED_WORKSPACE`], readable, never writable here) and the viewer's copies |
 //! | `urn:iki:ui:preference:person:{p}` | resource | a person's preferences, one resource whose body holds the pairs ([`ikigai_ui::preference`]), held in memory; the door's `/preference` posts the demo person's, under that person's principal ([`PREFERENCE_PATH`]) |
 //! | `urn:iki:ui:screen:name:preferences` | composition | the demo person's preferences screen ([`ikigai_ui::preference::screen_at`]), read fresh from their preferences and hanging from that one resource, so a change recomputes it; the page `preferences` shows it |
+//! | `urn:iki:ui:inventory`, `urn:iki:ui:config:name:template` | composition | what a ui-config here may use, under the viewer's capability ([`inventory`]), and the starting template generated from it; the page `inventory` (`/page/inventory`) shows the one and links the other (ledger #5533) |
 //! | `urn:iki:uidemo:page:workspace:{iri}` | composition | a workspace in the shell ([`ikigai_ui::Pages::workspaces`]); the door's `/workspace/{iri}` ([`WORKSPACE_PATH`]) |
 //!
 //! | `urn:iki:uidemo:person` | service | with `--person-step` only (ledger #5205): the "choose a demo person" step, a demonstration and NOT authentication ([`people`]); the door's `/person` |
@@ -179,6 +180,15 @@ pub const MY_WORKSPACE: &str = "urn:iki:uidemo:my:workspace";
 pub const GOTO_PATH: &str = "/goto";
 /// The page "Go to" shows when no page has the name asked for.
 pub const GOTO_PAGE: (&str, &str) = ("goto", "Go to");
+/// The inventory page (ledger #5533): what a ui-config here may use, for the viewer, and links
+/// to the starting template. Served at `/page/inventory`, not in the header.
+pub const INVENTORY_PAGE: (&str, &str) = ("inventory", "What a layout may use");
+/// The starting template's written forms the inventory page links: what a link says, and the
+/// query that asks for it.
+pub const TEMPLATE_FORMS: [(&str, &str); 2] = [
+    ("outline", "text/plain"),
+    ("s-expression", "text/x-ikigai-ui-sexpr"),
+];
 
 /// The demo's declared navigation (ledger #5313): its pages in two groups, two of them with a
 /// count, and a "Go to" box. Shown, arranged by the active ui-config, when a person may switch
@@ -222,8 +232,71 @@ pub fn navigation_for(step: bool) -> ikigai_ui::navigation::Navigation {
 pub fn configs(
     policy: ikigai_ui::config::Policy,
 ) -> Result<ikigai_ui::config::Configs, ikigai_ui::ConfigError> {
-    ikigai_ui::config::Configs::new(&CONFIGS, &REPLACEABLE, ENTRY_SCREEN, "gallery", policy)?
-        .navigation(&navigation())
+    Ok(
+        ikigai_ui::config::Configs::new(&CONFIGS, &REPLACEABLE, ENTRY_SCREEN, "gallery", policy)?
+            .navigation(&navigation())?
+            .inventory(inventory()),
+    )
+}
+
+/// What a ui-config in the demo may use beside the kinds (ledger #5533): ikigai-ui's custom
+/// elements, three example lenses over the contact graph, the inbox (a view only a caller with
+/// [`SUBMISSION_READ`] and [`INBOX_READ`] reads) and the contact form (an action only a caller
+/// with [`CONTACT_WRITE`] reads). `urn:iki:ui:inventory` lists each one only for a caller whose
+/// read of it succeeds.
+pub fn inventory() -> ikigai_ui::inventory::Inventory {
+    use ikigai_ui::{inventory::Inventory, scene::EXAMPLE_GRAPH};
+    let mut inv = Inventory::new();
+    for (iri, label) in [
+        ("urn:iki:ui:element:name:card", "Card"),
+        ("urn:iki:ui:element:name:key-value", "Key and value"),
+        ("urn:iki:ui:element:name:tag-list", "Tag list"),
+        ("urn:iki:ui:element:name:disclosure", "Disclosure"),
+        ("urn:iki:ui:element:name:meter", "Meter"),
+        ("urn:iki:ui:element:name:rating", "Rating"),
+    ] {
+        inv = inv.element(iri, label).expect("an element");
+    }
+    for (lens, label) in [
+        ("contact-list", "Contact list"),
+        ("contact-table", "Contact table"),
+        ("contact-dashboard", "Contact dashboard"),
+    ] {
+        inv = inv.lens(lens, EXAMPLE_GRAPH, label).expect("a lens");
+    }
+    inv.view(INBOX, "The latest message's sender")
+        .and_then(|i| i.action(CONTACT_FORM, "Send a message"))
+        .expect("the demo's inventory holds together")
+}
+
+/// The inventory page's body: what it is, links to the starting template in each written form,
+/// and the inventory's own fragment, read under the viewer's capability.
+async fn inventory_fragment(inv: &Invocation<'_>) -> Result<Representation, Error> {
+    let iri = Iri::parse(ikigai_ui::inventory::INVENTORY).expect("an IRI");
+    let listed = inv.issue(Request::new(Verb::Source, iri)).await?;
+    let links: Vec<String> = TEMPLATE_FORMS
+        .iter()
+        .map(|(word, as_)| {
+            format!(
+                "<li><a href=\"{}\">The starting template as an {word}</a></li>",
+                html_text(&written_form_href(ikigai_ui::inventory::TEMPLATE, as_))
+            )
+        })
+        .collect();
+    let mut body = format!(
+        "<h1>What a layout may use</h1>\n<p>Everything a ui-config on this host may use, for you: \
+         the kinds, the structural nodes, and the custom elements, lenses, views and actions your grants \
+         let you read, each with \
+         what using it takes. What you may not use is not listed.</p>\n\
+         <section aria-labelledby=\"template\">\n<h2 id=\"template\">A starting file</h2>\n\
+         <p>A ui-config generated from this list. It works as it stands; its comments say what to \
+         change.</p>\n\
+         <ul>\n{}\n</ul>\n</section>\n",
+        links.join("\n")
+    )
+    .into_bytes();
+    body.extend_from_slice(&listed.bytes);
+    Ok(html(body))
 }
 
 /// What one demo host holds beside its store: its ui-configs and policy, and every person's
@@ -1060,7 +1133,7 @@ fn page_name(inv: &Invocation<'_>) -> Result<(&'static str, &'static str), Error
     PAGES
         .iter()
         .copied()
-        .chain([PREFERENCES_PAGE, HOME_PAGE, GOTO_PAGE])
+        .chain([PREFERENCES_PAGE, HOME_PAGE, GOTO_PAGE, INVENTORY_PAGE])
         .find(|(n, _)| *n == name)
         .ok_or_else(|| Error::NotFound(format!("no demo page `{name}`")))
 }
@@ -1182,7 +1255,10 @@ async fn written_forms(inv: &Invocation<'_>) -> Result<String, Error> {
             .collect();
         out.push_str(&format!("<li>{}</li>\n", links.join(", ")));
     }
-    out.push_str("</ul>\n</section>\n");
+    out.push_str(&format!(
+        "</ul>\n<p><a href=\"{}\">What a layout may use, and a starting file</a></p>\n</section>\n",
+        page_href(INVENTORY_PAGE.0)
+    ));
     Ok(out)
 }
 
@@ -1490,6 +1566,9 @@ fn site_space(header: bool, switching: bool, people: Option<people::People>) -> 
                         let (name, _) = page_name(inv)?;
                         if name == LENSES_PAGE {
                             return lenses_fragment(inv).await;
+                        }
+                        if name == INVENTORY_PAGE.0 {
+                            return inventory_fragment(inv).await;
                         }
                         if name == GOTO_PAGE.0 {
                             return Ok(html(goto_fragment(viewer(inv.capability)).into_bytes()));
