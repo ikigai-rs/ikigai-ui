@@ -405,7 +405,8 @@ pub fn json(listed: &[Listed]) -> serde_json::Value {
 /// The inventory's page face: one section per part of the inventory, a heading, and a list in
 /// which every entry is a disclosure (`<details>`) named by its label and the name a config
 /// uses, its contract inside. Every entry is reached by keyboard (a `<summary>` takes focus) and
-/// needs no script.
+/// needs no script; each takes `base.css`'s `.ui-disclosure` style, whose padding gives the
+/// summary a target of at least 24px (WCAG 2.2 target size).
 pub fn html(listed: &[Listed]) -> String {
     let mut out = String::from("<div class=\"ui-inventory\">\n");
     for s in Section::ALL {
@@ -431,7 +432,7 @@ pub fn html(listed: &[Listed]) -> String {
                 )
             };
             out.push_str(&format!(
-                "<li><details><summary>{name}</summary>\n<pre><code>{}</code></pre>\n</details></li>\n",
+                "<li><details class=\"ui-disclosure\"><summary>{name}</summary>\n<pre><code>{}</code></pre>\n</details></li>\n",
                 html_text(&contract)
             ));
         }
