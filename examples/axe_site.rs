@@ -222,6 +222,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 page.into_bytes(),
             ));
         }
+        // The inventory (ledger #5533): what a config here may use, as a page, so axe checks
+        // its sections and every entry's disclosure under every media setting.
+        let with_inventory = configs.inventory(
+            ikigai_ui::inventory::Inventory::new()
+                .element("urn:iki:ui:element:name:card", "Card")?
+                .element("urn:iki:ui:element:name:meter", "Meter")?
+                .lens(
+                    "contact-list",
+                    ikigai_ui::scene::EXAMPLE_GRAPH,
+                    "Contact list",
+                )?,
+        );
+        let inventory_kernel = common::host_with(
+            None,
+            vec![std::sync::Arc::new(
+                with_inventory.space("urn:iki:ui:dir:")?,
+            )],
+        );
+        let body = ikigai_ui::testkit::render::source(
+            &inventory_kernel,
+            ikigai_ui::inventory::INVENTORY,
+            &[],
+        )?;
+        let page = format!(
+            "{head}<main id=\"main\" tabindex=\"-1\">\n<h1>What a layout may use</h1>\n{body}\n</main>{tail}"
+        );
+        files.push((
+            "/inventory.html".to_string(),
+            common::HTML.to_string(),
+            page.into_bytes(),
+        ));
     }
     // The page navigation in each of its four forms (ledger #5313), the demo's three shipped
     // arrangements and the default `bar`, over the demo host's declared pages, two with a count,

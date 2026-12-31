@@ -9,6 +9,8 @@
 //! | `urn:iki:ui:config:name:{c}:source` | a host's artifact | its written form: compiled in, or the file `config/{c}.outline` (or `.sexpr`) under the host's UI directory, which wins |
 //! | `urn:iki:ui:config:name:{c}:screen:name:{s}` | composition | a config's own screen, compiled like any screen ([`crate::screen::compile`]) |
 //! | `urn:iki:ui:config:name:{c}:element:name:{e}` | composition | a config's own custom element, an expansion into kinds, usable only inside that config |
+//! | `urn:iki:ui:config:name:template` | composition | reserved: the starting template generated from the caller's inventory, with [`Configs::inventory`] ([`crate::inventory`], ledger #5533); never a file, never listed or chosen; a host shipping a config by that name, or opening in it, is refused at start |
+//! | `urn:iki:ui:inventory` | composition | what a config here may use, under the caller's capability, with [`Configs::inventory`] ([`crate::inventory`]) |
 //! | `urn:iki:ui:setting:name:config` | setting | the active config, through the setting stack ([`crate::setting::CONFIG`]) |
 //! | `urn:iki:ui:screen:name:{entry}` | composition | the host's entry screen: the active config's `home`, else the host's own |
 //! | `urn:iki:ui:screen:name:{s}` for a screen the host marks replaceable | composition | the active config's screen `s` when it replaces it, else the host's own source |
@@ -1369,6 +1371,12 @@ impl Policy {
                         echo(value)
                     )));
                 }
+                if value == crate::inventory::TEMPLATE {
+                    return Err(ConfigError(format!(
+                        "ui.config.default cannot be `template`: {}",
+                        crate::inventory::RESERVED
+                    )));
+                }
                 self.default = value.to_string();
             }
             "ui.config.switch" => self.switch = Switch::parse(value)?,
@@ -1435,6 +1443,9 @@ struct Inner {
     /// The host's navigation, as a config's arrangement is checked against it: its entries'
     /// and its groups' names ([`Configs::navigation`]). `None`: the host declares none.
     navigation: Option<Declared>,
+    /// What a config here may use beside the kinds ([`Configs::inventory`]). `None`: the host
+    /// answers no inventory and no starting template.
+    inventory: Option<crate::inventory::Inventory>,
 }
 
 /// The names a host's navigation declares.
@@ -1570,6 +1581,12 @@ impl Configs {
         for a in shipped {
             let name = artifact_name(a)
                 .ok_or_else(|| ConfigError(format!("`{}` is not a config's source name", a.iri)))?;
+            if name == crate::inventory::TEMPLATE {
+                return Err(ConfigError(format!(
+                    "the host ships a ui-config named `template`: {}",
+                    crate::inventory::RESERVED
+                )));
+            }
             let config = parse(name, a.bytes, a.media_type).map_err(|e| {
                 ConfigError(format!(
                     "the ui-config `{name}` does not load: {}",
@@ -1598,6 +1615,7 @@ impl Configs {
                 compiled,
                 selected: None,
                 navigation: None,
+                inventory: None,
             }),
         })
     }
@@ -1634,8 +1652,30 @@ impl Configs {
                 compiled: i.compiled.clone(),
                 selected: i.selected.clone(),
                 navigation: Some(declared),
+                inventory: i.inventory.clone(),
             }),
         })
+    }
+
+    /// These configs, answering what a config here may use (`urn:iki:ui:inventory`) under each
+    /// caller's capability, and the starting template generated from it
+    /// (`urn:iki:ui:config:name:template`, ledger #5533, [`crate::inventory`]). Without it a host
+    /// answers neither, and `template` is NotFound as any config it does not offer.
+    pub fn inventory(&self, inventory: crate::inventory::Inventory) -> Configs {
+        let i = &self.inner;
+        Configs {
+            inner: Arc::new(Inner {
+                policy: i.policy.clone(),
+                shipped: i.shipped.clone(),
+                replaceable: i.replaceable.clone(),
+                entry: i.entry.clone(),
+                entry_host: i.entry_host.clone(),
+                compiled: i.compiled.clone(),
+                selected: i.selected.clone(),
+                navigation: i.navigation.clone(),
+                inventory: Some(inventory),
+            }),
+        }
     }
 
     /// The active config's navigation arrangement for `inv` (the default's when the choice is
@@ -1759,6 +1799,7 @@ impl Configs {
                 compiled: i.compiled.clone(),
                 selected: Some(name.to_string()),
                 navigation: i.navigation.clone(),
+                inventory: i.inventory.clone(),
             }),
         })
     }
@@ -1920,6 +1961,12 @@ impl Configs {
                 t(format!("{PREFIX}{{c}}")),
                 endpoint("ui-config", me.clone(), Kind::Config),
             );
+        if self.inner.inventory.is_some() {
+            space = space.bind(
+                Exact::new(crate::inventory::INVENTORY),
+                endpoint("ui-inventory", me.clone(), Kind::Inventory),
+            );
+        }
         let mut host: Vec<String> = vec![self.inner.entry.clone()];
         host.extend(self.inner.replaceable.iter().cloned());
         for s in host {
@@ -1943,6 +1990,21 @@ impl Configs {
             .map_err(|e| Error::NotFound(e.to_string()))?;
         let source = inv.issue(Request::new(Verb::Source, iri)).await?;
         self.read(name, &source)
+    }
+
+    /// Config `name` as a request for it by name reads it: [`Configs::fetch`], or for the
+    /// reserved `template` (with an inventory), the starting template generated from the
+    /// caller's inventory, read through the kernel. Never the active config: a person cannot
+    /// choose the template.
+    async fn fetch_named(&self, inv: &Invocation<'_>, name: &str) -> Result<Config, Error> {
+        if name == crate::inventory::TEMPLATE && self.inner.inventory.is_some() {
+            let listed = crate::inventory::read_listed(inv).await?;
+            let c = crate::inventory::template(&listed)?;
+            host_checks(&c, &self.inner.replaceable, &self.inner.entry)?;
+            navigation_checks(&c, self.inner.navigation.as_ref())?;
+            return Ok(c);
+        }
+        self.fetch(inv, name).await
     }
 
     /// The active config for `inv`: the `config` setting in the space it runs in, or the default
@@ -1972,6 +2034,7 @@ fn words_of(e: &Error) -> String {
 #[derive(Clone)]
 enum Kind {
     Listing,
+    Inventory,
     Config,
     Screen,
     Element,
@@ -2040,6 +2103,17 @@ fn face(inv: &Invocation<'_>, c: &Config) -> Result<Representation, Error> {
     Ok(Representation::new(ReprType::new(media_type), bytes).cacheable())
 }
 
+/// The starting template in the face `as=` names: as [`face`], except that its outline and
+/// s-expression carry a comment line above every part ([`crate::inventory`]).
+fn template_face(inv: &Invocation<'_>, c: &Config) -> Result<Representation, Error> {
+    let (media_type, text) = match crate::requested_face(inv)? {
+        Some("text/plain") => (OUTLINE, crate::inventory::commented_outline(c)?),
+        Some(s) if s == SEXPR => (SEXPR, crate::inventory::commented_sexpr(c)?),
+        _ => return face(inv, c),
+    };
+    Ok(Representation::new(ReprType::new(media_type), text.into_bytes()).cacheable())
+}
+
 /// What a compiled screen's description declares beside its own arguments: the screens open
 /// above it, and the three faces it serves.
 fn faces(description: Description) -> Description {
@@ -2074,6 +2148,17 @@ fn endpoint(id: &'static str, configs: Configs, kind: Kind) -> AsyncFnEndpoint {
                 ),
             |d, f| d.output(*f),
         ),
+        Kind::Inventory => Description::new(id)
+            .title("The inventory")
+            .summary("What a ui-config here may use, under the caller's capability: the kinds, custom elements, lenses, views and actions, each with its contract. An HTML fragment (the default), or data with as=application/json; anything the caller may not use is absent.")
+            .input(
+                ArgSpec::new("as")
+                    .summary("the face: text/html (the default) or application/json")
+                    .class(crate::XSD_STRING)
+                    .optional(),
+            )
+            .output(crate::inventory::HTML)
+            .output(JSON),
         Kind::Screen | Kind::Element => faces(Description::new(id)
             .title("A ui-config's own screen or element")
             .summary("Compiled from the config's written form like any screen, under the viewer's capability: application/vnd.ikigai.ui+json, JSON-LD with as=application/ld+json, or the s-expression face with as=text/x-ikigai-ui-sexpr.")
@@ -2114,13 +2199,16 @@ fn endpoint(id: &'static str, configs: Configs, kind: Kind) -> AsyncFnEndpoint {
                     let name = inv.bindings.get("c").unwrap_or_default().to_string();
                     // The read comes first: a caller who may not read the config gets the
                     // kernel's refusal, in the same words, whatever face it asked for.
-                    let c = configs.fetch(inv, &name).await?;
+                    let c = configs.fetch_named(inv, &name).await?;
+                    if name == crate::inventory::TEMPLATE {
+                        return template_face(inv, &c);
+                    }
                     face(inv, &c)
                 }
                 Kind::Screen | Kind::Element => {
                     let name = inv.bindings.get("c").unwrap_or_default().to_string();
                     let part = inv.bindings.get("part").unwrap_or_default().to_string();
-                    let c = configs.fetch(inv, &name).await?;
+                    let c = configs.fetch_named(inv, &name).await?;
                     let (word, found) = match kind {
                         Kind::Screen => ("screen", c.screen(&part)),
                         _ => ("element", c.element(&part)),
@@ -2130,6 +2218,10 @@ fn endpoint(id: &'static str, configs: Configs, kind: Kind) -> AsyncFnEndpoint {
                     })?;
                     let node = compiled(inv, &c, word, found).await?;
                     crate::model_face(inv, &node)
+                }
+                Kind::Inventory => {
+                    let inventory = configs.inner.inventory.clone().unwrap_or_default();
+                    crate::inventory::answer(inv, &inventory).await
                 }
                 Kind::Host(screen) => {
                     let (active, fell_back) = configs.active(inv).await?;

@@ -5,8 +5,8 @@ setting stack of section 2 and a person's preferences are built (`setting::Stack
 `preference`, ledger #5203); the ui-config resource, the listing and the choice
 among shipped configs are built (`config`, ledger #5204); a config arranging the page's
 navigation is built (`navigation`, ledger #5313, section 3A; the demo host ships seven
-configs, three of them navigation layouts); slots, flows, the inventory, supplied configs and
-trust are not.
+configs, three of them navigation layouts); the inventory and the starting template are built
+(`inventory`, ledger #5533, section 1); slots, flows, supplied configs and trust are not.
 
 A **ui-config** is a named arrangement of screens, slots, lenses, flows and setting
 defaults. A host ships one or more, one of them the default. A host that allows it
@@ -37,13 +37,13 @@ where wanted.
 | ui config | `urn:iki:ui:config` | composition | every config the caller may choose here |
 | one config | `urn:iki:ui:config:name:{c}` | data | its parts by name, its setting defaults, its flows, the slots it fills |
 | a config in a format | the same name with `as=` | transreption | outline, s-expression, Turtle, JSON-LD |
-| starting template | `urn:iki:ui:config:name:template` | composition | generated from the inventory |
+| starting template | `urn:iki:ui:config:name:template` | composition | generated from the caller's inventory, answered as any config is, each written form commenting every part; `template` is a reserved name, never a file, and a host shipping or opening in it is refused at start (built, ledger #5533) |
 | a config's own screen | `urn:iki:ui:config:name:{c}:screen:name:{s}` | composition | never a host name |
 | source | `urn:iki:ui:config:source:name:{s}` | data | where, which trust set, refresh |
 | active config | `urn:iki:ui:setting:name:config` | setting | resolved through the stack in section 2 |
 | a person's preferences | `urn:iki:ui:preference:person:{p}` | **resource** | one per person, the `(setting, value)` pairs in its body, written whole by Sink (decided 2026-12-23: ikigai-ui PR 119, decision 12) |
 | profile | `urn:iki:ui:profile:name:{profile}` | list of names | a named set of setting values |
-| inventory | `urn:iki:ui:inventory` | composition | what a config here may use, under the caller's capability |
+| inventory | `urn:iki:ui:inventory` | composition | what a config here may use, under the caller's capability: the kinds, and each element, lens, view and action the host declares whose read under that capability succeeds, each with its contract; absent, never listed as denied; an HTML fragment, or data with `as=application/json` (built, ledger #5533) |
 | flow | `urn:iki:ui:flow:name:{f}` | data | ordered steps, each with a gate |
 | current step | `urn:iki:ui:flow:name:{f}:step` | tiny function | the first step whose gate or completion is not met |
 | flow draft | `urn:iki:ui:flow:name:{f}:draft:person:{p}` | **ATOM** | only for a wizard with unsaved answers |
