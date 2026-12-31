@@ -118,7 +118,7 @@ fn the_template_compiles_for_each_demo_person_and_names_nothing_their_inventory_
             }
             let own = format!("{}template:", config::PREFIX);
             for n in names {
-                if n.starts_with(&own) || n == "reference" {
+                if n.starts_with(&own) {
                     continue;
                 }
                 assert!(listed.contains(&n), "{who}: {n} is not in their inventory");

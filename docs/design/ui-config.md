@@ -43,7 +43,7 @@ where wanted.
 | active config | `urn:iki:ui:setting:name:config` | setting | resolved through the stack in section 2 |
 | a person's preferences | `urn:iki:ui:preference:person:{p}` | **resource** | one per person, the `(setting, value)` pairs in its body, written whole by Sink (decided 2026-12-23: ikigai-ui PR 119, decision 12) |
 | profile | `urn:iki:ui:profile:name:{profile}` | list of names | a named set of setting values |
-| inventory | `urn:iki:ui:inventory` | composition | what a config here may use, under the caller's capability: the kinds, and each element, lens, view and action the host declares whose read under that capability succeeds, each with its contract; absent, never listed as denied; an HTML fragment, or data with `as=application/json` (built, ledger #5533) |
+| inventory | `urn:iki:ui:inventory` | composition | what a config here may use, under the caller's capability: the kinds, the structural nodes, and each element, lens, view and action the host declares whose read under that capability succeeds, each with its contract; absent, never listed as denied; an HTML fragment, or data with `as=application/json` (built, ledger #5533) |
 | flow | `urn:iki:ui:flow:name:{f}` | data | ordered steps, each with a gate |
 | current step | `urn:iki:ui:flow:name:{f}:step` | tiny function | the first step whose gate or completion is not met |
 | flow draft | `urn:iki:ui:flow:name:{f}:draft:person:{p}` | **ATOM** | only for a wizard with unsaved answers |

@@ -385,6 +385,30 @@ byte what it was (`demo/tests/switch_off.rs`). With switching on, this repositor
 | Screen reader on the native face, every config | Blocked | GPUI 0.2.2 exposes no accessibility tree; every gpui HEAR check is blocked by the toolkit |
 | The native face draws each config in a window (visual, keyboard) | Blocked | No window opened for this review. The snapshot each window loads is checked headless: `gpui/tests/worker.rs` (`the_native_demo_opens_each_of_the_four_configs`) |
 
+## The inventory and the starting template (ledger #5533)
+
+`urn:iki:ui:inventory` is a page for someone who writes ui-configs: what a config here may use.
+The demo serves it at `/page/inventory`.
+
+- **Structure.** One section for each part of the list, named by its `h2`. Each entry is a native
+  `<details>`, its `<summary>` holding the entry's label and the name a config line uses. No script.
+- **An entry the reader may not use is absent.** The page says so once, in a sentence, and never
+  names the entry.
+- **The contract inside each entry is JSON** in a `<pre>`, for an author. It is not plain language.
+- **The starting template's comments** are whole sentences, each on its own line above the part it
+  explains, in both written forms.
+- **The refusals** (a config named `template`, an inventory entry the host may not declare) are one
+  sentence each, for an operator, with no control character raw.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Each section is named by its heading; one named `<summary>` for each entry; no script | Pass | `tests/inventory.rs` (`the_inventory_page_needs_no_script_and_names_every_entry_a_keyboard_reaches`), `demo/tests/inventory.rs` (`the_inventory_page_works_without_script_and_names_every_entry`) |
+| Keyboard, script off: Tab reaches every entry and both template links; Enter opens an entry | Pass | `axe/inventory.spec.mjs` in the `screenshots` job (Chromium) |
+| axe (WCAG 2.2 AA), light, dark and more contrast | Pass | the `axe` job over `/inventory.html`; `axe/inventory.spec.mjs` over the demo's page |
+| The page does not scroll sideways at 320 and 1280 px, 100% and 200% text, every entry open | Pass | Measured by hand on 2026-12-31 in headless Chromium (`scrollWidth` equals the window's width); no automated test. A contract's `<pre>` scrolls inside its own box |
+| Screen reader (HEAR), HTML face | Blocked | Nobody has run one on this page |
+| The native face | Blocked | The page is HTML only |
+
 ## The page's navigation and its four forms (ledger #5313)
 
 A host that declares its pages (`ikigai_ui::navigation`) and turns it on for a page family

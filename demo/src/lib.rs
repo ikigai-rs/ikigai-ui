@@ -285,10 +285,12 @@ async fn inventory_fragment(inv: &Invocation<'_>) -> Result<Representation, Erro
         .collect();
     let mut body = format!(
         "<h1>What a layout may use</h1>\n<p>Everything a ui-config on this host may use, for you: \
-         the kinds, custom elements, lenses, views and actions your grants let you read, each with \
+         the kinds, the structural nodes, and the custom elements, lenses, views and actions your grants \
+         let you read, each with \
          what using it takes. What you may not use is not listed.</p>\n\
          <section aria-labelledby=\"template\">\n<h2 id=\"template\">A starting file</h2>\n\
-         <p>A ui-config generated from this list, which compiles as it stands.</p>\n\
+         <p>A ui-config generated from this list. It works as it stands; its comments say what to \
+         change.</p>\n\
          <ul>\n{}\n</ul>\n</section>\n",
         links.join("\n")
     )

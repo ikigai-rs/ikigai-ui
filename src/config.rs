@@ -2024,7 +2024,7 @@ impl Configs {
 }
 
 /// An error's words, without the variant's name.
-fn words_of(e: &Error) -> String {
+pub(crate) fn words_of(e: &Error) -> String {
     match e {
         Error::InvalidArgument { detail, .. } => detail.clone(),
         other => other.to_string(),
@@ -2150,7 +2150,7 @@ fn endpoint(id: &'static str, configs: Configs, kind: Kind) -> AsyncFnEndpoint {
         ),
         Kind::Inventory => Description::new(id)
             .title("The inventory")
-            .summary("What a ui-config here may use, under the caller's capability: the kinds, custom elements, lenses, views and actions, each with its contract. An HTML fragment (the default), or data with as=application/json; anything the caller may not use is absent.")
+            .summary("What a ui-config here may use, under the caller's capability: the kinds, the structural nodes, custom elements, lenses, views and actions, each with its contract. An HTML fragment (the default), or data with as=application/json; anything the caller may not use is absent.")
             .input(
                 ArgSpec::new("as")
                     .summary("the face: text/html (the default) or application/json")

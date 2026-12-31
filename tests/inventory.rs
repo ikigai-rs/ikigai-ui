@@ -167,7 +167,10 @@ fn two_callers_with_different_grants_get_different_inventories() {
     let kernel = host(&configs(), None);
     let r = names(&kernel, &reader());
     let s = names(&kernel, &sender());
-    for kind in ikigai_ui::model::KINDS {
+    for kind in ikigai_ui::model::KINDS
+        .iter()
+        .chain(&ikigai_ui::model::STRUCTURES)
+    {
         assert!(r.contains(&kind.name.to_string()), "{}", kind.name);
         assert!(s.contains(&kind.name.to_string()), "{}", kind.name);
     }
@@ -269,14 +272,15 @@ fn the_template_compiles_for_each_caller_and_names_nothing_their_inventory_lacks
         config::validate(&a).unwrap();
         let own = format!("{}template:", config::PREFIX);
         for name in used(&a) {
-            if name.starts_with(&own) || name == "reference" {
+            if name.starts_with(&own) {
                 continue;
             }
             assert!(listed.contains(&name), "{name} is not in the inventory");
         }
         // Every listed element, lens, view and action is used.
         for name in &listed {
-            if ikigai_ui::model::kind(name).is_none() {
+            if ikigai_ui::model::kind(name).is_none() && ikigai_ui::model::structure(name).is_none()
+            {
                 assert!(used(&a).contains(name), "{name} is not in the template");
             }
         }
@@ -512,10 +516,13 @@ fn an_edit_to_an_element_definition_ends_the_cached_inventory_and_template() {
 fn a_cut_on_a_view_ends_the_cached_inventory() {
     // The view's read is the inventory's dependency: until the view's thread is cut the cached
     // inventory holds; after the cut it is recomputed from the view's new answer.
+    // The caller holds every entry's grant: a caller who lacks one is never kept an inventory
+    // (`a_caller_who_lacks_a_grant_is_answered_afresh`).
     let kernel = host(&configs(), None);
+    let both = Capability::scoped([SECRET_READ, SEND]);
     let kind = |k: &Kernel| -> String {
         let v: serde_json::Value = serde_json::from_str(
-            &read(k, inventory::INVENTORY, &reader(), Some("application/json")).unwrap(),
+            &read(k, inventory::INVENTORY, &both, Some("application/json")).unwrap(),
         )
         .unwrap();
         v["entry"]
@@ -529,6 +536,7 @@ fn a_cut_on_a_view_ends_the_cached_inventory() {
             .to_string()
     };
     assert_eq!(kind(&kernel), "text");
+    assert!(is_cached(&kernel, &both), "the inventory itself is kept");
     SECRET_IS_STATUS.store(true, Ordering::SeqCst);
     assert_eq!(
         kind(&kernel),
@@ -536,9 +544,185 @@ fn a_cut_on_a_view_ends_the_cached_inventory() {
         "the cached inventory holds until a cut"
     );
     kernel.cut(SECRET);
+    assert!(!is_cached(&kernel, &both));
     let after = kind(&kernel);
     SECRET_IS_STATUS.store(false, Ordering::SeqCst);
     assert_eq!(after, "status");
+}
+
+fn is_cached(kernel: &Kernel, cap: &Capability) -> bool {
+    let r = Request::new(Verb::Source, Iri::parse(inventory::INVENTORY).unwrap())
+        .with_arg("as", ArgRef::Inline(b"application/json".to_vec()));
+    kernel.is_cached(&r, cap)
+}
+
+#[test]
+fn a_caller_who_lacks_a_grant_is_answered_afresh() {
+    // The kernel keeps no answer that swallowed a denial.
+    let kernel = host(&configs(), None);
+    names(&kernel, &reader());
+    assert!(!is_cached(&kernel, &reader()));
+}
+
+// --- what an author does with the template ------------------------------------------------------
+
+/// An element `iri` whose definition is `definition`, and one entry beside it.
+fn one_element(definition: serde_json::Value) -> Kernel {
+    let bytes = serde_json::to_vec(&definition).unwrap();
+    let configs = Configs::new(
+        &[shipped("plain", PLAIN)],
+        &[],
+        "home",
+        "plain-home",
+        Policy::new("plain", Switch::Shipped).unwrap(),
+    )
+    .unwrap()
+    .inventory(
+        Inventory::new()
+            .element("urn:test:ui:element:name:odd", "Odd")
+            .unwrap()
+            .element(CARD, "Card")
+            .unwrap(),
+    );
+    common::host_with(
+        None,
+        vec![
+            Arc::new(configs.space(DIR).unwrap()),
+            Arc::new(EndpointSpace::new().bind(
+                Exact::new("urn:test:ui:element:name:odd"),
+                FnEndpoint::new("odd", move |_: &Invocation<'_>| {
+                    Ok(
+                        Representation::new(ReprType::new("application/json"), bytes.clone())
+                            .cacheable(),
+                    )
+                }),
+            )),
+            Arc::new(ikigai_ui::screen::screens()),
+        ],
+    )
+}
+
+#[test]
+fn a_config_made_from_the_template_renders_before_any_placeholder_is_replaced() {
+    let mut inventory = declared();
+    for e in ikigai_ui::element::ELEMENTS {
+        if e.iri != CARD {
+            inventory = inventory.element(e.iri, "An element").unwrap();
+        }
+    }
+    let both = Capability::scoped([SECRET_READ, SEND]);
+    let kernel = host(&configs().inventory(inventory), None);
+    let mut pages = Vec::new();
+    for (as_, media_type) in [
+        ("text/plain", config::OUTLINE),
+        (ikigai_ui::sexpr::MEDIA_TYPE, config::SEXPR),
+    ] {
+        let text = read(&kernel, inventory::TEMPLATE_IRI, &both, Some(as_)).unwrap();
+        // What the first comment says to do.
+        let first = text.lines().next().unwrap();
+        assert!(
+            first.contains("change `template` to your config's own name everywhere"),
+            "{first}"
+        );
+        let mine: &'static str = Box::leak(text.replace("template", "mine").into_boxed_str());
+        let configs = Configs::new(
+            &[Artifact {
+                media_type,
+                ..shipped("mine", mine)
+            }],
+            &[],
+            "home",
+            "plain-home",
+            Policy::new("mine", Switch::Off).unwrap(),
+        )
+        .unwrap();
+        let page = read(
+            &host(&configs, None),
+            "urn:iki:ui:html:screen:home",
+            &both,
+            None,
+        )
+        .unwrap();
+        assert!(page.contains("a secret"), "{page}");
+        assert!(page.contains("<meter"), "{page}");
+        assert!(
+            !page.contains("<h1"),
+            "the page's own h1 stays the only one"
+        );
+        pages.push(page);
+    }
+    assert_eq!(pages[0], pages[1], "both written forms render the same");
+}
+
+#[test]
+fn an_element_no_config_line_can_write_is_absent_and_the_template_still_answers() {
+    let text = serde_json::json!({"kind": "text", "properties": {"content": "x"}});
+    let required = |name: &str| serde_json::json!({"name": name, "required": true});
+    let many: Vec<_> = (0..33).map(|i| required(&format!("a{i}"))).collect();
+    for arguments in [
+        serde_json::json!([required("class")]),
+        serde_json::json!([required("only")]),
+        serde_json::json!([required("grant")]),
+        serde_json::json!([required("2x")]),
+        serde_json::json!([required("replacement")]),
+        serde_json::json!([{"name": "a", "required": true, "default": "<script>"}]),
+        serde_json::Value::Array(many),
+    ] {
+        let kernel = one_element(serde_json::json!({"arguments": arguments, "expansion": text}));
+        let root = Capability::root();
+        let listed = names(&kernel, &root);
+        assert!(
+            !listed.contains(&"urn:test:ui:element:name:odd".to_string()),
+            "{arguments}"
+        );
+        assert!(listed.contains(&CARD.to_string()));
+        for as_ in ["text/plain", ikigai_ui::sexpr::MEDIA_TYPE] {
+            let t = read(&kernel, inventory::TEMPLATE_IRI, &root, Some(as_)).unwrap();
+            assert!(t.contains(CARD), "{t}");
+        }
+    }
+}
+
+#[test]
+fn an_arguments_type_is_what_the_expansion_needs() {
+    let kernel = one_element(serde_json::json!({
+        "arguments": [
+            {"name": "depth", "required": true},
+            {"name": "must", "required": true},
+            {"name": "phone", "required": true, "summary": "the phone number"},
+            {"name": "count", "required": true, "summary": "a number"},
+            {"name": "text", "required": true, "default": "a \"b\" \\ # ; (c)\n  replace screen=x"}
+        ],
+        "expansion": {"kind": "group", "properties": {"label": "{phone}"}, "children": [
+            {"kind": "heading", "properties": {"content": "{text}", "level": "{depth}"}},
+            {"kind": "field", "properties": {"label": "{phone}", "name": "n", "required": "{must}"}},
+            {"kind": "text", "properties": {"content": "{count} in all"}}
+        ]}
+    }));
+    let t = read(
+        &kernel,
+        inventory::TEMPLATE_IRI,
+        &Capability::root(),
+        Some("text/plain"),
+    )
+    .unwrap();
+    let line = t.lines().find(|l| l.contains("name:odd ")).unwrap();
+    assert!(
+        line.contains("depth=2 must=false phone=\"phone\" count=1 text=\"a \\\"b\\\" \\\\ # ; (c)   replace screen=x\""),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_label_or_a_name_no_config_can_hold_stops_the_host_at_start() {
+    for result in [
+        Inventory::new().view(SECRET, "How <script> works"),
+        Inventory::new().view("urn:test:javascript:x", "X"),
+        Inventory::new().view(SECRET, &"L".repeat(70_000)),
+    ] {
+        let e = result.unwrap_err().to_string();
+        assert!(e.contains("cannot be written in a config: "), "{e}");
+    }
 }
 
 // --- the page -----------------------------------------------------------------------------------

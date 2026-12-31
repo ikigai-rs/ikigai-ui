@@ -4,7 +4,7 @@
 //!
 //! | name | kind | what it is |
 //! |---|---|---|
-//! | `urn:iki:ui:inventory` | composition | the kinds, custom elements, lenses, generated views and actions the CALLER may use, each with its contract: an HTML fragment (the default, `as=text/html`) or data (`as=application/json`) |
+//! | `urn:iki:ui:inventory` | composition | the kinds, the structural nodes, custom elements, lenses, generated views and actions the CALLER may use, each with its contract: an HTML fragment (the default, `as=text/html`) or data (`as=application/json`) |
 //! | `urn:iki:ui:config:name:template` | composition | a config generated from the caller's inventory, answered as any config is ([`crate::config`]): JSON, or `as=` an outline, an s-expression (each with a comment line on every part), Turtle or JSON-LD; its screen and element too |
 //!
 //! ## Under the caller's capability
@@ -15,8 +15,10 @@
 //! capability: an element's definition, a lens's definition and its lensed view of its focus, a view's
 //! node, an action's form. Whatever that read refuses (a grant the caller lacks, a name that
 //! does not resolve, an answer that is not what the entry says it is) is ABSENT: never listed as
-//! denied, never named. The kinds are sealed and every caller may use them; they are always
-//! listed, with their properties and children.
+//! denied, never named. An element no config line can write (a required argument named `class`,
+//! say, which a config refuses) is absent too. The kinds and the structural nodes (`reference`,
+//! `region`) are sealed and every caller may use them; they are always listed, with their
+//! properties and children.
 //!
 //! ## The starting template
 //!
@@ -26,25 +28,34 @@
 //! one setting default, an element of its own, and an entry screen with one line per element,
 //! lens, view and action listed. It is read back by the config reader and checked as a shipped
 //! config is, so it compiles as it stands in both written forms; each written form carries a
-//! comment line above every part saying what it is for.
+//! comment line above every part saying what it is for. A required argument is written with a
+//! placeholder of the type the element's expansion needs, so a config made from
+//! the template renders before its author has replaced any of them.
 //!
 //! ## What each answer depends on
 //!
 //! | answer | depends on |
 //! |---|---|
-//! | the inventory | the caller's capability (the kernel's cache partitions by it), every entry's read above (an element's or a lens's definition, a lens's view, a view's node, an action's form), and the host's declaration, fixed at start |
+//! | the inventory | the caller's capability (a cached answer is kept per capability), every entry's read above (an element's or a lens's definition, a lens's view, a view's node, an action's form), and the host's declaration, fixed at start |
 //! | the template, each face | the caller's inventory, read through the kernel as data |
 //! | the template's screen and element | the template, and what the screen's lines read when it is compiled, under the viewer's capability |
 //!
 //! Each read is issued through the kernel, so it is the answer's dependency: a change to any of
 //! them (an edited definition, a cut) ends the cached inventory, and with it the template
 //! (`tests/inventory.rs`).
+//!
+//! The inventory is cached only for a caller every entry answers, each with an answer the kernel
+//! may keep. A read that was denied, or failed for any reason but a missing name, is never kept,
+//! and neither is an answer that swallowed one: for a caller who lacks one entry's grant, or on a
+//! host that declares a live view, the inventory and the template are computed on each read (each
+//! entry's own answer still comes from the cache where it can). So an entry that was absent
+//! because its source was down is listed again on the first read after it recovers.
 
 use ikigai_core::{ArgRef, Error, Invocation, Iri, ReprType, Representation, Request, Verb};
 use ikigai_fn::html::html_text;
 
 use crate::config::{self, Config};
-use crate::echo::echo;
+use crate::echo::{echo, escape};
 use crate::model::{self, Children, Node, Value};
 use crate::ConfigError;
 
@@ -64,7 +75,7 @@ pub const FACES: [&str; 2] = ["text/html", JSON];
 pub const MAX_ENTRIES: usize = 64;
 /// Why a host may not ship a config named `template`, or open in it.
 pub const RESERVED: &str = "`template` is a reserved ui-config name: \
-urn:iki:ui:config:name:template is the starting template each caller is generated from their \
+urn:iki:ui:config:name:template is a starting template generated for each caller from their \
 inventory, never a file, so a host may not ship a config by that name or open in it";
 
 /// Which part of the inventory an entry is in.
@@ -73,6 +84,8 @@ inventory, never a file, so a host may not ship a config by that name or open in
 pub enum Section {
     /// A core kind.
     Kind,
+    /// A structural node ([`model::STRUCTURES`]): `reference` or `region`.
+    Structure,
     /// A custom element ([`crate::element`]).
     Element,
     /// A lens over a resource ([`crate::lens`]).
@@ -85,8 +98,9 @@ pub enum Section {
 
 impl Section {
     /// Every section, in the order the inventory lists them.
-    pub const ALL: [Section; 5] = [
+    pub const ALL: [Section; 6] = [
         Section::Kind,
+        Section::Structure,
         Section::Element,
         Section::Lens,
         Section::View,
@@ -97,6 +111,7 @@ impl Section {
     pub fn word(self) -> &'static str {
         match self {
             Section::Kind => "kind",
+            Section::Structure => "structure",
             Section::Element => "element",
             Section::Lens => "lens",
             Section::View => "view",
@@ -108,6 +123,7 @@ impl Section {
     pub fn heading(self) -> &'static str {
         match self {
             Section::Kind => "Kinds",
+            Section::Structure => "Structural nodes",
             Section::Element => "Elements",
             Section::Lens => "Lenses",
             Section::View => "Views",
@@ -124,6 +140,18 @@ struct Declared {
     name: String,
     label: String,
     lens: Option<(String, String)>,
+}
+
+impl Declared {
+    /// The entry with no contract: what a config's line for it says before its arguments.
+    fn bare(&self) -> Listed {
+        Listed {
+            section: self.section,
+            name: self.name.clone(),
+            label: self.label.clone(),
+            contract: serde_json::Value::Null,
+        }
+    }
 }
 
 /// What a host declares a config here may use beside the kinds. Built once, at start; refused
@@ -177,6 +205,17 @@ impl Inventory {
             )));
         }
         self.entries.push(d);
+        // Written as the template writes them, so a label or a name no config line can hold
+        // stops the host at start and not each caller's template.
+        let written: Vec<Listed> = self.entries.iter().map(Declared::bare).collect();
+        if let Err(e) = writable(&written) {
+            let name = self.entries.last().map_or("", |d| d.name.as_str());
+            return Err(refuse_entry(format!(
+                "`{}` cannot be written in a config: {}",
+                echo(name),
+                escape(&config::words_of(&e))
+            )));
+        }
         Ok(self)
     }
 
@@ -272,7 +311,7 @@ fn type_word(t: model::Type) -> String {
     format!("{t:?}").to_lowercase()
 }
 
-fn kind_entry(k: &model::Kind) -> Listed {
+fn kind_entry(section: Section, prefix: &str, k: &model::Kind) -> Listed {
     let props = |list: &[(&str, model::Type)]| -> Vec<serde_json::Value> {
         list.iter()
             .map(|(n, t)| serde_json::json!({"name": n, "type": type_word(*t)}))
@@ -284,11 +323,11 @@ fn kind_entry(k: &model::Kind) -> Listed {
         Children::Only(only) => only.to_string(),
     };
     Listed {
-        section: Section::Kind,
+        section,
         name: k.name.into(),
         label: k.name.into(),
         contract: serde_json::json!({
-            "shape": format!("{}{}", model::KIND_PREFIX, k.name),
+            "shape": format!("{prefix}{}", k.name),
             "fallback": k.fallback,
             "required": props(k.required),
             "optional": props(k.optional),
@@ -314,11 +353,53 @@ fn fields(node: &Node, out: &mut Vec<String>) {
     }
 }
 
+/// What argument `name` of `def` is written as: the type of the kind's property the expansion
+/// gives it whole (a heading's `level`), else `number` when its summary asks for one, else
+/// `text`. A definition states no types; this is what its expansion needs.
+fn argument_type(def: &crate::element::Definition, arg: &crate::element::Argument) -> String {
+    let whole = format!("{{{}}}", arg.name);
+    let mut found: Option<model::Type> = None;
+    let mut open = vec![&def.expansion];
+    while let Some(v) = open.pop() {
+        match v {
+            serde_json::Value::Array(items) => open.extend(items),
+            serde_json::Value::Object(map) => {
+                let kind = map
+                    .get("kind")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|k| model::kind(k).or_else(|| model::structure(k)));
+                let properties = map.get("properties").and_then(serde_json::Value::as_object);
+                if let (Some(kind), Some(properties)) = (kind, properties) {
+                    for (p, value) in properties {
+                        if value.as_str() == Some(whole.as_str()) {
+                            // Text takes no placeholder of its own, so another type wins.
+                            match kind.property(p) {
+                                Some(t) if t != model::Type::Text => found = Some(t),
+                                t => found = found.or(t),
+                            }
+                        }
+                    }
+                }
+                open.extend(map.values());
+            }
+            _ => {}
+        }
+    }
+    if let Some(t) = found {
+        return type_word(t);
+    }
+    let summary = arg.summary.as_deref().unwrap_or_default();
+    if summary.contains("number") || summary.contains("numeric") {
+        return "number".into();
+    }
+    "text".into()
+}
+
 /// One declared entry, read under the caller's capability: `None` when that read is refused or
 /// is not what the entry says it is.
 async fn probe(inv: &Invocation<'_>, d: &Declared) -> Option<Listed> {
     let contract = match d.section {
-        Section::Kind => return None,
+        Section::Kind | Section::Structure => return None,
         Section::Element => {
             let rep = read(inv, &d.name).await?;
             let def = crate::element::Definition::parse(&rep.bytes, &d.name).ok()?;
@@ -328,6 +409,7 @@ async fn probe(inv: &Invocation<'_>, d: &Declared) -> Option<Listed> {
                 .map(|a| {
                     serde_json::json!({
                         "name": a.name,
+                        "type": argument_type(&def, a),
                         "summary": a.summary,
                         "required": a.required,
                         "default": a.default,
@@ -366,12 +448,12 @@ async fn probe(inv: &Invocation<'_>, d: &Declared) -> Option<Listed> {
             serde_json::json!({"reads": d.name, "verb": verb, "fields": names})
         }
     };
-    Some(Listed {
-        section: d.section,
-        name: d.name.clone(),
-        label: d.label.clone(),
+    let listed = Listed {
         contract,
-    })
+        ..d.bare()
+    };
+    writable(std::slice::from_ref(&listed)).ok()?;
+    Some(listed)
 }
 
 fn find_form(node: &Node) -> Option<&Node> {
@@ -381,10 +463,16 @@ fn find_form(node: &Node) -> Option<&Node> {
     node.children.iter().find_map(find_form)
 }
 
-/// What the caller of `inv` may use here: every kind, then each declared entry whose read
+/// What the caller of `inv` may use here: every kind and structural node, then each declared entry whose read
 /// under that caller's capability answers what it says, in the order declared.
 pub async fn listed(inv: &Invocation<'_>, inventory: &Inventory) -> Vec<Listed> {
-    let mut out: Vec<Listed> = model::KINDS.iter().map(kind_entry).collect();
+    let kinds = model::KINDS
+        .iter()
+        .map(|k| kind_entry(Section::Kind, model::KIND_PREFIX, k));
+    let structures = model::STRUCTURES
+        .iter()
+        .map(|k| kind_entry(Section::Structure, model::STRUCTURE_PREFIX, k));
+    let mut out: Vec<Listed> = kinds.chain(structures).collect();
     for d in &inventory.entries {
         if let Some(l) = probe(inv, d).await {
             out.push(l);
@@ -483,6 +571,7 @@ pub(crate) async fn read_listed(inv: &Invocation<'_>) -> Result<Vec<Listed>, Err
     for e in v["entry"].as_array().into_iter().flatten() {
         let section = match e["section"].as_str() {
             Some("kind") => Section::Kind,
+            Some("structure") => Section::Structure,
             Some("element") => Section::Element,
             Some("lens") => Section::Lens,
             Some("view") => Section::View,
@@ -517,17 +606,33 @@ fn quoted(text: &str) -> String {
     out
 }
 
-/// What a required argument with no default is written as in the template: a number where its
-/// summary asks for one, else its own name, for the author to replace.
+/// What a required argument is written as in the template, for the author to replace: its
+/// default, else a value of its type ([`argument_type`]), else its own name. A number or a flag
+/// is written bare, because an outline reads a quoted value as text and a heading's `level`
+/// takes a number.
 fn placeholder(arg: &serde_json::Value) -> String {
+    let name = arg["name"].as_str().unwrap_or("value");
+    let word = arg["type"].as_str().unwrap_or("text");
+    let bare = matches!(word, "level" | "number" | "flag");
     if let Some(d) = arg["default"].as_str() {
-        return d.to_string();
+        let typed = d.parse::<i64>().is_ok() || d == "true" || d == "false";
+        return if bare && typed {
+            d.to_string()
+        } else {
+            quoted(d)
+        };
     }
-    let summary = arg["summary"].as_str().unwrap_or_default();
-    if summary.contains("number") {
-        return "1".into();
+    match word {
+        // Under the page's one `h1`.
+        "level" => "2".into(),
+        "number" => "1".into(),
+        "flag" => "false".into(),
+        "iri" => quoted(&format!("urn:example:{name}")),
+        "method" => quoted("get"),
+        "verb" => quoted("sink"),
+        "scope" => quoted("column"),
+        _ => quoted(name),
     }
-    arg["name"].as_str().unwrap_or("value").to_string()
 }
 
 /// The comment each part of the template carries, keyed by what its line begins with in the
@@ -537,8 +642,9 @@ const NOTES: [(&str, &str, &str); 4] = [
         "config name=",
         "(config :name",
         "The starting template: a ui-config generated from what this host's inventory \
-         (urn:iki:ui:inventory) lists for you. Rename it, keep what you need, and ship it as \
-         config/{name}.outline or .sexpr.",
+         (urn:iki:ui:inventory) lists for you. To use it, change `template` to your config's own name \
+         everywhere in this file (`template` is reserved), keep the lines you need, and have the \
+         host ship it as config/{name}.outline or config/{name}.sexpr.",
     ),
     (
         "setting name=",
@@ -554,7 +660,8 @@ const NOTES: [(&str, &str, &str); 4] = [
         "screen name=home",
         "(screen :name \"home\"",
         "The entry screen, shown in place of the host's home: one line for each element, lens, \
-         view and action the inventory lists for you, each under the viewer's capability.",
+         view and action the inventory lists for you, each under the viewer's capability. An \
+         element's value that repeats its own name, or is a bare number, is a placeholder: replace it.",
     ),
 ];
 
@@ -592,7 +699,7 @@ fn outline(listed: &[Listed]) -> String {
                 for a in l.contract["arguments"].as_array().into_iter().flatten() {
                     if a["required"].as_bool() == Some(true) {
                         if let Some(n) = a["name"].as_str() {
-                            out.push_str(&format!(" {n}={}", quoted(&placeholder(a))));
+                            out.push_str(&format!(" {n}={}", placeholder(a)));
                         }
                     }
                 }
@@ -619,6 +726,19 @@ pub fn template(listed: &[Listed]) -> Result<Config, Error> {
     let c = config::parse_outline(TEMPLATE, text.as_bytes())?;
     config::validate(&c)?;
     Ok(c)
+}
+
+/// Refused, in words, when a config cannot hold a line for each of `listed` in both written forms.
+fn writable(listed: &[Listed]) -> Result<(), Error> {
+    let c = template(listed)?;
+    let back = config::parse_sexpr(TEMPLATE, c.sexpr()?.as_bytes())?;
+    if back.positionless() != c.positionless() {
+        return Err(Error::InvalidArgument {
+            name: "config".into(),
+            detail: "its two written forms differ".into(),
+        });
+    }
+    Ok(())
 }
 
 /// `text`, a written form of the template, with a comment line (`mark`) above every part,
