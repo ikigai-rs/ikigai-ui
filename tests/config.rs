@@ -1575,3 +1575,62 @@ fn an_edit_to_a_config_file_ends_every_cached_face() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// What a writer answers, its reader reads: a config the other form would write past the reader's
+/// bounds (nested lists, bytes, lines) is refused in words, never answered unreadable.
+#[test]
+fn a_form_the_reader_would_refuse_is_refused_by_the_writer() {
+    let deep = |n: usize| {
+        let mut t = String::from("config name=p label=L\n  screen name=home\n");
+        for i in 0..n {
+            t.push_str(&format!("{}group\n", " ".repeat(4 + 2 * i)));
+        }
+        config::parse("p", t.as_bytes(), config::OUTLINE).unwrap()
+    };
+    round_trips(&deep(30));
+    for n in [31, 32] {
+        let c = deep(n);
+        config::parse("p", c.outline().unwrap().as_bytes(), config::OUTLINE).unwrap();
+        let e = c.sexpr().unwrap_err().to_string();
+        assert!(
+            e.contains("could not be read back") && e.contains("32 lists"),
+            "{e}"
+        );
+    }
+    let many = format!(
+        "(config :name \"p\" :label \"L\" (screen :name \"home\" (group {})))",
+        "(text)".repeat(5000)
+    );
+    let c = config::parse("p", many.as_bytes(), config::SEXPR).unwrap();
+    let e = c.outline().unwrap_err().to_string();
+    assert!(
+        e.contains("could not be read back") && e.contains("4096 lines"),
+        "{e}"
+    );
+}
+
+/// The graph uses the terms the crate publishes as it publishes them: `ui:order` for a place
+/// among siblings, an integer `level`, a boolean `required`, and an element's `4` and `"4"` apart.
+#[test]
+fn the_graph_types_its_values_as_the_model_does_and_orders_with_the_published_term() {
+    let text = "config name=p label=L\n  screen name=home\n    group\n      heading content=\"4\" level=2\n      field name=n label=N required=true\n      urn:acme:ui:element:name:rating value=4 shown=\"4\"\n";
+    let c = config::parse("p", text.as_bytes(), config::OUTLINE).unwrap();
+    let t = c.turtle();
+    let p = "urn:iki:ui:property:name:";
+    for want in [
+        format!("<{p}content> \"4\""),
+        format!("<{p}level> 2"),
+        format!("<{p}required> true"),
+        format!("<{p}value> 4"),
+        format!("<{p}shown> \"4\""),
+        format!("<{}> 2", ikigai_ui::lens::ORDER),
+    ] {
+        assert!(t.contains(&want), "{want}\n{t}");
+    }
+    assert!(!t.contains("name:position>"), "{t}");
+    let ld = c.json_ld().to_string();
+    assert!(
+        ld.contains(&format!("\"{p}level\":[{{\"@value\":2}}]")),
+        "{ld}"
+    );
+}

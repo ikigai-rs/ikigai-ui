@@ -4,9 +4,11 @@
 //! [`Config::json_ld`]), and so is the starting template a later item builds on.
 //!
 //! Reading what is written gives the config back: `parse(write(c))` equals `c` by
-//! [`Config::positionless`] (`tests/config_write.rs`). What a written form cannot spell is
+//! [`Config::positionless`] (`tests/config.rs`). What a written form cannot spell is
 //! refused (`InvalidArgument`), never written lossily: an outline has no `:replacement`, and an
-//! s-expression has no bare word that begins with `:` or is `#t` or `#f`.
+//! s-expression has no bare word that begins with `:` or is `#t` or `#f`. Text past a reader's own
+//! bound (its bytes, an outline's lines, an s-expression's nested lists, which count the `config`
+//! and `screen` lists around a body) is refused too: it could not be read back.
 //!
 //! ## The graph
 //!
@@ -25,12 +27,17 @@
 //! A line's kind is its `rdf:type` (`urn:iki:ui:kind:name:{k}`, `urn:iki:ui:structure:name:{k}`,
 //! or an element's IRI); a reference line names what it reads with `ui:reference`. Every other
 //! word is a property, `urn:iki:ui:property:name:{word}`, the vocabulary the model's JSON-LD
-//! context (`urn:iki:ui:context`) maps every word to. Order is `ui:position`, from 0.
+//! context (`urn:iki:ui:context`) maps every word to. Order is `ui:order` ([`crate::lens::ORDER`]),
+//! from 0. A kind's property has the type the model gives it (a heading's `level` an integer, a
+//! `required` a boolean), and an element's argument the type it reads as; an override on a
+//! reference is its written text, since what it types is the referenced node's.
 
 use ikigai_core::Error;
 use ikigai_sexpr::Sexpr;
 
 use super::{Config, Part, PREFIX};
+use crate::lens::ORDER;
+use crate::model::Value;
 use crate::screen::{Head, Line, Raw};
 
 /// What the outline and s-expression writers refuse with.
@@ -38,6 +45,23 @@ fn refuse(config: &str, detail: impl std::fmt::Display) -> Error {
     Error::InvalidArgument {
         name: "config".into(),
         detail: format!("{PREFIX}{config}: {detail}"),
+    }
+}
+
+/// `text`, or a refusal when `bound`, the reader's own, would not read it back.
+fn readable(
+    config: &str,
+    form: &str,
+    text: String,
+    bound: for<'a> fn(&str, &'a [u8]) -> Result<&'a str, Error>,
+) -> Result<String, Error> {
+    match bound(&format!("{PREFIX}{config}"), text.as_bytes()) {
+        Ok(_) => Ok(text),
+        Err(Error::InvalidArgument { detail, .. }) => Err(refuse(
+            config,
+            format!("written as {form} it could not be read back: {detail}"),
+        )),
+        Err(other) => Err(other),
     }
 }
 
@@ -193,6 +217,7 @@ enum Object {
     Iri(String),
     Text(String),
     Int(i64),
+    Flag(bool),
 }
 
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
@@ -214,9 +239,28 @@ impl Graph {
         self.triples
             .push((s.to_string(), p.to_string(), Object::Text(o.into())));
     }
-    fn int(&mut self, s: &str, p: &str, o: usize) {
+    fn order(&mut self, s: &str, o: usize) {
         self.triples
-            .push((s.to_string(), p.to_string(), Object::Int(o as i64)));
+            .push((s.to_string(), ORDER.to_string(), Object::Int(o as i64)));
+    }
+
+    /// A line's property, typed as the compiled model types it.
+    fn value(&mut self, s: &str, head: &Head, key: &str, raw: &Raw) {
+        let typed = match head {
+            Head::Kind(k) => crate::model::kind(k)
+                .or_else(|| crate::model::structure(k))
+                .and_then(|k| k.property(key))
+                .and_then(|t| crate::screen::coerce(Some(t), raw).ok()),
+            Head::Element(_) => crate::screen::coerce(None, raw).ok(),
+            Head::Reference(_) => None,
+        };
+        let object = match typed {
+            Some(Value::Number(n)) => Object::Int(n),
+            Some(Value::Bool(b)) => Object::Flag(b),
+            Some(Value::Text(t)) => Object::Text(t),
+            None => Object::Text(raw.text.clone()),
+        };
+        self.triples.push((s.to_string(), property(key), object));
     }
 
     /// A line under `id`, its children under `id.{i}`, its replacement under `id:replacement`.
@@ -237,7 +281,7 @@ impl Graph {
             }
         }
         for (k, v) in &line.properties {
-            self.text(id, &property(k), v.text.clone());
+            self.value(id, &line.head, k, v);
         }
         if let Some(r) = &line.replacement {
             let rid = format!("{id}:replacement");
@@ -247,7 +291,7 @@ impl Graph {
         for (i, child) in line.children.iter().enumerate() {
             let cid = format!("{id}.{i}");
             self.iri(id, &property("child"), cid.clone());
-            self.int(&cid, &property("position"), i);
+            self.order(&cid, i);
             self.line(&cid, child);
         }
     }
@@ -281,6 +325,7 @@ impl Graph {
                 Object::Iri(i) => out.push_str(&format!("<{i}>")),
                 Object::Text(t) => out.push_str(&turtle_string(t)),
                 Object::Int(n) => out.push_str(&n.to_string()),
+                Object::Flag(b) => out.push_str(&b.to_string()),
             }
         }
         if last.is_some() {
@@ -309,6 +354,7 @@ impl Graph {
                 Object::Iri(i) => (p.clone(), serde_json::json!({ "@id": i })),
                 Object::Text(t) => (p.clone(), serde_json::json!({ "@value": t })),
                 Object::Int(n) => (p.clone(), serde_json::json!({ "@value": n })),
+                Object::Flag(b) => (p.clone(), serde_json::json!({ "@value": b })),
             };
             match node
                 .entry(key)
@@ -386,7 +432,7 @@ impl Config {
         for p in &self.screens {
             outline_part(&self.name, "screen", p, &mut out)?;
         }
-        Ok(out)
+        readable(&self.name, "an outline", out, crate::screen::bound)
     }
 
     /// Its s-expression datum, which [`super::parse_sexpr`] reads back to it.
@@ -444,7 +490,7 @@ impl Config {
         let mut out = String::new();
         layout(&Sexpr::List(items), 0, &mut out);
         out.push('\n');
-        Ok(out)
+        readable(&self.name, "an s-expression", out, crate::sexpr::bound)
     }
 
     fn graph(&self) -> Graph {
@@ -466,7 +512,7 @@ impl Config {
                 format!("{}{}", crate::setting::PREFIX, d.name),
             );
             g.text(&id, &property("value"), d.value.clone());
-            g.int(&id, &property("position"), i);
+            g.order(&id, i);
         }
         for r in &self.replaces {
             g.iri(
@@ -486,12 +532,12 @@ impl Config {
                 if let Some(l) = &group.label {
                     g.text(&gid, &property("label"), l.clone());
                 }
-                g.int(&gid, &property("position"), i);
+                g.order(&gid, i);
                 for (j, e) in group.entries.iter().enumerate() {
                     let eid = format!("{gid}:entry:name:{}", e.name);
                     g.iri(&gid, &property("entry"), eid.clone());
                     g.text(&eid, &property("name"), e.name.clone());
-                    g.int(&eid, &property("position"), j);
+                    g.order(&eid, j);
                 }
             }
         }
@@ -500,7 +546,7 @@ impl Config {
                 let pid = format!("{me}:{word}:name:{}", p.name);
                 g.iri(&me, &property(word), pid.clone());
                 g.text(&pid, &property("name"), p.name.clone());
-                g.int(&pid, &property("position"), i);
+                g.order(&pid, i);
                 if let Some((_, table)) = &p.body.prefixes {
                     g.iri(&pid, &property("prefixes"), table.clone());
                 }

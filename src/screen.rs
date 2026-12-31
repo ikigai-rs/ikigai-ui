@@ -578,7 +578,7 @@ fn size(node: &Node) -> usize {
 }
 
 /// A value for a property of type `t` (`None`: an element's argument, typed by how it reads).
-fn coerce(t: Option<Type>, raw: &Raw) -> Result<Value, String> {
+pub(crate) fn coerce(t: Option<Type>, raw: &Raw) -> Result<Value, String> {
     match t {
         Some(Type::Level) => raw
             .text

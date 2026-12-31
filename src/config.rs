@@ -2013,13 +2013,7 @@ fn noted(node: Node) -> Node {
 /// `:source` (the compiled-in artifact, or `config/{c}.outline` under the host's UI directory),
 /// so an edit to that file ends every cached face.
 fn face(inv: &Invocation<'_>, c: &Config) -> Result<Representation, Error> {
-    let asked = crate::args::optional_str(inv, "as")?.map(|t| {
-        t.split_once(';')
-            .map_or(t, |(base, _)| base)
-            .trim()
-            .to_string()
-    });
-    let (media_type, bytes) = match asked.as_deref() {
+    let (media_type, bytes) = match crate::requested_face(inv)? {
         None | Some(JSON) => (
             JSON,
             serde_json::to_vec(&c.json()).map_err(|e| Error::Endpoint(e.to_string()))?,
