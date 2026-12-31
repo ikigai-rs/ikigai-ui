@@ -381,11 +381,16 @@ pub(crate) fn empty_endpoint() -> FnEndpoint {
 async fn screen(inv: &Invocation<'_>) -> Result<Node, Error> {
     let name = crate::lens::unescape_screen(inv.bindings.get("screen").unwrap_or_default());
     refuse_reserved("screen", &name)?;
-    let iri = Iri::parse(format!("urn:iki:ui:screen:name:{name}")).map_err(|e| {
-        Error::InvalidArgument {
-            name: "screen".into(),
-            detail: e.to_string(),
-        }
+    // A ui-config's preview (ledger #5534) is the screen `config:name:{c}:preview:grant:{set}`:
+    // its own name, `urn:iki:ui:config:name:{c}:preview:grant:{set}`, already composed under its
+    // grant set, so the composition below finds nothing left to read under the caller's.
+    let iri = match crate::config::preview_screen(&name) {
+        Some(preview) => Iri::parse(preview),
+        None => Iri::parse(format!("urn:iki:ui:screen:name:{name}")),
+    }
+    .map_err(|e| Error::InvalidArgument {
+        name: "screen".into(),
+        detail: e.to_string(),
     })?;
     let rep = inv.issue(Request::new(Verb::Source, iri)).await?;
     let node = model::parse(&rep.bytes)?;

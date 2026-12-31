@@ -40,6 +40,8 @@ pub const FILE: &str = include_str!("../people.json");
 pub const COOKIE: &str = "uidemo-person";
 /// How long a choice lasts, in seconds: one hour.
 pub const MAX_AGE: u64 = 3600;
+/// A grant to write a person's own workspace starts so: never part of a preview's grant set.
+pub const OWN_WORKSPACE: &str = "urn:cap:ui:workspace:write:person:";
 /// The step's address at the door.
 pub const STEP_PATH: &str = "/person";
 /// The step's name in the kernel.
@@ -148,6 +150,27 @@ impl People {
     /// Every person, in the file's order.
     pub fn all(&self) -> &[Person] {
         &self.0
+    }
+
+    /// Each person's grants as a grant set a ui-config may be previewed under (ledger #5534,
+    /// [`ikigai_ui::config::GrantSet`]), named and labeled as the person, in this file's order.
+    /// A person's own workspace grant ([`OWN_WORKSPACE`]) is left out: it is a write a preview
+    /// never makes, and keeping it would refuse everyone else a preview as that person, since
+    /// no one else holds it.
+    pub fn grant_sets(&self) -> Vec<ikigai_ui::config::GrantSet> {
+        self.0
+            .iter()
+            .map(|p| {
+                let grants: Vec<&str> = p
+                    .grant
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|g| !g.starts_with(OWN_WORKSPACE))
+                    .collect();
+                ikigai_ui::config::GrantSet::new(&p.name, &p.label, &grants)
+                    .expect("a person's grants are a grant set")
+            })
+            .collect()
     }
 
     /// The person named `name`.

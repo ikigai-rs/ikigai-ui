@@ -1007,7 +1007,13 @@ fn source_request(inv: &Invocation<'_>) -> Result<Request, Error> {
 /// #3367), every one compiling through the same step ([`compile`]).
 #[inline(never)]
 fn compile_request(inv: &Invocation<'_>, source: Representation, open: Option<&str>) -> Request {
-    let screen = inv.request.target.as_str();
+    compile_named(inv.request.target.as_str(), source, open)
+}
+
+/// The request that compiles `source` as the screen named `screen` ([`compile_request`]): a
+/// ui-config's preview (ledger #5534) compiles a host's own screen this way, under its grant
+/// set, where the screen's own name answers the active config's.
+pub(crate) fn compile_named(screen: &str, source: Representation, open: Option<&str>) -> Request {
     let compiler = match source.repr_type.media_type.as_str() {
         crate::sexpr::MEDIA_TYPE => crate::sexpr::COMPILER,
         crate::sexpr::LISP => crate::sexpr::PROGRAM,

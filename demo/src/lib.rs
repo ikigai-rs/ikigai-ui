@@ -21,6 +21,7 @@
 //! | `urn:iki:uidemo:page:workspace:{iri}` | composition | a workspace in the shell ([`ikigai_ui::Pages::workspaces`]); the door's `/workspace/{iri}` ([`WORKSPACE_PATH`]) |
 //!
 //! | `urn:iki:uidemo:person` | service | with `--person-step` only (ledger #5205): the "choose a demo person" step, a demonstration and NOT authentication ([`people`]); the door's `/person` |
+//! | `urn:iki:uidemo:page:preview:{c}:{set}` | composition | with `--person-step` (ledger #5534): config `c` previewed as the demo person `set` ([`ikigai_ui::config::GrantSet`], [`people::People::grant_sets`]), in the shell; the door's `/preview/config/{c}/grant/{set}`, linked from the preferences page |
 //! | `urn:iki:uidemo:my:workspace` | composition | with `--person-step`: the viewer's own `contacts` workspace in the shell ([`MY_WORKSPACE`]); the door's `/my/workspace` |
 //!
 //! With the step off the demo has one fixed person ([`PERSON`]) and no sign-in. With it on,
@@ -336,8 +337,18 @@ impl Host {
     }
 
     /// This host with the "choose a demo person" step on, over the shipped people.
+    ///
+    /// Each person is also a grant set (ledger #5534, [`people::People::grant_sets`]): a viewer
+    /// holding a person's grants previews each config as that person would see it, at
+    /// [`preview_href`], linked from the preferences page beside each config's written forms.
     pub fn with_people(mut self) -> Self {
-        self.people = Some(people::People::shipped());
+        let people = people::People::shipped();
+        self.configs = self
+            .configs
+            .grants(people.grant_sets())
+            .expect("the demo people are distinct grant sets");
+        self.preferences = ikigai_ui::preference::Preferences::new().offering(self.configs.clone());
+        self.people = Some(people);
         self
     }
 }
@@ -1152,6 +1163,41 @@ fn page_href(name: &str) -> String {
     format!("/page/{name}")
 }
 
+/// A preview page's name starts so: `preview:{c}:{set}` is config `c` previewed under the grant
+/// set `set` (ledger #5534), in the shell.
+pub const PREVIEW_PAGE: &str = "preview:";
+
+/// Where the door serves the preview of config `c` as the demo person `set`: the page
+/// `preview:{c}:{set}` (a door's route variable carries no `:`, so not `/page/…`).
+pub fn preview_href(c: &str, set: &str) -> String {
+    format!("/preview/config/{c}/grant/{set}")
+}
+
+/// A preview page's config and set, each `[a-z0-9-]`, when `name` is one.
+fn preview_parts(name: &str) -> Option<(&str, &str)> {
+    let (c, set) = name.strip_prefix(PREVIEW_PAGE)?.split_once(':')?;
+    let ok = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    };
+    (ok(c) && ok(set)).then_some((c, set))
+}
+
+/// A preview page's body: ikigai-ui's html face of the preview, read under the viewer's
+/// capability (refused unless it holds every grant of the set). Its first line, a level-1
+/// heading, says it is a preview and as whom; the page adds no heading of its own before it.
+async fn preview_fragment(
+    inv: &Invocation<'_>,
+    c: &str,
+    set: &str,
+) -> Result<Representation, Error> {
+    let screen = ikigai_ui::config::preview_name(c, set).replace(':', "%3a");
+    let iri = Iri::parse(format!("urn:iki:ui:html:screen:{screen}")).expect("an IRI");
+    let inner = inv.issue(Request::new(Verb::Source, iri)).await?;
+    Ok(html(inner.bytes))
+}
+
 /// The gallery's links. `viewer` ([`viewer`]) opens their own workspace and debugger: with the
 /// step off, and for nobody chosen, that is the demo person's, as before (ledger #5205).
 fn gallery_links(viewer: &str) -> String {
@@ -1228,7 +1274,13 @@ pub fn written_form_href(name: &str, query_as: &str) -> String {
 /// The preferences page's list of every ui-config this caller may choose here, each linking
 /// to each of its written forms (ledger #5217). Read from the listing, under the caller's
 /// capability, so it names only the configs this host offers and that load.
-async fn written_forms(inv: &Invocation<'_>) -> Result<String, Error> {
+///
+/// With the person step (ledger #5534), each config also links its preview as each demo person
+/// (`previews`: each person's name and label), at [`preview_href`].
+async fn written_forms(
+    inv: &Invocation<'_>,
+    previews: &[(String, String)],
+) -> Result<String, Error> {
     let listing = Iri::parse(ikigai_ui::config::LISTING).expect("an IRI");
     let Ok(listed) = inv.issue(Request::new(Verb::Source, listing)).await else {
         return Ok(String::new());
@@ -1254,6 +1306,23 @@ async fn written_forms(inv: &Invocation<'_>) -> Result<String, Error> {
             })
             .collect();
         out.push_str(&format!("<li>{}</li>\n", links.join(", ")));
+        if !previews.is_empty() {
+            let people: Vec<String> = previews
+                .iter()
+                .map(|(set, person)| {
+                    format!(
+                        "<a href=\"{}\">{}</a>",
+                        html_text(&preview_href(name, set)),
+                        html_text(person)
+                    )
+                })
+                .collect();
+            out.push_str(&format!(
+                "<li>Preview {} as {}</li>\n",
+                html_text(label),
+                people.join(", ")
+            ));
+        }
     }
     out.push_str(&format!(
         "</ul>\n<p><a href=\"{}\">What a layout may use, and a starting file</a></p>\n</section>\n",
@@ -1468,6 +1537,16 @@ pub fn person_bar(chosen: Option<&people::Person>) -> String {
 /// with switching off it is as before, byte for byte.
 fn site_space(header: bool, switching: bool, people: Option<people::People>) -> EndpointSpace {
     let hand_written = header;
+    // Each demo person a config may be previewed as (ledger #5534): with the person step only.
+    let previews: Vec<(String, String)> = people
+        .as_ref()
+        .map(|p| {
+            p.all()
+                .iter()
+                .map(|x| (x.name.clone(), x.label.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
     let header = PAGES
         .iter()
         .map(|(name, title)| (page_href(name), *title, *name == "gallery"))
@@ -1553,6 +1632,11 @@ fn site_space(header: bool, switching: bool, people: Option<people::People>) -> 
         .bind(
             UriTemplate::parse(format!("{BASE}title:{{name}}")).expect("a template"),
             FnEndpoint::new("uidemo-title", |inv: &Invocation<'_>| {
+                let name = inv.bindings.get("name").unwrap_or_default();
+                if let Some((c, set)) = preview_parts(name) {
+                    let title = format!("Preview: {c} as {set}");
+                    return Ok(html(html_text(&title).into_bytes()).cacheable());
+                }
                 Ok(html(page_name(inv)?.1.as_bytes().to_vec()).cacheable())
             })
             .with_description(by_name("uidemo-title", "A demo page's title, as text.")),
@@ -1562,7 +1646,12 @@ fn site_space(header: bool, switching: bool, people: Option<people::People>) -> 
             AsyncFnEndpoint::new(
                 "uidemo-fragment",
                 move |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+                    let previews = previews.clone();
                     Box::pin(async move {
+                        let asked = inv.bindings.get("name").unwrap_or_default();
+                        if let Some((c, set)) = preview_parts(asked) {
+                            return preview_fragment(inv, c, set).await;
+                        }
                         let (name, _) = page_name(inv)?;
                         if name == LENSES_PAGE {
                             return lenses_fragment(inv).await;
@@ -1591,7 +1680,8 @@ fn site_space(header: bool, switching: bool, people: Option<people::People>) -> 
                         let mut bytes = body.into_bytes();
                         bytes.extend_from_slice(support_body(name, &inner.bytes));
                         if switching && name == PREFERENCES_PAGE.0 {
-                            bytes.extend_from_slice(written_forms(inv).await?.as_bytes());
+                            bytes
+                                .extend_from_slice(written_forms(inv, &previews).await?.as_bytes());
                         }
                         Ok(html(bytes))
                     })
@@ -1955,6 +2045,11 @@ fn door_with_root(root: &str, first: Vec<Route>) -> EdgeConfig {
                     route(NAV_SCRIPT_PATH, &format!("{BASE}nav.js")),
                     route(GOTO_PATH, &format!("{BASE}goto")),
                     route("/page/{name}", &format!("{BASE}page:{{name}}")),
+                    // A ui-config's preview as a demo person (ledger #5534).
+                    route(
+                        "/preview/config/{c}/grant/{set}",
+                        &format!("{BASE}page:{PREVIEW_PAGE}{{c}}:{{set}}"),
+                    ),
                     // A lensed view as a page in the shell (ledger #3538), the IRI one segment.
                     route(
                         "/lens/name/{lens}/resource/{+iri}",

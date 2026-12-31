@@ -841,6 +841,22 @@ pub async fn compose(
     Ok(node)
 }
 
+/// [`compose`] with every read through `reach` ([`crate::region::Reach::attenuated`]): a
+/// preview's composition under a grant set (ledger #5534), which a region inside narrows
+/// further.
+pub(crate) async fn compose_within(
+    inv: &Invocation<'_>,
+    node: &Node,
+    descriptor: &Descriptor,
+    reach: &crate::region::Reach,
+) -> Result<Node, Error> {
+    let mut budget = crate::reference::Budget::default();
+    let node = compose_in(inv, inv, reach, node, descriptor, &mut budget, 0).await?;
+    let node = write_only(&node, false)?;
+    model::validate(&node)?;
+    Ok(node)
+}
+
 type Composed<'a> =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<Node, Error>> + Send + 'a>>;
 

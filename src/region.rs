@@ -131,6 +131,16 @@ pub struct Reach {
 }
 
 impl Reach {
+    /// Everything readable, under `scopes`: what a preview composes in (ledger #5534,
+    /// [`crate::config::GrantSet`]). Unconfined, so no name is cut off; every read is the
+    /// caller's capability attenuated to `scopes`, and a region inside narrows it further.
+    pub(crate) fn attenuated(scopes: Vec<String>) -> Reach {
+        Reach {
+            allow: None,
+            scopes: Some(scopes),
+        }
+    }
+
     /// Whether this is inside a region.
     pub fn confined(&self) -> bool {
         self.allow.is_some()
