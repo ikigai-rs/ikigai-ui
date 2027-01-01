@@ -652,6 +652,8 @@ lens reads.", and a view whose result is denied asks for no counts at all. A cou
 fails the view: one that cannot be read (a time budget, a malformed answer) says "Not
 counted: the count could not be read." A render counts at most 64 values; the rest say "Not
 counted: too many facet values to count." A `construct` lens shows no counts.
+A [per-row lens](#one-graph-per-row-ledger-5648) counts only the current
+selection so a count never probes an undisplayed row.
 
 A vocabulary lens can declare gestures in its JSON definition:
 
@@ -768,6 +770,57 @@ said under the map and the places are drawn on a plain ground. Unbound, there ar
 At most 10,000 positions are drawn and 24 tiles fetched. The demo lens is `demo-map`.
 
 ![The demo map: an office, a station, a park drawn as a region and a river walk drawn as a line, then the table of the same five places, the archive saying it is not on the map.](docs/screenshots/lens-map-light.webp)
+
+### One graph per row (ledger #5648)
+
+Use `per-row` when a SELECT answer names the graphs to read. For example, a
+`stations` lens can list stations from one catalog and project each station's
+latest reading graph as `?reading`. Give it a stable order and a bound of at
+least 50 for this example.
+
+```sparql
+SELECT ?focus ?station ?reading WHERE {
+  GRAPH ?focus { ?station <urn:example:readingGraph> ?reading }
+} ORDER BY ?station
+```
+
+Set the catalog lens's `graphs` to `["{focus}"]`. A second lens uses the same
+focus and names the first lens and its graph column in place of `graphs`.
+
+```json
+{
+  "renderer": "table", "legend": "Station readings", "bound": 50,
+  "per-row": { "lens": "stations", "graph": "reading" }
+}
+```
+
+The second lens's query runs once per displayed row, concurrently. Each request
+gets one graph IRI through `graph=`. No row text enters the query.
+
+```sparql
+SELECT ?focus ?temperature WHERE {
+  GRAPH ?g { ?sensor <urn:example:temperature> ?temperature }
+}
+```
+
+The table keeps the catalog order and adds the temperature column. No match
+leaves that cell unbound. More than one match or conflicting bindings for a
+shared column refuse the answer. Use an aggregate or an ordered `LIMIT 1` to
+choose one reading. A graph column must hold an IRI, including when computed
+with SPARQL `IRI()`. A literal, an unbound value or a comma in a graph name
+refuses the batch before any reading is requested.
+
+The source must be an ordinary SELECT lens with a bound at least as large as
+the second lens's. The second bound is 1–50, even for a renderer with a larger
+answer window. The extra source row signals overflow and is never probed.
+Both queries run under the viewer's capability and context. Every row graph
+must belong to the context's corpus when it has one. A denial withholds the
+whole result. A live reading keeps the result live.
+
+Declare matching facets on both lenses to limit the source rows before the
+graph reads. The selected value gets the displayed answer's count. Checking an
+alternative's count would require reading graphs outside the displayed rows,
+so its checkbox explains why it was not counted.
 
 ### A lensed view in a named context (ledger #3943)
 

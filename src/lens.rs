@@ -39,6 +39,11 @@
 //! answer window of [`MAX_BOUND`] + 1 rows; the extra row detects an incomplete window, said
 //! in words. Counts and thread endpoints describe that window. A query's own LIMIT still holds.
 //!
+//! **One graph per row** ([`PerRow`]): an ordinary SELECT lens supplies an ordered set of
+//! rows including a graph IRI column. The per-row SELECT runs concurrently over the first
+//! `bound` graphs (at most [`MAX_ROW_GRAPHS`], even for structured renderers). Each row keeps
+//! its place and gains the bindings from at most one match. The overflow row is never queried.
+//!
 //! **A withheld result is said in words.** When the caller may not read what the lens reads, the
 //! lensed view says so in a `text`, never an empty renderer.
 //!
@@ -121,6 +126,8 @@
 //! small dashboard of counts over the contact graph.
 
 pub mod actions;
+mod per_row;
+pub use per_row::{PerRow, MAX_ROW_GRAPHS};
 
 use std::collections::BTreeMap;
 
@@ -364,6 +371,9 @@ pub struct Lens {
     /// The graphs it queries (`urn:sparql:*`'s `graph=`).
     #[serde(default)]
     pub graphs: Vec<String>,
+    /// One graph per displayed row of another SELECT lens, in place of static graphs.
+    #[serde(default, rename = "per-row")]
+    pub per_row: Option<PerRow>,
     /// The SERVICE IRIs it may name.
     #[serde(default)]
     pub services: Vec<String>,
@@ -482,6 +492,15 @@ fn variable_name(s: &str) -> bool {
 pub type Selection = BTreeMap<String, String>;
 
 impl Lens {
+    // A per-row lens never probes a structured renderer's larger answer window.
+    fn answer_bound(&self) -> usize {
+        if self.per_row.is_none() && structured(&self.renderer) {
+            MAX_BOUND
+        } else {
+            self.bound
+        }
+    }
+
     /// `get`'s value for each facet, held to its allowed values: one outside them, or a
     /// parameter the lens does not declare, is `InvalidArgument`.
     pub fn select<'a>(
@@ -576,6 +595,9 @@ impl Lens {
                 "lens",
                 format!("{lens}: its bound {} is not in 1..={MAX_BOUND}", l.bound),
             ));
+        }
+        if let Some(per_row) = &l.per_row {
+            per_row.check(&l)?;
         }
         for (name, action) in &l.actions {
             if !matches!(name.as_str(), "extend" | "connect") {
@@ -1631,10 +1653,14 @@ async fn result(
     // The store REFUSES an
     // answer past `max_rows=` rather than cutting it, so the bound is a LIMIT the lens appends to
     // its own query (a query with its own LIMIT keeps it, inside the store's answer budget).
-    let answer_bound = if structured(&lens.renderer) {
-        MAX_BOUND
+    let answer_bound = if lens.per_row.is_some() {
+        if form != Form::Select {
+            return Err(refuse("per-row", "A per-row query must be a SELECT."));
+        }
+        // A second match is ambiguous.
+        1
     } else {
-        lens.bound
+        lens.answer_bound()
     };
     let text = if form == Form::Select && !prepared.limit {
         format!("{}\nLIMIT {}", prepared.query, answer_bound + 1)
@@ -1663,6 +1689,11 @@ async fn result(
         // The result graph as node objects: what the `graph` renderer's scene reads.
         request = request.with_arg("as", ArgRef::Inline(GRAPH.into()));
     }
+    if let Some(per_row) = &lens.per_row {
+        return per_row
+            .read(inv, lens, resource, chosen, context.as_ref(), request)
+            .await;
+    }
     // `{focus}` names the resource itself as a source, and inside an IRI a resource made
     // from it (`urn:iki:ui:lens:report:{focus}`, its validation report): a graph argument,
     // resolved through the kernel under the caller's capability, never text in the query. A
@@ -1681,8 +1712,16 @@ async fn result(
         }
         request = request.with_arg("graph", ArgRef::Inline(graphs.join(" ").into_bytes()));
     }
+    issue_query(inv, context.as_ref(), request).await
+}
+
+async fn issue_query(
+    inv: &Invocation<'_>,
+    context: Option<&context::Context>,
+    request: Request,
+) -> Result<Representation, Error> {
     // A context's narrowed principal: the caller's own grant attenuated, never a wider one.
-    match context.as_ref().and_then(|c| c.scopes.clone()) {
+    match context.and_then(|c| c.scopes.clone()) {
         Some(scopes) => inv.issue_attenuated(request, scopes).await,
         None => inv.issue(request).await,
     }
@@ -2206,6 +2245,7 @@ pub async fn lensed(
     // A denied result is never counted, and its counts are never asked for: a denial is not
     // cached, so each would be one more denied request a render.
     let denied = matches!(answer, Ok(Err(Error::Denied(_))));
+    let mut current_count = None;
     let body = match answer {
         Err(words) => words_node(words),
         Ok(answer) => match answer {
@@ -2227,18 +2267,11 @@ pub async fn lensed(
                 let (mut rows, edges) = if r.repr_type.media_type.as_str() == GRAPH {
                     graph_rows(&r.bytes, lens.bound)?
                 } else {
-                    (
-                        rows(
-                            &r.bytes,
-                            if structured(&lens.renderer) {
-                                MAX_BOUND
-                            } else {
-                                lens.bound
-                            },
-                        )?,
-                        Rows::default(),
-                    )
+                    (rows(&r.bytes, lens.answer_bound())?, Rows::default())
                 };
+                if lens.per_row.is_some() {
+                    current_count = Some(count_words(&rows, lens.bound));
+                }
                 for row in &rows.rows {
                     for (key, value) in row {
                         if key != &lens.focus
@@ -2285,6 +2318,14 @@ pub async fn lensed(
             if !construct && refused.is_none() {
                 let said = if denied {
                     NOT_READABLE.to_string()
+                } else if let Some(current) = &current_count {
+                    // An alternative's count would probe hidden rows. Counting just
+                    // the driver could disclose a count for a withheld answer.
+                    if chosen.get(&f.name) == Some(v) {
+                        current.clone()
+                    } else {
+                        "Not counted: this lens reads only the rows shown.".into()
+                    }
                 } else if counted >= MAX_COUNTS {
                     "Not counted: too many facet values to count.".to_string()
                 } else {
@@ -2500,16 +2541,16 @@ async fn count(
     let (bound, rows) = if r.repr_type.media_type.as_str() == GRAPH {
         (lens.bound, graph_rows(&r.bytes, lens.bound).map(|(r, _)| r))
     } else {
-        let bound = if structured(&lens.renderer) {
-            MAX_BOUND
-        } else {
-            lens.bound
-        };
+        let bound = lens.answer_bound();
         (bound, rows(&r.bytes, bound))
     };
     let Ok(rows) = rows else {
         return UNREAD.into();
     };
+    count_words(&rows, bound)
+}
+
+fn count_words(rows: &Rows, bound: usize) -> String {
     match (rows.rows.len(), rows.past) {
         (_, true) => format!("Selects more than {bound} rows."),
         (0, _) => "Selects no rows.".into(),
