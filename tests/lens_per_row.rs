@@ -578,7 +578,10 @@ fn refusal_identifies_lens_and_graph() {
     let e = issue(&k, RESULT, &Capability::root())
         .unwrap_err()
         .to_string();
-    assert!(e.contains("Statuses") && e.contains("urn:probe:a"), "{e}");
+    assert!(
+        e.contains("Statuses") && e.contains("details") && e.contains("urn:probe:a"),
+        "{e}"
+    );
     let (k, _) = host(
         DRIVER,
         LIST,
@@ -588,14 +591,17 @@ fn refusal_identifies_lens_and_graph() {
     let e = issue(&k, RESULT, &Capability::root())
         .unwrap_err()
         .to_string();
-    assert!(e.contains("Statuses") && e.contains("urn:probe:a"), "{e}");
+    assert!(
+        e.contains("Statuses") && e.contains("details") && e.contains("urn:probe:a"),
+        "{e}"
+    );
     let list = LIST.replace("<urn:probe:b>", "<urn:probe:b,urn:probe:c>");
     let (k, _) = host(DRIVER, &list, DETAIL, QUERY);
     let e = issue(&k, RESULT, &Capability::root())
         .unwrap_err()
         .to_string();
     assert!(
-        e.contains("Statuses") && e.contains("urn:probe:b,urn:probe:c"),
+        e.contains("Statuses") && e.contains("details") && e.contains("urn:probe:b,urn:probe:c"),
         "{e}"
     );
 }

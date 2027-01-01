@@ -125,8 +125,9 @@ impl PerRow {
                             .and_then(|t| t["value"].as_str())
                             .unwrap_or("(unknown)");
                         bad(&format!(
-                            "{}: row graph `{}`: {}",
+                            "{} ({}): row graph `{}`: {}",
                             echo(&lens.legend),
+                            echo(name),
                             echo(graph),
                             echo(&e.to_string())
                         ))
@@ -175,8 +176,9 @@ impl PerRow {
             expiry = expiry.most_restrictive(row_expiry);
             if detail.results.bindings.len() > 1 {
                 return Err(bad(&format!(
-                    "{}: row graph `{}` returned more than one match.",
+                    "{} ({}): row graph `{}` returned more than one match.",
                     echo(&lens.legend),
+                    echo(name),
                     echo(graph.as_deref().unwrap_or(""))
                 )));
             }
@@ -184,8 +186,9 @@ impl PerRow {
                 for (key, term) in extra {
                     if row.get(&key).is_some_and(|old| old != &term) {
                         return Err(bad(&format!(
-                            "{}: row graph `{}` gave different values for the same column.",
+                            "{} ({}): row graph `{}` gave different values for the same column.",
                             echo(&lens.legend),
+                            echo(name),
                             echo(graph.as_deref().unwrap_or(""))
                         )));
                     }
