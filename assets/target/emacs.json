@@ -41,6 +41,9 @@
       "description": "Drawn after the options as text, not tied to them.",
       "error": "Not drawn."
     },
+    "form": {
+      "confirm": "No passkey is asked for: a save is sent without an assertion, so a host that asks for one refuses it."
+    },
     "button": {
       "name": "Not sent: the form's values hold only its fields, so which button was pressed is not said.",
       "value": "Not sent: the form's values hold only its fields, so which button was pressed is not said."

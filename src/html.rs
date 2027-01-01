@@ -114,8 +114,11 @@ pub const HINT_TEMPLATE_PREFIX: &str = "urn:iki:ui:template:hint:";
 /// #3953); a shared workspace's note, marked `data-ui-shared`, and the note of a workspace
 /// the viewer may write neither nor copy, marked `data-ui-write-note` (ledger #3954); a
 /// view's count of the selection it holds (ledger #3942); and a selection link with the home
-/// link kept beside it as "Open" (ledger #3955).
-pub const HINT_TEMPLATES: [crate::Artifact; 17] = [
+/// link kept beside it as "Open" (ledger #3955); and a form confirmed by a passkey (its
+/// `confirm`, ledger #5654) as a plain POST form with no htmx attributes, marked
+/// `data-ui-passkey` with its challenge path for the shell's script, and a sentence saying that
+/// saving needs script and why.
+pub const HINT_TEMPLATES: [crate::Artifact; 18] = [
     crate::Artifact {
         iri: "urn:iki:ui:template:hint:link-select",
         id: "ui-template-hint",
@@ -150,6 +153,13 @@ pub const HINT_TEMPLATES: [crate::Artifact; 17] = [
         file: "template/hint/form-navigation.html",
         media_type: crate::HTML,
         bytes: include_bytes!("../assets/template/hint/form-navigation.html"),
+    },
+    crate::Artifact {
+        iri: "urn:iki:ui:template:hint:form-passkey",
+        id: "ui-template-hint",
+        file: "template/hint/form-passkey.html",
+        media_type: crate::HTML,
+        bytes: include_bytes!("../assets/template/hint/form-passkey.html"),
     },
     crate::Artifact {
         iri: "urn:iki:ui:template:hint:text-cited",
@@ -965,6 +975,8 @@ async fn view(
         "field" if property(node, "input").as_deref() == Some("hidden") => "field-hidden",
         // Restore (only on a maximized page, which says its sentence as `#ui-said`) is described
         // by that sentence (ledger #3953).
+        // A form confirmed by a passkey (ledger #5654): the shell's script submits it, never htmx.
+        "form" if node.properties.contains_key("confirm") => "form-passkey",
         "form" if hint_text(node, crate::workspace::TOGGLE) == Some("pressed true") => {
             "form-restore"
         }

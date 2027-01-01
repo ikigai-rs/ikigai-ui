@@ -86,6 +86,20 @@
 //    pane that follows its role and pushes the new address; with no script it is a GET.
 // 14. Host fetch transport: window.ikigaiUiFetch, if set, receives each shell-owned fetch;
 //    it is looked up at request time so a host script may load later.
+// 15. A form confirmed by a passkey (ledger #5654): a form[data-ui-passkey] is submitted here,
+//    never by htmx. Its fields are read ONCE, at the press, and posted to the challenge path
+//    the attribute names (a path on this page's origin, else refused); the host answers WebAuthn
+//    request options; navigator.credentials.get asks for the assertion; the same fields and the
+//    assertion are posted once to the form's action. The host verifies and decides. A second
+//    press while one is pending starts nothing; a field changed meanwhile refuses the save; an
+//    assertion is never kept, logged, put in an address or sent twice, and the form is never
+//    resent automatically. Neither step follows a redirect. The challenge request also names the
+//    action's path as passkey-action, so the host binds the challenge to the address written.
+//    Once the assertion is sent, a lost connection, a 5xx or a broken-off answer is said as not
+//    known whether it was saved. A success's or a 4xx refusal's HTML may speak: its
+//    [data-ui-said] text is said, and a form[data-ui-passkey] with the form's id replaces it.
+//    Every ending is one sentence in #status, the form stays filled in,
+//    and focus returns to its submit button. The contract is docs/design/passkey-form.md.
 (function () {
   "use strict";
   // Look up the host hook for each request: its script may load after this one.
@@ -2438,6 +2452,255 @@
     swap(root, new URL(location.href), roles).catch(function () {
       location.reload();
     });
+  });
+})();
+
+// ---- 15. a form confirmed by a passkey (ledger #5654) --------------------------------------
+(function () {
+  var pending = typeof WeakSet === "function" ? new WeakSet() : null;
+  var RESERVED = "passkey-";
+  function b64url(buf) {
+    var bytes = new Uint8Array(buf), s = "";
+    for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function unb64url(text) {
+    var s = String(text).replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4) s += "=";
+    var raw = atob(s), out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out.buffer;
+  }
+  // A path on this page's own origin: one "/", not "//", no backslash, same origin once resolved.
+  function sameOrigin(path) {
+    if (typeof path !== "string" || path.charAt(0) !== "/" || path.charAt(1) === "/" || /[\\\s]/.test(path)) return null;
+    try {
+      var url = new URL(path, location.href);
+      return url.origin === location.origin ? url.href : null;
+    } catch (err) {
+      return null;
+    }
+  }
+  function say(form, text, alert) {
+    var area = document.getElementById("status");
+    if (!area) return;
+    var heading = form.querySelector("h3");
+    var name = heading ? heading.textContent.trim() : "";
+    area.textContent = "";
+    var p = document.createElement("p");
+    p.className = "ui-note";
+    if (alert) p.setAttribute("role", "alert");
+    p.textContent = name ? name + ": " + text : text;
+    area.appendChild(p);
+  }
+  function submitButton(form, submitter) {
+    if (submitter && submitter.isConnected && form.contains(submitter)) return submitter;
+    return form.querySelector('button:not([type]), button[type="submit"], input[type="submit"]');
+  }
+  // The fields as the form would submit them, as one urlencoded string; null if one is a file.
+  function fields(form, submitter) {
+    var data;
+    try {
+      data = new FormData(form, submitter || undefined);
+    } catch (err) {
+      data = new FormData(form);
+    }
+    var out = new URLSearchParams();
+    var file = false;
+    data.forEach(function (value, key) {
+      if (typeof value !== "string") file = true;
+      else out.append(key, value);
+    });
+    return file ? null : out;
+  }
+  // Neither step follows a redirect (manual): the browser answers an opaque one instead.
+  function moved(response) {
+    return response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400);
+  }
+  function refusalOf(code) {
+    if (code === 403) return "Nothing was saved: the site refused it. Your passkey did not confirm this change, or you may not make it.";
+    if (code === 409) return "Nothing was saved: this was changed somewhere else since you opened it. Reload the page to see the latest, then save again.";
+    if (code === 412) return "Nothing was saved: what you edited is no longer the latest version. Reload the page to see the latest, then save again.";
+    return "Nothing was saved: the site refused it (status " + code + ").";
+  }
+  function failureOf(err, started, timeout) {
+    var name = err && err.name;
+    if (name === "NotAllowedError" && Date.now() - started >= timeout - 1000) {
+      return "Nothing was saved: the passkey request timed out. Save again to retry.";
+    }
+    if (name === "NotAllowedError" || name === "AbortError") {
+      return "Nothing was saved: the passkey request was canceled, or no passkey was chosen.";
+    }
+    if (name === "InvalidStateError" || name === "NotFoundError") {
+      return "Nothing was saved: no passkey for this site is available on this device.";
+    }
+    if (name === "SecurityError") {
+      return "Nothing was saved: passkeys work only on a secure (https) page, and this page is not one.";
+    }
+    if (name === "NotSupportedError") {
+      return "Nothing was saved: this browser cannot use passkeys.";
+    }
+    return "Nothing was saved: the passkey request failed.";
+  }
+  function requestOptions(json, timeout) {
+    var o = json && json.publicKey ? json.publicKey : json;
+    if (!o || typeof o.challenge !== "string") throw new Error("options");
+    var options = {
+      challenge: unb64url(o.challenge),
+      timeout: typeof o.timeout === "number" && o.timeout > 0 ? o.timeout : timeout,
+    };
+    if (typeof o.rpId === "string") options.rpId = o.rpId;
+    if (typeof o.userVerification === "string") options.userVerification = o.userVerification;
+    if (Array.isArray(o.allowCredentials)) {
+      options.allowCredentials = o.allowCredentials.map(function (c) {
+        var d = { type: c.type || "public-key", id: unb64url(c.id) };
+        if (Array.isArray(c.transports)) d.transports = c.transports;
+        return d;
+      });
+    }
+    return options;
+  }
+  function confirmAndSubmit(form, submitter) {
+    var button = submitButton(form, submitter);
+    var timeout = 120000;
+    var started = 0;
+    var done = function (text, alert) {
+      pending && pending.delete(form);
+      form.removeAttribute("aria-busy");
+      var target = form.isConnected ? form : document.getElementById(form.id);
+      say(target || form, text, alert);
+      var b = target && target !== form ? submitButton(target, null) : button;
+      if (b && b.isConnected) b.focus();
+    };
+    var challengeUrl = sameOrigin(form.getAttribute("data-ui-passkey"));
+    var actionUrl = sameOrigin(form.getAttribute("action") || "");
+    if (!challengeUrl || !actionUrl) {
+      return done("Nothing was saved: this form's passkey check is not on this site, and this page sends it nowhere else.", true);
+    }
+    if (!window.isSecureContext) {
+      return done("Nothing was saved: passkeys work only on a secure (https) page, and this page is not one.", true);
+    }
+    if (!window.PublicKeyCredential || !navigator.credentials || typeof navigator.credentials.get !== "function") {
+      return done("Nothing was saved: this browser cannot use passkeys.", true);
+    }
+    var asked = fields(form, submitter);
+    if (!asked) return done("Nothing was saved: a form with a file cannot be confirmed by a passkey.", true);
+    var reserved = false;
+    asked.forEach(function (_, key) { if (key.indexOf(RESERVED) === 0) reserved = true; });
+    if (reserved) return done("Nothing was saved: a field's name starts with “passkey-”, which is kept for the passkey.", true);
+    var body = asked.toString();
+    // The challenge is bound to the address written: the host digests this path with the fields.
+    var target = new URL(actionUrl);
+    var challenged = new URLSearchParams(body);
+    challenged.append("passkey-action", target.pathname + target.search);
+    var stage = "challenge";
+    shellFetch(challengeUrl, {
+      method: "POST",
+      credentials: "same-origin",
+      redirect: "manual",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+      body: challenged.toString(),
+    }).then(function (response) {
+      if (moved(response)) {
+        stage = "told";
+        throw new Error("Nothing was saved: the site sent this page to another address instead of starting the passkey check. You may need to sign in again.");
+      }
+      if (!response.ok) {
+        stage = "told";
+        throw new Error("Nothing was saved: the site would not start the passkey check (status " + response.status + ").");
+      }
+      return response.json().catch(function () {
+        stage = "told";
+        throw new Error("Nothing was saved: the site's passkey check answered something this page cannot read.");
+      });
+    }).then(function (json) {
+      var options;
+      try {
+        options = requestOptions(json, timeout);
+      } catch (err) {
+        stage = "told";
+        throw new Error("Nothing was saved: the site's passkey check answered something this page cannot read.");
+      }
+      timeout = options.timeout;
+      stage = "dialog";
+      started = Date.now();
+      return navigator.credentials.get({ publicKey: options });
+    }).then(function (credential) {
+      stage = "submit";
+      if (!credential || !credential.response) {
+        stage = "told";
+        throw new Error("Nothing was saved: the passkey request was canceled, or no passkey was chosen.");
+      }
+      // The fields were fixed at the press: a value changed while the dialog was open is not
+      // sent under this assertion.
+      var now = fields(form, submitter);
+      if (!form.isConnected || !now || now.toString() !== body) {
+        stage = "told";
+        throw new Error("Nothing was saved: the form changed while your passkey was asked for. Check it and save again.");
+      }
+      var r = credential.response;
+      var sent = new URLSearchParams(body);
+      sent.append("passkey-id", b64url(credential.rawId));
+      sent.append("passkey-client-data", b64url(r.clientDataJSON));
+      sent.append("passkey-authenticator-data", b64url(r.authenticatorData));
+      sent.append("passkey-signature", b64url(r.signature));
+      sent.append("passkey-user-handle", r.userHandle ? b64url(r.userHandle) : "");
+      credential = null;
+      r = null;
+      // From here the assertion is out: whether the host saved is known only from its answer.
+      stage = "sent";
+      return shellFetch(actionUrl, {
+        method: "POST",
+        credentials: "same-origin",
+        redirect: "manual",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "text/html" },
+        body: sent.toString(),
+      });
+    }).then(function (response) {
+      stage = "told";
+      if (moved(response)) {
+        throw new Error("Nothing was confirmed as saved: the site sent this page to another address instead of answering. You may need to sign in again; reload the page to check.");
+      }
+      var code = response.status;
+      if (code >= 500 || (!response.ok && code < 400)) {
+        throw new Error("It is not known whether this was saved: the site had an error (status " + code + "). Reload the page to check.");
+      }
+      var ok = response.ok;
+      // A success or a 4xx refusal speaks with its own HTML: its [data-ui-said] text is said, and
+      // a form[data-ui-passkey] with this form's id (carrying what the person entered) replaces
+      // the form. Without them, the built-in sentence, and the form stays as it is.
+      return response.text().then(function (html) {
+        var doc = new DOMParser().parseFromString(html, "text/html");
+        var said = doc.querySelector("[data-ui-said]");
+        var fresh = form.id ? doc.getElementById(form.id) : null;
+        if (fresh && fresh.matches && fresh.matches("form[data-ui-passkey]") && form.isConnected) {
+          var node = document.importNode(fresh, true);
+          form.replaceWith(node);
+          if (window.htmx && typeof window.htmx.process === "function") window.htmx.process(node);
+        }
+        var text = said && said.textContent.trim();
+        done(text || (ok ? "Saved." : refusalOf(code)), !ok);
+      }, function () {
+        throw new Error(ok
+          ? "It is not known whether this was saved: the site's answer broke off. Reload the page to check."
+          : refusalOf(code));
+      });
+    }).catch(function (err) {
+      if (stage === "told") return done(err.message, true);
+      if (stage === "dialog") return done(failureOf(err, started, timeout), true);
+      if (stage === "sent") return done("It is not known whether this was saved: the connection was lost before the site answered. Reload the page to check.", true);
+      return done("Nothing was saved: the site could not be reached.", true);
+    });
+  }
+  document.addEventListener("submit", function (e) {
+    var form = e.target;
+    if (!form || !form.matches || !form.matches("form[data-ui-passkey]")) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (pending ? pending.has(form) : form.getAttribute("aria-busy") === "true") return;
+    if (pending) pending.add(form);
+    form.setAttribute("aria-busy", "true");
+    confirmAndSubmit(form, e.submitter);
   });
 })();
 

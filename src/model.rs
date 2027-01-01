@@ -68,6 +68,22 @@ pub enum Type {
     /// A table row's header scope: `column` (the row is the column headers) or `row` (the
     /// row's first cell heads the row).
     Scope,
+    /// A path on the page's own origin (ledger #5654): one `/`, then no `/` or `\\` next, no
+    /// backslash, whitespace or control character anywhere, and `safe_href` accepts it. A
+    /// scheme, a host (`//host`) or a relative path is refused.
+    Path,
+}
+
+/// Whether `s` is a [`Type::Path`]: a path on the page's own origin.
+pub fn is_same_origin_path(s: &str) -> bool {
+    let Some(rest) = s.strip_prefix('/') else {
+        return false;
+    };
+    !rest.starts_with('/')
+        && !s
+            .chars()
+            .any(|c| c == '\\' || c.is_whitespace() || c.is_control())
+        && ikigai_fn::html::safe_href(s).is_some_and(|h| h == s)
 }
 
 /// What children a kind takes.
@@ -169,7 +185,8 @@ pub const KINDS: [Kind; 16] = [
             "method": Method,
             "description": Text,
             "resource": Iri,
-            "verb": Verb
+            "verb": Verb,
+            "confirm": Path
         ],
         Children::Any
     ),
@@ -460,6 +477,31 @@ pub fn validate(root: &Node) -> Result<(), Error> {
         {
             return Err(refuse(&path, "a write-only field holds no `value`".into()));
         }
+        // A form confirmed by a passkey (ledger #5654) is a write: a POST, never a GET.
+        if k.name == "form"
+            && node.properties.contains_key("confirm")
+            && (matches!(node.properties.get("method"), Some(Value::Text(m)) if m == "get")
+                || matches!(node.properties.get("verb"), Some(Value::Text(v)) if v != "sink"))
+        {
+            return Err(refuse(
+                &path,
+                "a form confirmed by a passkey (`confirm`) is a write: method post, verb sink"
+                    .into(),
+            ));
+        }
+        // Its `action` is where the challenge is bound to and where the assertion is sent: a
+        // path on the page's own origin, by the challenge path's rule.
+        if k.name == "form"
+            && node.properties.contains_key("confirm")
+            && !matches!(node.properties.get("action"), Some(Value::Text(a)) if is_same_origin_path(a))
+        {
+            return Err(refuse(
+                &path,
+                "a form confirmed by a passkey (`confirm`) needs an `action` that is a path on \
+                 the page's own origin"
+                    .into(),
+            ));
+        }
         for (p, v) in &node.properties {
             let Some(t) = k.property(p) else {
                 return Err(refuse(&path, format!("a {} has no property `{p}`", k.name)));
@@ -480,6 +522,7 @@ pub fn validate(root: &Node) -> Result<(), Error> {
                 (Type::Iri, Value::Text(s)) => ikigai_core::Iri::parse(s.as_str()).is_ok(),
                 (Type::Verb, Value::Text(s)) => VERBS.contains(&s.as_str()),
                 (Type::Scope, Value::Text(s)) => SCOPES.contains(&s.as_str()),
+                (Type::Path, Value::Text(s)) => is_same_origin_path(s),
                 _ => false,
             };
             if !ok {
