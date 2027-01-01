@@ -1706,6 +1706,10 @@ impl Pages {
                 .prefix_at_root(
                     format!("urn:iki:ui:main:{family}:view:"),
                     "urn:iki:ui:html:screen:view:",
+                )
+                .prefix_at_root(
+                    format!("urn:iki:ui:main:{family}:view:encoded:"),
+                    "urn:iki:ui:html:screen:view%3Aresource%3A",
                 );
         }
         let aliases = aliases
@@ -1903,7 +1907,10 @@ fn view_page_endpoint(family: String) -> AsyncFnEndpoint {
         let family = family.clone();
         Box::pin(async move {
             let given = inv.bindings.get("iri").unwrap_or_default().to_string();
-            let screen = view::page_screen(&given)?;
+            // The shell expands {+name} verbatim. Keep the resource IRI in one
+            // component so a resource's :model: or :node: cannot route the
+            // shell's main fragment to a node of the enclosing view.
+            let screen = format!("view:encoded:{}", lens::pct(&view::page_resource(&given)?));
             let theme = page_theme(inv)?;
             let mut vars = Bindings::new();
             vars.insert("family", family.as_str());

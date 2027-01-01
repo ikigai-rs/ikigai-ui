@@ -1536,19 +1536,18 @@ pub fn person_bar(chosen: Option<&people::Person>) -> String {
     )
 }
 
-/// The demo's own names; `header` keeps its hand-written header (no declared navigation). Without it
-/// the header holds nothing of the demo's: the declared navigation draws the pages instead.
-/// `switching`: the preferences page lists each config with its written forms (ledger #5217);
-/// with switching off it is as before, byte for byte.
-fn site_space(header: bool, switching: bool, people: Option<people::People>) -> EndpointSpace {
-    let hand_written = header;
-    // Each demo person a config may be previewed as (ledger #5534): with the person step only.
-    let previews = people.as_ref().map(|p| p.grant_sets()).unwrap_or_default();
+/// The site's navigation, also available when the door draws an error page.
+fn site_header(person_step: bool) -> String {
     let header = PAGES
         .iter()
         .map(|(name, title)| (page_href(name), *title, *name == "gallery"))
         .chain(std::iter::once((
-            WORKSPACE_PATH.to_string(),
+            if person_step {
+                people::MY_WORKSPACE_PATH
+            } else {
+                WORKSPACE_PATH
+            }
+            .to_string(),
             "Workspace",
             false,
         )))
@@ -1557,16 +1556,18 @@ fn site_space(header: bool, switching: bool, people: Option<people::People>) -> 
             format!("<li><a href=\"{href}\"{alias}>{title}</a></li>")
         })
         .collect::<String>();
-    let header = if hand_written {
-        // With the person step, the header's Workspace link is the viewer's own.
-        let header = match people {
-            Some(_) => header.replace(
-                &format!("href=\"{WORKSPACE_PATH}\""),
-                &format!("href=\"{}\"", people::MY_WORKSPACE_PATH),
-            ),
-            None => header,
-        };
-        format!("<nav aria-label=\"Site\"><ul role=\"list\">{header}</ul></nav>")
+    format!("<nav aria-label=\"Site\"><ul role=\"list\">{header}</ul></nav>")
+}
+
+/// The demo's own names; `header` keeps its hand-written header (no declared navigation). Without it
+/// the header holds nothing of the demo's: the declared navigation draws the pages instead.
+/// `switching`: the preferences page lists each config with its written forms (ledger #5217);
+/// with switching off it is as before, byte for byte.
+fn site_space(header: bool, switching: bool, people: Option<people::People>) -> EndpointSpace {
+    // Each demo person a config may be previewed as (ledger #5534): with the person step only.
+    let previews = people.as_ref().map(|p| p.grant_sets()).unwrap_or_default();
+    let header = if header {
+        site_header(people.is_some())
     } else {
         String::new()
     };
@@ -1984,7 +1985,7 @@ pub fn door_for(host: &Host) -> EdgeConfig {
     };
     match &host.people {
         Some(people) => with_person_step(root, people),
-        None => door_with_root(root, Vec::new()),
+        None => door_with_root(root, Vec::new(), None),
     }
 }
 
@@ -2006,7 +2007,7 @@ fn with_person_step(root: &str, people: &people::People) -> EdgeConfig {
             csp: None,
         },
     ];
-    let mut door = door_with_root(root, routes);
+    let mut door = door_with_root(root, routes, Some(people.clone()));
     door.principal_fn = Some(people.principal_fn());
     door.endpoint_headers
         .push(ikigai_web::EndpointHeader::SetCookie);
@@ -2017,7 +2018,7 @@ fn with_person_step(root: &str, people: &people::People) -> EdgeConfig {
 /// [`door`] under a ui-config `policy` (ledger #5204): the root shows the entry page
 /// ([`HOME_PAGE`]) unless the policy is the default one, where it is the gallery as before.
 pub fn door_with(policy: &ikigai_ui::config::Policy) -> EdgeConfig {
-    door_with_root(root_page(policy), Vec::new())
+    door_with_root(root_page(policy), Vec::new(), None)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2031,9 +2032,57 @@ fn root_page(policy: &ikigai_ui::config::Policy) -> &'static str {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+/// The door keeps the typed 404 and negotiates this page for browsers.
+fn view_error_page(people: Option<people::People>) -> ikigai_web::ErrorPageFn {
+    let header = site_header(people.is_some());
+    // Never echo the endpoint's diagnostic or change a different refusal.
+    Arc::new(move |req, error| {
+        if !matches!(error.error, Some(Error::NotFound(_))) {
+            return None;
+        }
+        let given = req.path.strip_prefix("/ui/view/resource/")?;
+        let iri = ikigai_ui::view::page_resource(given).ok()?;
+        let sentence = html_text(&ikigai_ui::view::not_found_sentence(&iri));
+        let bar = people
+            .as_ref()
+            .map(|p| person_bar(p.chosen(req)))
+            .unwrap_or_default();
+        let theme = req
+            .query
+            .iter()
+            .find(|(key, _)| key == "theme")
+            .map_or("auto", |(_, value)| value.as_str());
+        let chooser = ikigai_ui::theme_chooser(theme)?;
+        Some(format!(
+            r##"<!doctype html>
+<html lang="en" data-theme="{theme}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resource not found</title>
+<link rel="stylesheet" href="/ui/tokens.css">
+<link rel="stylesheet" href="/ui/base.css">
+<script src="/ui/shell.js"></script>
+</head>
+<body>
+<a class="ui-skip" href="#main">Skip to content</a>
+<header>{bar}{header}{chooser}</header>
+<div id="status" role="status" aria-live="polite"></div>
+<main id="main" tabindex="-1">
+<h1>Resource not found</h1>
+<p>{sentence}</p>
+</main>
+</body>
+</html>"##
+        ))
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 /// The door's routes with `/` on the page `root`, `first` before the rest.
-fn door_with_root(root: &str, first: Vec<Route>) -> EdgeConfig {
+fn door_with_root(root: &str, first: Vec<Route>, people: Option<people::People>) -> EdgeConfig {
     EdgeConfig {
+        error_page: Some(view_error_page(people)),
         routes: RouteTable::new(
             first
                 .into_iter()

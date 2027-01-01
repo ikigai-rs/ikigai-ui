@@ -36,7 +36,9 @@
 //! - **What it could not read**, in one sentence each (ledger #5404): a resource whose plain
 //!   read is refused for an argument (`MissingArgument`, or `InvalidArgument`) still gets its
 //!   title, summary, contract and form, and a sentence naming the argument, never a value; a
-//!   name that nothing answers (neither its read nor its contract) says so.
+//!   name that nothing answers (neither its read nor its contract) says so. A top-level
+//!   resource whose endpoint returns `NotFound` passes that status to the door with
+//!   [`not_found_sentence`].
 //!
 //! ## Recursion
 //!
@@ -426,7 +428,7 @@ async fn curated(
 async fn data(inv: &Invocation<'_>, resource: &str) -> Result<Option<Map<String, Json>>, Error> {
     match read(inv, resource).await? {
         Read::Answered(d) => Ok(d),
-        Read::Nothing | Read::Needs(_) => Ok(None),
+        Read::Nothing | Read::Missing | Read::Needs(_) => Ok(None),
     }
 }
 
@@ -434,6 +436,8 @@ async fn data(inv: &Invocation<'_>, resource: &str) -> Result<Option<Map<String,
 enum Read {
     /// It answered: its data when that is a JSON object, else `None`.
     Answered(Option<Map<String, Json>>),
+    /// An endpoint answered, but the resource was not found.
+    Missing,
     /// Nothing is bound under the name.
     Nothing,
     /// It refused the read for want of an argument: the argument's name, never a value.
@@ -452,7 +456,8 @@ async fn read(inv: &Invocation<'_>, resource: &str) -> Result<Read, Error> {
                 .and_then(|b| serde_json::from_slice::<Json>(&b).ok())
                 .and_then(|j| j.as_object().cloned()),
         )),
-        Err(Error::NotFound(_) | Error::Unresolved(_)) => Ok(Read::Nothing),
+        Err(Error::NotFound(_)) => Ok(Read::Missing),
+        Err(Error::Unresolved(_)) => Ok(Read::Nothing),
         Err(Error::MissingArgument(name) | Error::InvalidArgument { name, .. }) => {
             Ok(Read::Needs(name))
         }
@@ -463,6 +468,11 @@ async fn read(inv: &Invocation<'_>, resource: &str) -> Result<Read, Error> {
 /// The sentence a view says for a resource whose plain read wants the argument `name`.
 pub fn needs_sentence(name: &str) -> String {
     format!("This resource cannot be shown without its {name} argument.")
+}
+
+/// A missing resource's own view names it without exposing the endpoint's error detail.
+pub fn not_found_sentence(resource: &str) -> String {
+    format!("The resource {resource} was not found, so there is nothing to show.")
 }
 
 /// The sentence a view says for a name nothing answers.
@@ -654,7 +664,11 @@ fn view<'a, 'b: 'a>(
         let read = read(inv, &resource).await?;
         let (d, answered, needs) = match read {
             Read::Answered(d) => (d, true, None),
-            Read::Nothing => (None, false, None),
+            // A missing nested reference must not turn the entire page into a 404.
+            Read::Missing if walk.path.is_empty() => {
+                return Err(Error::NotFound(not_found_sentence(&resource)));
+            }
+            Read::Missing | Read::Nothing => (None, false, None),
             Read::Needs(name) => (None, true, Some(name)),
         };
         let classes = d.as_ref().map(types).unwrap_or_default();
@@ -856,6 +870,11 @@ fn refuse_page(detail: impl Into<String>) -> Error {
 /// `view:resource:{iri}`. Anything else is refused with `InvalidArgument` before anything is
 /// read.
 pub fn page_screen(given: &str) -> Result<String, Error> {
+    Ok(format!("view:resource:{}", page_resource(given)?))
+}
+
+/// The resource named by a view page, decoded once and checked as in [`page_screen`].
+pub fn page_resource(given: &str) -> Result<String, Error> {
     let iri = crate::lens::unpct(given).map_err(|_| refuse_page("a bad percent escape"))?;
     if iri.is_empty()
         || iri
@@ -867,7 +886,7 @@ pub fn page_screen(given: &str) -> Result<String, Error> {
         ));
     }
     Iri::parse(iri.as_str()).map_err(|e| refuse_page(e.to_string()))?;
-    Ok(format!("view:resource:{iri}"))
+    Ok(iri)
 }
 
 /// The view's label: its root's `label`, else its first heading, else `None`.
@@ -941,9 +960,13 @@ pub(crate) fn title_endpoint() -> ikigai_core::AsyncFnEndpoint {
         |inv: &Invocation<'_>| -> InvokeFuture<'_> {
             Box::pin(async move {
                 let rest = inv.bindings.get("rest").unwrap_or_default();
-                let resource = rest
-                    .strip_prefix("resource:")
-                    .ok_or_else(|| Error::NotFound(format!("{TITLE}{rest}")))?;
+                let resource = if let Some(encoded) = rest.strip_prefix("encoded:") {
+                    page_resource(encoded)?
+                } else {
+                    rest.strip_prefix("resource:")
+                        .ok_or_else(|| Error::NotFound(format!("{TITLE}{rest}")))?
+                        .to_string()
+                };
                 let label = match Iri::parse(format!("{SCREEN}{resource}")) {
                     Ok(at) => match inv.issue(Request::new(Verb::Source, at)).await {
                         Ok(rep) => model::parse(&rep.bytes).ok().and_then(|n| label_of(&n)),
