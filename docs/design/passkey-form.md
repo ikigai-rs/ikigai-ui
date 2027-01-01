@@ -15,12 +15,14 @@ same rule; the model refuses it otherwise, when the config is read. A confirmed 
 method `post`, verb `sink`.
 
 ```json
-{ "type": "form", "label": "Host name", "action": "/settings/host-name", "method": "post",
-  "confirm": "/passkey/challenge",
-  "children": [ { "type": "field", "label": "Name", "name": "name" },
-                { "type": "field", "label": "Version", "name": "if-match", "input": "hidden",
-                  "value": "\"v1\"" },
-                { "type": "button", "label": "Save" } ] }
+{ "kind": "form",
+  "properties": { "label": "Host name", "action": "/settings/host-name", "method": "post",
+                  "confirm": "/passkey/challenge" },
+  "children": [
+    { "kind": "field", "properties": { "label": "Name", "name": "name" } },
+    { "kind": "field", "properties": { "label": "Version", "name": "if-match",
+                                       "input": "hidden", "value": "\"v1\"" } },
+    { "kind": "button", "properties": { "label": "Save" } } ] }
 ```
 
 The html face draws it as a plain `<form method="post">` marked `data-ui-passkey="{confirm}"`,

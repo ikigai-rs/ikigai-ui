@@ -529,14 +529,29 @@ A `form` that declares `confirm` asks for the person's passkey on each save
   - "Nothing was saved: what you edited is no longer the latest version. Reload the page to see
     the latest, then save again." (412)
   - "Nothing was saved: the site refused it (status {code})." (any other refusal)
-  - "Nothing was saved: the site could not be reached."
+  - "Nothing was saved: the site could not be reached." (before the save was sent)
+  - "Nothing was saved: the site sent this page to another address instead of starting the
+    passkey check. You may need to sign in again." (a redirect at the first step)
+  - "Nothing was confirmed as saved: the site sent this page to another address instead of
+    answering. You may need to sign in again; reload the page to check." (a redirect after the
+    save was sent; the shell follows no redirect)
+  - "It is not known whether this was saved: the connection was lost before the site answered.
+    Reload the page to check."
+  - "It is not known whether this was saved: the site had an error (status {code}). Reload the
+    page to check." (5xx)
+  - "It is not known whether this was saved: the site's answer broke off. Reload the page to
+    check."
   - "Nothing was saved: the form changed while your passkey was asked for. Check it and save
     again."
   - "Nothing was saved: this form's passkey check is not on this site, and this page sends it
     nowhere else."
   - "Nothing was saved: a form with a file cannot be confirmed by a passkey."
   - "Nothing was saved: a field's name starts with “passkey-”, which is kept for the passkey."
-  - On success, the host's `[data-ui-said]` sentence, else "Saved."
+  - On success, the host's `[data-ui-said]` sentence, else "Saved." A 4xx refusal's answer may
+    speak the same way: its `[data-ui-said]` sentence replaces the built-in one, and a
+    `form[data-ui-passkey]` with the form's id replaces the form (for 409 and 412, both versions
+    and "Use my version"), carrying what the person entered; focus goes to the new form's
+    submit button.
 - **By keyboard**: the submit button is a native button; Enter or Space saves. A second press
   while the browser's dialog is open does nothing, and the form is marked `aria-busy` until the
   save ends. The browser's own passkey dialog is the browser's, not this page's.

@@ -158,6 +158,52 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             page.into_bytes(),
         ));
     }
+    // A form confirmed by a passkey (ledger #5654): its sentence that saving needs script, a
+    // field, a hidden If-Match and its button, so axe checks it under every media setting.
+    {
+        let form = serde_json::json!({
+            "kind": "form",
+            "properties": {
+                "label": "Host name", "action": "/settings/host-name", "method": "post",
+                "confirm": "/passkey/challenge",
+                "description": "The name other devices on your network see."
+            },
+            "children": [
+                {"kind": "field", "properties": {"label": "Name", "name": "name", "value": "cedar"}},
+                {"kind": "field", "properties": {"label": "Version", "name": "if-match",
+                 "input": "hidden", "value": "\"v1\""}},
+                {"kind": "button", "properties": {"label": "Save"}}
+            ]
+        });
+        let bytes = serde_json::to_vec(&form)?;
+        let screen = ikigai_core::FnEndpoint::new(
+            "axe-passkey-screen",
+            move |_: &ikigai_core::Invocation<'_>| {
+                Ok(ikigai_core::Representation::new(
+                    ikigai_core::ReprType::new(ikigai_ui::model::MEDIA_TYPE),
+                    bytes.clone(),
+                ))
+            },
+        );
+        let extra = ikigai_core::EndpointSpace::new().bind(
+            ikigai_core::Exact::new("urn:iki:ui:screen:name:passkey"),
+            screen,
+        );
+        let passkey_kernel = common::kernel(common::root(None, vec![std::sync::Arc::new(extra)]));
+        let body = ikigai_ui::testkit::render::source(
+            &passkey_kernel,
+            "urn:iki:ui:html:screen:passkey",
+            &[],
+        )?;
+        let page = format!(
+            "{head}<main id=\"main\" tabindex=\"-1\">\n<h1>Settings</h1>\n{body}\n</main>{tail}"
+        );
+        files.push((
+            "/passkey-form.html".to_string(),
+            common::HTML.to_string(),
+            page.into_bytes(),
+        ));
+    }
     // Each of the demo host's four ui-configs' entry screens (ledger #5204), so axe checks the
     // arrangements a person may switch to, `simplified` (its step counter, its own element) and
     // `focus` among them. The configs are the demo's own files, their contact form pointed at
