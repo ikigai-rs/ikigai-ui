@@ -2300,3 +2300,147 @@ fn a_render_counts_at_most_64_facet_values() {
         "{said:?}"
     );
 }
+
+#[test]
+fn empty_sentence_fills_only_chosen_facets_once_as_text() {
+    let space = lens(
+        host_lenses(),
+        "alerts",
+        r#"{"renderer":"table","bound":5,"legend":"Alerts","graphs":["{focus}"],
+            "facets":[{"name":"since","label":"Since","values":["08:00","<b>{focus}</b>"]}],
+            "empty":"{legend} ({lens}): nothing since {facet:since}."}"#,
+        "SELECT ?focus ?s ?since WHERE { GRAPH ?focus { ?s <urn:missing> ?since } }",
+    )
+    .bind(
+        Exact::new(format!("urn:iki:ui:lens:instance:{SECRET}")),
+        fixed("alert-lenses", "application/json", r#"["alerts"]"#.into()),
+    );
+    let kernel = common::host_with(None, vec![Arc::new(space) as Arc<dyn Space>]);
+    let n = view(&kernel, "alerts", SECRET, &Capability::root()).unwrap();
+    assert_eq!(
+        said(&n),
+        format!("Alerts: the query found nothing for {SECRET}.")
+    );
+    let n = view_with(&kernel, "alerts", SECRET, &[("since", "08:00")]).unwrap();
+    assert_eq!(body(&n).kind, "text");
+    assert_eq!(
+        text(&body(&n).properties["content"]),
+        "Alerts (alerts): nothing since 08:00."
+    );
+    assert!(of(&n, "table").is_empty());
+    let page = html(
+        &kernel,
+        &format!("lens:alerts:resource:{SECRET}"),
+        &[("lens", "alerts"), ("since", "<b>{focus}</b>")],
+    );
+    assert!(
+        page.contains("Alerts (alerts): nothing since &lt;b&gt;{focus}&lt;/b&gt;."),
+        "{page}"
+    );
+    assert!(!page.contains("<b>"));
+    assert!(
+        checked_box(&page) && page.contains("method=\"get\"") && page.contains(">Show</button>"),
+        "{page}"
+    );
+    assert!(matches!(
+        view_with(&kernel, "alerts", SECRET, &[("since", "forged")]),
+        Err(Error::InvalidArgument { .. })
+    ));
+}
+
+#[test]
+fn empty_sentence_for_graphs_and_constructed_models_keeps_denials_distinct() {
+    let query = "CONSTRUCT { ?s ?p ?o } WHERE { GRAPH ?focus { ?s ?p ?o } FILTER(false) }";
+    let default = construct_host("missing", 5, query);
+    let n = view(&default, "missing", SECRET, &Capability::root()).unwrap();
+    assert_eq!(
+        said(&n),
+        format!("Built: the query constructed nothing for {SECRET}.")
+    );
+
+    for renderer in ["graph", "construct"] {
+        let space = lens(
+            host_lenses(),
+            "missing",
+            &format!(
+                r#"{{"renderer":"{renderer}","bound":5,"legend":"Alerts","graphs":["{{focus}}"],"empty":"No alerts."}}"#
+            ),
+            query,
+        );
+        let kernel = common::host_with(None, vec![Arc::new(space) as Arc<dyn Space>]);
+        let n = view(
+            &kernel,
+            "missing",
+            SECRET,
+            &Capability::scoped([SECRET_READ]),
+        )
+        .unwrap();
+        assert_eq!(said(&n), "No alerts.");
+        assert!(of(&n, "scene").is_empty());
+        let n = view(
+            &kernel,
+            "missing",
+            SECRET,
+            &Capability::scoped(["urn:cap:nothing"]),
+        )
+        .unwrap();
+        assert!(
+            said(&n).contains("withheld") && !said(&n).contains("No alerts."),
+            "{n:?}"
+        );
+    }
+}
+
+#[test]
+fn empty_sentence_does_not_replace_a_false_answer_or_a_malformed_result() {
+    let space = lens(
+        host_lenses(),
+        "ask",
+        r#"{"renderer":"table","bound":5,"legend":"Alerts","graphs":["{focus}"],"empty":"No alerts."}"#,
+        "ASK WHERE { GRAPH ?focus { ?s <urn:missing> ?o } }",
+    );
+    let kernel = common::host_with(None, vec![Arc::new(space) as Arc<dyn Space>]);
+    let n = view(&kernel, "ask", SECRET, &Capability::root()).unwrap();
+    assert_eq!(of(&n, "table").len(), 1);
+    assert!(
+        said(&n).contains("no") && !said(&n).contains("No alerts."),
+        "{n:?}"
+    );
+    assert!(
+        matches!(ikigai_ui::lens::rows(br#"{"results":{}}"#, 5), Err(Error::InvalidArgument { name, .. }) if name == "result")
+    );
+}
+
+#[test]
+fn empty_sentence_refuses_bad_templates_and_limits_expansion() {
+    for template in [
+        " ",
+        "{",
+        "}",
+        "{}",
+        "{?row}",
+        "{facet:unknown}",
+        "{scopes}",
+        "{focus}{bad}",
+    ] {
+        let data =
+            serde_json::json!({"renderer":"table","bound":5,"legend":"Alerts","empty":template});
+        let error =
+            ikigai_ui::lens::Lens::parse(data.to_string().as_bytes(), "alerts").unwrap_err();
+        assert!(
+            matches!(error, Error::InvalidArgument { name, detail } if name == "lens" && detail.contains("empty")),
+            "{template}"
+        );
+    }
+    let data = serde_json::json!({"renderer":"table","bound":5,"legend":"x".repeat(1024),"graphs":["{focus}"],"empty":"{legend}".repeat(65)});
+    let space = lens(
+        host_lenses(),
+        "large",
+        &data.to_string(),
+        "SELECT ?focus ?s WHERE { GRAPH ?focus { ?s <urn:missing> ?o } }",
+    );
+    let kernel = common::host_with(None, vec![Arc::new(space) as Arc<dyn Space>]);
+    assert!(
+        matches!(view(&kernel, "large", SECRET, &Capability::root()), Err(Error::InvalidArgument { name, detail }) if name == "lens" && detail.contains("too large"))
+    );
+}

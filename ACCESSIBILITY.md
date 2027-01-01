@@ -502,6 +502,21 @@ adds that people read:
 Each name in those sentences is escaped as every echoed name is (`echo`), so a crafted IRI
 cannot insert markup or control characters.
 
+## A lens's sentence for an empty answer (ledger #5657)
+
+With no rows or constructed nodes, a lens can explain the result in its own words, such
+as "No alerts since the shift started at 08:00." The sentence is one ordinary `text`
+node after the lens controls and any filter and context descriptions. HTML renders it
+as a paragraph. There is no new focus stop, live region or drawing. A withheld answer
+keeps the refusal and a nonempty answer keeps its renderer and text equivalent.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Text and escaping | Pass | `empty_sentence_fills_only_chosen_facets_once_as_text` checks the model, escaped HTML and native GET form. |
+| Keyboard with JavaScript disabled | Pass | Playwright 1.64.0, Chromium 156.0.8078.4, rendered Alerts fixture from `tests/lens.rs`. Tab to "Since: 08:00", Space to check, Tab to Show, Enter to submit. The accessibility tree included the checked box and the paragraph "Alerts (alerts): nothing since 08:00." |
+| Automated WCAG A and AA checks | Pass | axe-core 4.13.0 in the same Chromium version on the rendered empty Alerts page, zero violations for WCAG 2.0, 2.1 and 2.2 A and AA rules available in axe. |
+| Screen reader | Blocked | No live screen reader session was available. The Chromium accessibility tree was checked separately. |
+
 ## Contributing
 
 Read this file before changing anything listed above, and keep the rules above. A page composed

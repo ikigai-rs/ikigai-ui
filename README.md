@@ -642,6 +642,24 @@ radio lens chooser, linked selection, and checkbox facets. Queries still run und
 the caller's capability and the store's time and answer budgets. A denied graph is
 reported as withheld in words.
 
+A lens can give a successful empty answer its own sentence. For example, a host that
+labels a view context "08:00" for the start of a shift can put
+`"empty": "No alerts since the shift started at {context}."` in the lens JSON.
+Use a time that describes the actual query window. The sentence does not filter the query.
+
+| Slot | Value already available to the view |
+|---|---|
+| `{focus}` | The resource IRI |
+| `{lens}`, `{legend}` | The lens name and its heading |
+| `{context}`, `{as-of}` | The named context's label and its UTC instant |
+| `{facet:since}` | The selected value of a declared facet named `since` |
+
+A sentence can also be literal text. Values are inserted once as plain text. If the lens
+omits `empty` or a slot has no value, the view uses its usual sentence. Blank templates,
+unmatched braces, unknown slots and undeclared facets are refused. The filled text is
+limited to 64 KiB. Only zero rows or an empty constructed graph use the sentence.
+An ASK answer of "no", a refusal and a result past the bound keep their own wording.
+
 Each facet checkbox says how many rows choosing it would select (ledger #3945), as its
 description: "Selects 4 rows.", "Selects no rows.", or "Selects more than {bound} rows."
 past the answer window. A count is the very result request the view makes when that value
