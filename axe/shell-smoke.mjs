@@ -512,8 +512,11 @@ await check("the chooser is reached and changed from the keyboard", async (page)
   if (!reached) return "Tab never reached the chooser";
   const name = await page.evaluate(() => document.activeElement.labels[0].textContent);
   if (name !== "Theme") return `the chooser is labeled ${JSON.stringify(name)}`;
-  await page.keyboard.press("ArrowDown");
-  if ((await page.getAttribute("html", "data-theme")) !== "light") return "ArrowDown did not choose light";
+  // A closed native select opens its picker on ArrowDown on macOS. Use
+  // typeahead there, as for the other form choices in rearrange.spec.mjs.
+  const key = process.platform === "darwin" ? "l" : "ArrowDown";
+  await page.keyboard.press(key);
+  if ((await page.getAttribute("html", "data-theme")) !== "light") return `${key} did not choose light`;
 });
 
 // With no script, the form is the chooser: Apply shows, and submitting it asks for the page
@@ -1037,7 +1040,7 @@ async function workspacePage(page, answer = { status: 200, body: "" }) {
   const posts = [];
   await page.route(editUrl, async (route) => {
     posts.push(Object.fromEntries(new URLSearchParams(route.request().postData() || "")));
-    if (answer.delay) await new Promise((ok) => setTimeout(ok, answer.delay));
+    if (answer.hold) await answer.hold;
     await route.fulfill({ status: answer.status, contentType: "text/plain", body: answer.body });
   });
   await page.goto(WORKSPACE);
@@ -1325,11 +1328,16 @@ await check("a drag stops where either pane would go under 16rem, and no share u
 });
 
 await check("saves go one at a time, in order, each against the version the one before wrote", async (page) => {
-  const posts = await workspacePage(page, { status: 200, body: "", delay: 400 });
+  // Keep the first request in flight until the check, even if the second
+  // drag itself takes longer than a simulated network delay.
+  let release;
+  const hold = new Promise((resolve) => { release = resolve; });
+  const posts = await workspacePage(page, { status: 200, body: "", hold });
   const dx = await pixels(page, 50);
   await mouseDrag(page, dx, () => page.mouse.up());
   await mouseDrag(page, dx, () => page.mouse.up());
   await page.waitForTimeout(100);
+  release();
   if (posts.length !== 1) return `${posts.length} saves in flight at once`;
   await page.waitForTimeout(900);
   if (posts.length !== 2) return `${posts.length} saves, not 2`;

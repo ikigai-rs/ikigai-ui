@@ -805,8 +805,14 @@ fn verify(
     };
     let label = property(node, "label").unwrap_or_default();
     match probe {
-        "element" => {
-            let want = argument.ok_or("element names no element")?;
+        "element" | "field-control" => {
+            let want = match probe {
+                "field-control" if property(node, "input").as_deref() == Some("textarea") => {
+                    "textarea"
+                }
+                "field-control" => "input",
+                _ => argument.ok_or("element names no element")?,
+            };
             if subject.name != want {
                 return Err(format!("the subject is <{}>, not <{want}>", subject.name));
             }
@@ -1573,6 +1579,25 @@ fn a_broken_face_fails_its_probes() {
         r#"{"kind":"field","properties":{"label":"Email","name":"email","required":"true","error":"Has an @."}}"#,
     );
     let good_field = r#"<div class="ui-field"><label for="ui-n">Email</label> <input id="ui-n" name="email" type="email" aria-required="true" aria-invalid="true" aria-describedby="ui-n-description ui-n-error"><p class="ui-hint" id="ui-n-description"></p><p class="ui-note" id="ui-n-error">Has an @.</p></div>"#;
+    let multiline = node(
+        r#"{"kind":"field","properties":{"label":"Notes","name":"notes","input":"textarea"}}"#,
+    );
+    assert!(verify(
+        "field-control",
+        None,
+        &multiline,
+        "<input type=textarea>",
+        &sheets
+    )
+    .is_err());
+    assert!(verify(
+        "field-control",
+        None,
+        &multiline,
+        "<textarea></textarea>",
+        &sheets
+    )
+    .is_ok());
     for (probe, argument, node, html) in [
         (
             "element",

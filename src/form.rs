@@ -10,6 +10,9 @@
 //! Both readers come down to one list of [`Input`]s and one function, [`form`], so the two
 //! cannot drift: the same model gives the same form whichever face it arrives in.
 //!
+//! For a host-defined form with lists, dependent controls and choices read under the
+//! viewer's capability, see [`Plan`]. It uses the same core nodes and validates submissions.
+//!
 //! ## From an input to a field
 //!
 //! | the model says | the node |
@@ -24,15 +27,19 @@
 //! | `xsd:date` / `format: date` | `input: date` |
 //! | `xsd:anyURI` or an RDF class / `format: uri`, `iri` (and `-reference`) | `input: url` |
 //! | `schema:Text` / `format: long-text` | `input: textarea` (long text) |
+//! | array of strings | a text area with one value per line (see [`lines`]) |
 //! | anything else | `input: text` |
 //!
 //! ## Why no OpenAPI crate
 //!
 //! The crates that read OpenAPI either stop at 3.0 (`openapiv3`) or model all of 3.1 with a
-//! dependency tree far larger than the five schema keywords read here (`oas3`, and it is not
+//! dependency tree far larger than the schema keywords read here (`oas3`, and it is not
 //! on the shared host's vetted list). The subset, `requestBody` → its JSON (or form-encoded)
-//! schema → `properties` in order, `required`, `enum`, `default`, `type` and `format`, a local
+//! schema → `properties` in order, `required`, `enum`, `default`, `items`, `type` and `format`, a local
 //! `$ref` to `#/components/schemas/…`, lives in this one module, over `serde_json`.
+
+mod plan;
+pub use plan::{lines, Answer, Control, Field, Options, Plan, Submission};
 
 use std::collections::BTreeMap;
 
@@ -112,27 +119,11 @@ fn text(p: &str, v: &str) -> (String, Value) {
 /// resource's name) and `verb` sink, `action` the same when it is a URL a door can post to, and a
 /// field or choice per input, then a submit button. Validated before it is answered.
 pub fn form(label: &str, summary: &str, resource: &str, inputs: &[Input]) -> Result<Node, Error> {
-    let label = if label.trim().is_empty() {
-        resource
-    } else {
-        label
-    };
     let description = if summary.trim().is_empty() {
         GENERATED.to_string()
     } else {
         format!("{} {GENERATED}", summary.trim())
     };
-    let mut properties: BTreeMap<String, Value> = [
-        text("label", label),
-        text("description", &description),
-        text("resource", resource),
-        text("verb", "sink"),
-        text("method", "post"),
-    ]
-    .into();
-    if ikigai_fn::html::safe_href(resource).is_some_and(|h| h == resource) {
-        properties.insert("action".into(), Value::Text(resource.to_string()));
-    }
     let mut children = Vec::new();
     for i in inputs {
         if i.name.is_empty() {
@@ -188,6 +179,34 @@ pub fn form(label: &str, summary: &str, resource: &str, inputs: &[Input]) -> Res
         properties: [text("label", "Submit")].into(),
         children: Vec::new(),
     });
+    assemble(label, resource, Some(description), children)
+}
+
+// Both generated and host-declared forms use the same submission path.
+fn assemble(
+    label: &str,
+    resource: &str,
+    description: Option<String>,
+    children: Vec<Node>,
+) -> Result<Node, Error> {
+    let label = if label.trim().is_empty() {
+        resource
+    } else {
+        label
+    };
+    let mut properties: BTreeMap<String, Value> = [
+        text("label", label),
+        text("resource", resource),
+        text("verb", "sink"),
+        text("method", "post"),
+    ]
+    .into();
+    if let Some(description) = description {
+        properties.insert("description".into(), Value::Text(description));
+    }
+    if ikigai_fn::html::safe_href(resource).is_some_and(|h| h == resource) {
+        properties.insert("action".into(), Value::Text(resource.to_string()));
+    }
     let node = Node {
         replacement: None,
         hint: Default::default(),
@@ -332,6 +351,9 @@ struct Schema {
     format: Option<String>,
     #[serde(default)]
     description: String,
+    // OpenAPI 3.1 also permits boolean schemas. Only inspect an object
+    // on the array property we actually render.
+    items: Option<serde_json::Value>,
     properties: Option<Ordered>,
     #[serde(default)]
     required: Vec<String>,
@@ -378,9 +400,9 @@ fn lexical(v: &serde_json::Value) -> Option<String> {
     }
 }
 
-fn openapi_type(s: &Schema) -> InputType {
+fn schema_type(s: &Schema) -> &str {
     // 3.1 allows a list of types (`["string", "null"]`): the first that is not null.
-    let kind = match &s.kind {
+    match &s.kind {
         Some(serde_json::Value::String(t)) => t.as_str(),
         Some(serde_json::Value::Array(ts)) => ts
             .iter()
@@ -388,8 +410,11 @@ fn openapi_type(s: &Schema) -> InputType {
             .find(|t| *t != "null")
             .unwrap_or("string"),
         _ => "string",
-    };
-    match (kind, s.format.as_deref()) {
+    }
+}
+
+fn openapi_type(s: &Schema) -> InputType {
+    match (schema_type(s), s.format.as_deref()) {
         ("integer" | "number", _) => InputType::Integer,
         ("boolean", _) => InputType::Boolean,
         (_, Some("date")) => InputType::Date,
@@ -418,6 +443,39 @@ fn resolve<'a>(doc: &'a Doc, s: &'a Schema, at: &str) -> Result<&'a Schema, Erro
         return Err(invalid("doc", format!("{at}: `{r}` is itself a $ref")));
     }
     Ok(target)
+}
+
+fn string_array(doc: &Doc, property: &Schema, at: &str) -> Result<bool, Error> {
+    if schema_type(property) != "array" {
+        return Ok(false);
+    }
+    let Some(items) = property.items.as_ref().filter(|v| v.is_object()) else {
+        return Ok(false);
+    };
+    let schema = Schema::deserialize(items)
+        .map_err(|_| invalid("doc", format!("{at}: invalid array items")))?;
+    let item = resolve(doc, &schema, at)?;
+    Ok(item.kind.is_some() && schema_type(item) == "string")
+}
+
+// A value containing a line break would round-trip as two entries. A blank
+// one would disappear. Reject both without echoing the default.
+fn list_default(default: &serde_json::Value, name: &str, at: &str) -> Result<String, Error> {
+    let bad = || {
+        invalid(
+            "doc",
+            format!("{at}: `{name}` needs one nonempty string per line"),
+        )
+    };
+    let mut values = Vec::new();
+    for value in default.as_array().ok_or_else(bad)? {
+        let value = value.as_str().ok_or_else(bad)?;
+        if value.trim().is_empty() || value.contains(['\r', '\n', '\0']) {
+            return Err(bad());
+        }
+        values.push(value);
+    }
+    Ok(values.join("\n"))
 }
 
 /// The form for operation `op` (its `operationId`) of the OpenAPI 3.1 document `doc`. The
@@ -468,6 +526,22 @@ pub fn from_openapi(doc_iri: &str, doc: &[u8], op: &str) -> Result<Node, Error> 
     let mut inputs = Vec::new();
     for (name, property) in schema.properties.iter().flat_map(|p| &p.0) {
         let property = resolve(&doc, property, &at)?;
+        if string_array(&doc, property, &at)? {
+            let default = property
+                .default
+                .as_ref()
+                .map(|v| list_default(v, name, &at))
+                .transpose()?;
+            inputs.push(Input {
+                name: name.clone(),
+                summary: format!("{} {}", property.description, plan::LINES),
+                required: schema.required.contains(name),
+                input: InputType::LongText,
+                one_of: None,
+                default,
+            });
+            continue;
+        }
         let one_of = match &property.one_of {
             None => None,
             Some(values) => Some(

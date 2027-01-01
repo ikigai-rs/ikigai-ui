@@ -115,7 +115,7 @@ pub const HINT_TEMPLATE_PREFIX: &str = "urn:iki:ui:template:hint:";
 /// the viewer may write neither nor copy, marked `data-ui-write-note` (ledger #3954); a
 /// view's count of the selection it holds (ledger #3942); and a selection link with the home
 /// link kept beside it as "Open" (ledger #3955).
-pub const HINT_TEMPLATES: [crate::Artifact; 17] = [
+pub const HINT_TEMPLATES: [crate::Artifact; 18] = [
     crate::Artifact {
         iri: "urn:iki:ui:template:hint:link-select",
         id: "ui-template-hint",
@@ -178,6 +178,13 @@ pub const HINT_TEMPLATES: [crate::Artifact; 17] = [
         file: "template/hint/group-pane.html",
         media_type: crate::HTML,
         bytes: include_bytes!("../assets/template/hint/group-pane.html"),
+    },
+    crate::Artifact {
+        iri: "urn:iki:ui:template:hint:field-textarea",
+        id: "ui-template-hint",
+        file: "template/hint/field-textarea.html",
+        media_type: crate::HTML,
+        bytes: include_bytes!("../assets/template/hint/field-textarea.html"),
     },
     crate::Artifact {
         iri: "urn:iki:ui:template:hint:field-hidden",
@@ -603,6 +610,41 @@ struct Table {
 #[derive(Clone)]
 pub(crate) struct Renders(Arc<std::sync::Mutex<Table>>);
 
+/// A host's handle to its HTML face for a script-free form update. Mount the
+/// space returned by [`forms`] in the same kernel as the form's Sink.
+#[derive(Clone)]
+pub struct FormRenderer(Renders);
+
+/// [`crate::space`] together with a handle for rendering a [`crate::form::Submission::Update`]
+/// directly in the response to a POST. No draft is stored in a URL or a session.
+pub fn forms() -> (ikigai_core::EndpointSpace, FormRenderer) {
+    let renders = Renders::default();
+    (crate::space_holding(renders.clone()), FormRenderer(renders))
+}
+
+impl FormRenderer {
+    /// Render a form generated in this invocation with the same templates as a
+    /// screen. The live model belongs to this capability only and expires on return.
+    pub async fn render(&self, inv: &Invocation<'_>, form: Node) -> Result<Representation, Error> {
+        if form.kind != "form" {
+            return Err(Error::InvalidArgument {
+                name: "form".into(),
+                detail: "Expected a form.".into(),
+            });
+        }
+        model::validate(&form)?;
+        let descriptor = crate::target::read_descriptor(inv, "html").await?;
+        let root = crate::target::compose(inv, &form, &descriptor).await?;
+        let rendering = self
+            .0
+            .hold(Arc::new(root), inv.capability)
+            .ok_or_else(|| too_many_rendering(self.0.table().max))?;
+        let iri =
+            Iri::parse(format!("{SCREEN_PREFIX}{}:node:n", rendering.name)).expect("a render name");
+        inv.issue(Request::new(Verb::Source, iri)).await
+    }
+}
+
 impl Default for Renders {
     fn default() -> Self {
         Self::at_most(MAX_HELD)
@@ -962,6 +1004,7 @@ async fn view(
         "group" if layout(node, crate::workspace::PANE).is_some() => "group-pane",
         "group" if layout(node, crate::workspace::MENU).is_some() => "group-menu",
         "link" if select_link(node).is_some() => "link-select",
+        "field" if text_of(node, "input") == Some("textarea") => "field-textarea",
         "field" if property(node, "input").as_deref() == Some("hidden") => "field-hidden",
         // Restore (only on a maximized page, which says its sentence as `#ui-said`) is described
         // by that sentence (ledger #3953).

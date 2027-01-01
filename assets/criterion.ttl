@@ -86,7 +86,7 @@ c:blocked a rdf:Property ; rdfs:label "blocked" ; rdfs:comment "What keeps the c
 c:Check-type sh:path rdf:type ; sh:hasValue c:Check ; sh:maxCount 1 .
 c:Check-mode sh:path c:mode ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^(see|hear)$" .
 c:Check-statement sh:path c:statement ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:minLength 1 .
-c:Check-probe sh:path c:probe ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^(element|attribute|contains|focusable|no-tab-stop|focus-visible|name-from-content|name-from-label|labelled-by|aria-label|heading-level|content|caption|header-scope|items|alt|value|quiet|open-state|range|replacement|href|described-by|required|invalid|text-scales|tab-stop|toggles)$" .
+c:Check-probe sh:path c:probe ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^(element|field-control|attribute|contains|focusable|no-tab-stop|focus-visible|name-from-content|name-from-label|labelled-by|aria-label|heading-level|content|caption|header-scope|items|alt|value|quiet|open-state|range|replacement|href|described-by|required|invalid|text-scales|tab-stop|toggles)$" .
 c:Check-argument sh:path c:argument ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:minLength 1 .
 c:Check-blocked sh:path c:blocked ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^(toolkit)$" .
 

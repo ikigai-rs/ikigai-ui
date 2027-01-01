@@ -103,6 +103,17 @@ is the host's to keep accessible.
   pointer, with no script and no ARIA written; the body is in the tab order and the accessibility
   tree only while open. Expanded: a `<section>` named by the summary (`aria-label`) with the
   summary as a real heading at its `level` and the body always shown.
+- **Lists and dependent fields** (ledger #5651). Tab reaches each labeled control in
+  reading order. A multiline field is a native text area. Enter starts a new line.
+  A list says “Enter one value per line. Blank lines are ignored.” A checkbox group
+  names the list and says “Choose at least one.” or “Choose any that apply.”
+  Space toggles each labeled box. A select starts at “Choose an option” and gives the
+  resource's labels in words. An empty set says “No options available”. A secret
+  name is a select with the hint “Choose a secret name. Never enter its value.”
+  A controlling choice says “Choose an option, then select Update fields.”
+  Enter on **Update fields** posts the choices and returns the applicable controls.
+  Inactive fields are absent from the page and tab order. **Submit** sends the answers.
+  Both buttons work without script. Refusals use the existing field and form feedback.
 - **The embedded 3D scene** (PR 41) is never the only form of what it shows: a `scene` without a
   `replacement` is refused, and the replacement (the gallery's: a table with a row per edge of the
   graph, row headers on the subject) is the accessible form. On the HTML face it is always on the
@@ -116,6 +127,10 @@ is the host's to keep accessible.
   The scene moves only when the viewer moves it, so `prefers-reduced-motion` needs nothing more.
 
 ### The native (GPUI) face
+
+- **Update fields** replaces that form's controls in tab order and says “Fields updated.”
+  The window keeps edits in other forms. The new controls are the same labeled choices,
+  checkboxes and text fields as in the HTML model. Enter in a multiline field adds a line.
 
 - It draws only with the palettes, read as `urn:iki:ui:palette:{name}` through the kernel: light,
   dark and high contrast, `auto` following the window's light or dark appearance live. No color is
@@ -185,7 +200,7 @@ test (tab order and toggles) are in a window test CI does not run (below).
 ## How it is tested
 
 Every named check has a result: Pass, Fail or Blocked, with evidence. A Pass covers only the
-stated check, not overall accessibility. Each Pass below was run on main at a60eb0e on
+stated check, not overall accessibility. Unless a row gives another date, each Pass below was run on main at a60eb0e on
 2026-11-12: the cargo tests locally (`cargo test --workspace`, cargo 1.99.0, Linux, all passed)
 and in CI's `ci / fmt · clippy · test` job; the browser checks in CI's `axe (WCAG 2.2 AA)` job
 ([run 43319333090](https://github.com/ikigai-rs/ikigai-ui/actions/runs/43319333090)), Node 22,
@@ -216,6 +231,8 @@ WebKit 27.2 and Node 24.
 | A 403 leaves its control focusable, `aria-disabled` and inert (PR 68) | Pass | `axe/shell-smoke.mjs`, "a 403 leaves its control focusable, aria-disabled, and inert; markup in a refusal is text". |
 | A GET rides out a 502, 503, 504 or no answer; "Reconnecting…" said once, politely, focus kept; POST never resent | Pass | `axe/shell-smoke.mjs` (seven retry checks, ledger #3810). Scripted in Chromium; not what a screen reader says. |
 | Live views refetch quietly, keep focus; a refused stream said once | Pass | `axe/shell-smoke.mjs` (ten live-view checks). |
+| Lists, resource choices, conditional fields and secret names | Pass | 2026-12-31 on macOS with Cargo 1.100.1, Playwright 1.64.0, Chromium 156.0.8078.4 and axe-core 4.13.0. `axe/aria.spec.mjs` drives the keyboard with script off and on. `axe/check.mjs` checks both forms in three media settings. `tests/form_plan.rs` checks the text face and real form POST. The GPUI window test `updating_a_choice_replaces_only_its_forms_controls` checks selection, focus order and text entry. |
+| Screen-reader announcements for the new forms | Blocked | No screen reader was run for these forms. Chromium's accessibility tree checks names and descriptions. GPUI has no accessibility tree. |
 | Theme chooser: label, choices in words, keyboard, no-script Apply, kept in this browser | Pass | `tests/pages.rs` (snapshots in each theme), `tests/chooser.rs`, `axe/shell-smoke.mjs` (four chooser checks). |
 | Automated checker: axe, WCAG 2.0, 2.1 and 2.2 A and AA rules | Pass | `axe/check.mjs`: 63 pages (every demo page in every theme, the gallery, elements and lens pages, the preferences page, the debugger's pages, and each of the demo's four ui-configs' entry screens, `/config-{default,compact,simplified,focus}.html`) x 3 media settings, 0 failures ("63 page(s) x 3 media settings, 0 failure(s)", the `axe` job on PR 124, [run 51379135592](https://github.com/ikigai-rs/ikigai-ui/actions/runs/51379135592)), under the door default CSP. Includes axe's target-size rule (SC 2.5.8). axe finds only what rules can find. |
 | Accessibility tree: each kind's role and name (PR 69) | Pass | `axe/aria.spec.mjs` (`toMatchAriaSnapshot`), 14 tests passed, run at the end of `axe/shell-smoke.mjs`. Covers Chromium's tree for buttons, links, fields with hint-then-error descriptions, the radio group, checkboxes, the table, card, key-value, tag-list, meter, image, figure, disclosure's expanded state and `#status`; each expectation derived from its kind's html criterion. Not what a screen reader says. |

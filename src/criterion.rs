@@ -71,11 +71,13 @@ pub const TARGETS: [&str; 2] = ["html", "gpui"];
 /// a `<details>`'s `<summary>`.
 ///
 /// - `element` (argument: an element name): the subject is that element.
+/// - `field-control`: the subject is a native `<textarea>` for a multiline field or an
+///   `<input>` for any other field.
 /// - `attribute` (argument: `name=value`): the subject carries the attribute with that value.
 /// - `contains` (argument: `tag`, `tag[name]` or `tag[name=value]`): an element in the node's
 ///   HTML matches.
 /// - `focusable`: the control is in the tab order natively: a `<button>`, an `<a href>`, an
-///   `<input>`, a `<select>` or a `<summary>`, not `disabled`, with no negative `tabindex`.
+///   `<input>`, a `<textarea>`, a `<select>` or a `<summary>`, not `disabled`, with no negative `tabindex`.
 /// - `no-tab-stop`: nothing in the node's HTML is in the tab order: no control, no
 ///   `tabindex` of 0 or more.
 /// - `focus-visible`: the token stylesheet draws a `:focus-visible` outline of at least 2px in
@@ -109,8 +111,9 @@ pub const TARGETS: [&str; 2] = ["html", "gpui"];
 /// - `invalid`: `aria-invalid` is `true` exactly when the node carries an `error`.
 /// - `text-scales`: no stylesheet the page loads sets a font size in `px`, so text follows the
 ///   reader's text size.
-pub const PROBES: [&str; 26] = [
+pub const PROBES: [&str; 27] = [
     "element",
+    "field-control",
     "attribute",
     "contains",
     "focusable",

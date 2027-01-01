@@ -7,11 +7,11 @@
         "https://github.com/tmobile/magentaA11y/blob/f5132b4fc73cfa700c236a8da88f0276024b68c3/public/content/documentation/web/component/text-input.md",
         "https://github.com/charlietriplett/atomica11y-skills/blob/4b8b1e712fd924517a2f2fd75b5479f123ba9704/atomica11y-skills/accessible-web/input-text.md"
       ],
-      "semantics": "A native <input> of the field's input type, named by a visible <label for> (never a placeholder), its hint and its error in text the input points at with aria-describedby, required and invalid stated with aria-required and aria-invalid.",
+      "semantics": "A native <input> or, for multiple lines, a <textarea>, named by a visible <label for> (never a placeholder), its hint and its error in text the input points at with aria-describedby, required and invalid stated with aria-required and aria-invalid.",
       "keyboard": [
         { "key": "Tab", "outcome": "Focus moves to the input and is strongly visually indicated." },
         { "key": "Typing", "outcome": "Enters text in the input; a checkbox field toggles with Space instead." },
-        { "key": "Enter", "outcome": "Submits the field's form." }
+        { "key": "Enter", "outcome": "Starts a new line in a text area. In a single-line text input, submits the form." }
       ],
       "name": "The field's label, the same words as the visible label.",
       "role": "The input's type: text input, email, password, checkbox and so on.",
@@ -22,7 +22,7 @@
         { "mode": "see", "statement": "WHEN I zoom the page to 400% I SEE the label above or beside its input, the hint and error under it, and no horizontal scrolling." }
       ],
       "check": [
-        { "mode": "see", "statement": "The face emits a native <input> element.", "probe": "element", "argument": "input" },
+        { "mode": "see", "statement": "The face emits a native <textarea> for multiple lines or an <input> otherwise.", "probe": "field-control" },
         { "mode": "see", "statement": "WHEN I use the Tab key I SEE focus reach the input: it is in the tab order, not disabled and with no negative tabindex.", "probe": "focusable" },
         { "mode": "see", "statement": "WHEN the input has focus I SEE a focus ring of at least 2px in the focus color.", "probe": "focus-visible" },
         { "mode": "see", "statement": "I SEE a label that stays visible, tied to the input by for and id, with the field's label as its text.", "probe": "name-from-label" },

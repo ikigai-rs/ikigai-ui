@@ -346,3 +346,70 @@ test("the status region says a refusal, naming the control", async ({ page }) =>
       - paragraph: "Load details: not found"
   `);
 });
+
+for (const javaScriptEnabled of [false, true]) {
+  test.describe(`dependent fields with script ${javaScriptEnabled ? "on" : "off"}`, () => {
+    test.use({ javaScriptEnabled });
+    test("a keyboard can update the form and send several values and a secret name", async ({ page }) => {
+      const posts = [];
+      const draft = readFileSync(`${dir}/updated.html`, "utf8");
+      await page.route("**/resolution/iri/**", async (route) => {
+        posts.push(new URLSearchParams(route.request().postData()));
+        const body = posts.length === 1
+          ? (javaScriptEnabled ? draft.match(/<form [^>]*data-ui-form[^>]*>.*?<\/form>/s)[0] : draft)
+          : "<p>Saved</p>";
+        await route.fulfill({ contentType: "text/html", body });
+      });
+      await open(page, "/edit.html");
+      const form = page.getByRole("form", { name: "Edit" });
+      const source = form.getByRole("combobox", { name: "Source" });
+      await expect(form.getByRole("textbox", { name: "Directory" })).toHaveCount(0);
+      await source.focus();
+      const key = (name) => page.keyboard.press(name);
+      await key("p");
+      await key("Tab");
+      await key("f");
+      await key("Tab");
+      await key("Tab");
+      await key("Tab");
+      await expect(form.getByRole("button", { name: "Update fields" })).toBeFocused();
+      await key("Enter");
+      const read = form.getByRole("checkbox", { name: "Read files" });
+      await expect(read).toBeVisible();
+      expect(Object.fromEntries(posts[0])).toEqual({
+        source: "public", kind: "folder", tags: "", key: "", _action: "update",
+      });
+      await expect(form.getByRole("textbox", { name: "Socket" })).toHaveCount(0);
+      await source.focus();
+      await key("Tab");
+      await expect(read).toBeFocused();
+      await key("Space");
+      await key("Tab");
+      await key("Space");
+      await key("Tab");
+      await key("Tab");
+      await expect(form.getByRole("textbox", { name: "Directory" })).toBeFocused();
+      await page.keyboard.type("docs");
+      await key("Tab");
+      const tags = form.getByRole("textbox", { name: "Tags" });
+      await expect(tags).toHaveAccessibleDescription(/one value per line/);
+      await page.keyboard.type("one");
+      await key("Enter");
+      await page.keyboard.type("two");
+      await key("Tab");
+      const secret = form.getByRole("combobox", { name: "Secret name" });
+      await expect(secret).toBeFocused();
+      await expect(secret).toHaveAccessibleDescription(/Never enter its value/);
+      await key("b");
+      await key("Tab");
+      await key("Tab");
+      await expect(form.getByRole("button", { name: "Submit" })).toBeFocused();
+      await key("Enter");
+      await expect(page.getByText("Saved")).toBeVisible();
+      expect(Object.fromEntries(posts[1])).toEqual({
+        source: "public", "rights.read": "on", "rights.add": "on", kind: "folder",
+        directory: "docs", tags: expect.stringMatching(/^one\r?\ntwo$/), key: "backup_1", _action: "submit",
+      });
+    });
+  });
+}

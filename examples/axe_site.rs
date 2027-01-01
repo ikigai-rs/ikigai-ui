@@ -4,6 +4,8 @@
 
 #[path = "../tests/common/mod.rs"]
 mod common;
+#[path = "../tests/common/planned.rs"]
+mod planned;
 
 use std::path::PathBuf;
 
@@ -155,6 +157,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         files.push((
             format!("/{screen}.html"),
             common::HTML.to_string(),
+            page.into_bytes(),
+        ));
+    }
+    // A form before and after a real Update fields POST. The keyboard check
+    // serves the resulting draft in response to the browser's matching request.
+    let edit = planned::fixture();
+    let updated = planned::post(&edit, "source=public&kind=folder&tags=&key=&_action=update")?;
+    for (name, body) in [
+        ("edit", common::source(&edit, planned::HTML)?),
+        ("updated", updated),
+    ] {
+        let body = String::from_utf8(body.bytes)?;
+        let page = format!(
+            "{head}<main id=\"main\" tabindex=\"-1\">\n<h1>Settings</h1>\n<h2>Access</h2>\n{body}\n</main>{tail}"
+        );
+        files.push((
+            format!("/{name}.html"),
+            common::HTML.into(),
             page.into_bytes(),
         ));
     }

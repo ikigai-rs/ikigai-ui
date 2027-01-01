@@ -130,7 +130,8 @@ pub const SCENE_FRAME: (u32, u32) = (640, 360);
 
 struct FormState {
     feedback: Feedback,
-    pending: Option<Pending<()>>,
+    pending: Option<Pending<Option<Snapshot>>>,
+    draft: Option<Snapshot>,
 }
 
 /// A native screen window, with local control state separate from its immutable model.
@@ -389,12 +390,19 @@ impl Screen {
             self.navigation_focus = (0..n).map(|_| cx.focus_handle()).collect();
             changed = true;
         }
-        for form in self.forms.values_mut() {
+        let mut drafts = Vec::new();
+        for (path, form) in &mut self.forms {
             if let Some(result) = form.pending.as_ref().and_then(Pending::poll) {
                 form.pending = None;
-                form.feedback.complete(result);
+                match result {
+                    Ok(Some(draft)) => drafts.push((path.clone(), draft)),
+                    other => form.feedback.complete(other.map(|_| ())),
+                }
                 changed = true;
             }
+        }
+        for (path, draft) in drafts {
+            self.update_form(&path, draft, cx);
         }
         #[cfg(feature = "scene")]
         {
@@ -544,6 +552,7 @@ impl Screen {
                     FormState {
                         feedback: Feedback::default(),
                         pending: None,
+                        draft: None,
                     },
                 );
             }
@@ -701,6 +710,27 @@ impl Screen {
         Ok(())
     }
 
+    // Replace only this form's controls, in the same place in the tab order.
+    // A neighboring form can have unsaved edits or its own outstanding request.
+    fn update_form(&mut self, path: &str, draft: Snapshot, cx: &mut Context<Self>) {
+        let prefix = format!("{path}/");
+        let start = self
+            .tab_order
+            .iter()
+            .position(|(p, _)| p.starts_with(&prefix))
+            .unwrap_or(self.tab_order.len());
+        let mut tail = self.tab_order.split_off(start);
+        tail.retain(|(p, _)| !p.starts_with(&prefix));
+        self.inputs.retain(|p, _| !p.starts_with(&prefix));
+        self.choices.retain(|p, _| !p.starts_with(&prefix));
+        self.focus.retain(|p, _| !p.starts_with(&prefix));
+        self.install(draft.root(), path, cx);
+        self.tab_order.extend(tail);
+        self.forms.get_mut(path).expect("just installed").draft = Some(draft);
+        self.message = "Fields updated.".into();
+        self.refocus = true;
+    }
+
     fn submit(&mut self, form: &Node, path: &str, button: &Node, cx: &mut Context<Self>) {
         if self.forms[path].pending.is_some() {
             return;
@@ -732,7 +762,7 @@ impl Screen {
         if let (Some(name), Some(value)) = (text(button, "name"), text(button, "value")) {
             values.insert(name.into(), value.into());
         }
-        let pending = self.worker.submit(form, values);
+        let pending = self.worker.submit_form(form, values);
         let state = self.forms.get_mut(path).unwrap();
         state.feedback = Feedback::default();
         state.pending = Some(pending);
@@ -791,7 +821,11 @@ impl Screen {
             "scene" => self.scene(node, path, form, cx),
             DISCLOSURE => self.disclosure(node, path, form, cx),
             "group" if ikigai_ui::model::is_columns(node) => self.columns(node, path, form, cx),
-            "form" | "group" | "list" | "nav" | "table" => self.container(node, path, form, cx),
+            "form" => {
+                let current = self.forms[path].draft.as_ref().map_or(node, Snapshot::root);
+                self.container(current, path, form, cx)
+            }
+            "group" | "list" | "nav" | "table" => self.container(node, path, form, cx),
             _ => self.leaf(node, path, form, cx),
         }
     }
@@ -2183,6 +2217,108 @@ mod tests {
                 text(s.snapshot.as_ref().unwrap().root(), "content"),
                 Some("New")
             );
+        });
+    }
+
+    #[gpui::test]
+    fn updating_a_choice_replaces_only_its_forms_controls(cx: &mut TestAppContext) {
+        use ikigai_core::{AsyncFnEndpoint, InvokeFuture};
+        use ikigai_ui::form::{Control, Field, Options, Plan, Submission};
+        const EDIT: &str = "urn:test:edit";
+        const PLAN: Plan<'_> = Plan {
+            label: "Settings",
+            resource: EDIT,
+            fields: &[
+                Field {
+                    name: "kind",
+                    label: "Kind",
+                    required: true,
+                    when: None,
+                    control: Control::Choice(Options::Fixed(&[("folder", "Folder")])),
+                },
+                Field {
+                    name: "directory",
+                    label: "Directory",
+                    required: true,
+                    when: Some(("kind", "folder")),
+                    control: Control::Text,
+                },
+            ],
+        };
+        let face = |bytes| {
+            Ok(Representation::new(
+                ReprType::new(ikigai_ui::model::MEDIA_TYPE),
+                bytes,
+            ))
+        };
+        let initial = AsyncFnEndpoint::new(
+            "initial",
+            move |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+                Box::pin(async move {
+                    let form = PLAN.render(inv).await?;
+                    let screen = serde_json::json!({"kind":"group","properties":{"label":"Settings"},"children":[
+                        form, {"kind":"form","properties":{"label":"Other"},"children":[
+                            {"kind":"field","properties":{"name":"notes","label":"Notes"}}
+                        ]}
+                    ]});
+                    face(serde_json::to_vec(&screen).unwrap())
+                })
+            },
+        );
+        let update =
+            AsyncFnEndpoint::new("update", move |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+                Box::pin(async move {
+                    let pairs = inv
+                        .request
+                        .args
+                        .keys()
+                        .map(|name| Ok((name.clone(), inv.inline_str(name)?.to_owned())))
+                        .collect::<Result<Vec<_>, ikigai_core::Error>>()?;
+                    let Submission::Update(form) = PLAN.submit(inv, pairs).await? else {
+                        panic!("unexpected write")
+                    };
+                    face(serde_json::to_vec(&form).unwrap())
+                })
+            });
+        let extra = EndpointSpace::new()
+            .bind(Exact::new("urn:iki:ui:screen:name:edit"), initial)
+            .bind(Exact::new(EDIT), update);
+        let worker = demo_worker(Some(extra));
+        let (screen, cx) =
+            cx.add_window_view(|window, cx| Screen::new(worker, "edit", Theme::Auto, window, cx));
+        settle(&screen, cx);
+        let focus = |p: &str, cx: &mut gpui::VisualTestContext| {
+            let handle = screen.update(cx, |s, _| s.focus[p].clone());
+            cx.update(|window, _| window.focus(&handle));
+        };
+        focus("//1/0", cx);
+        cx.simulate_input("Unsaved");
+        focus("//0/0/1", cx);
+        cx.simulate_keystrokes("space tab enter");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while screen.update(cx, |s, cx| {
+            s.poll(cx);
+            s.forms["//0"].pending.is_some()
+        }) {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        cx.run_until_parked();
+        assert_eq!(
+            tab_paths(&screen, cx),
+            ["//0/0/0", "//0/0/1", "//0/1", "//0/2", "//0/3", "//1/0"]
+        );
+        screen.update(cx, |s, cx| {
+            assert_eq!(s.status(), "Fields updated.");
+            assert_eq!(s.choices["//0/0"], "folder");
+            assert_eq!(s.inputs["//1/0"].read(cx).content.as_ref(), "Unsaved");
+            let next = s.forms["//0"].draft.as_ref().unwrap().root();
+            assert_eq!(text(&next.children[1], "name"), Some("directory"));
+        });
+        focus("//0/1", cx);
+        cx.simulate_input("docs");
+        screen.update(cx, |s, cx| {
+            assert_eq!(s.inputs["//0/1"].read(cx).content.as_ref(), "docs")
         });
     }
 
