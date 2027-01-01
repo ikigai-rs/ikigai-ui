@@ -23,7 +23,7 @@ function page(confirm) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Passkey</title>
 <script src="/htmx.js"></script><script src="/shell.js"></script></head><body><main>
 <form id="ui-n" class="ui-form" method="post" action="/save" data-ui-passkey="${confirm}" aria-labelledby="ui-n-label" aria-describedby="ui-n-passkey"><h3 id="ui-n-label">Host name</h3><p class="ui-hint" id="ui-n-passkey">Saving asks for your passkey, so that each change is confirmed by you. Only this page's script can ask your browser for a passkey: with script turned off, saving is refused.</p>
-<label for="name">Name</label> <input id="name" name="name" value="hearth"><input type="hidden" name="if-match" value="&quot;v1&quot;">
+<label for="name">Name</label> <input id="name" name="name" value="cedar"><input type="hidden" name="if-match" value="&quot;v1&quot;">
 <button type="submit">Save</button></form></main><div id="status" role="status"></div></body></html>`;
 }
 

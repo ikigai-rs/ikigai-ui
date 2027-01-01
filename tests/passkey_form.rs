@@ -433,7 +433,7 @@ fn challenge_of(answer: Answer) -> String {
     c
 }
 
-const BODY: &str = "name=hearth&if-match=%22v1%22";
+const BODY: &str = "name=cedar&if-match=%22v1%22";
 
 #[test]
 fn the_stub_host_accepts_a_submission_with_the_assertion_over_its_fields() {
@@ -444,7 +444,7 @@ fn the_stub_host_accepts_a_submission_with_the_assertion_over_its_fields() {
         answer,
         Answer::Ok("<p data-ui-said>Saved the host name.</p>".into())
     );
-    assert_eq!(host.stored["name"], "hearth");
+    assert_eq!(host.stored["name"], "cedar");
 }
 
 #[test]
@@ -510,7 +510,7 @@ fn the_stub_host_refuses_fields_that_differ_from_the_challenged_ones() {
     let mut host = StubHost::new();
     let c = challenge_of(host.challenge(BODY));
     assert_eq!(
-        host.submit(&format!("name=hearth&if-match=%22v2%22{}", assert_over(&c))),
+        host.submit(&format!("name=cedar&if-match=%22v2%22{}", assert_over(&c))),
         Answer::Refused(403, "fields differ from the challenged ones")
     );
 }
