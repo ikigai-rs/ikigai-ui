@@ -482,6 +482,26 @@ A host that declares its pages (`ikigai_ui::navigation`) and turns it on for a p
 | The native face's navigation in a real window (visual) | Blocked | No real window was opened and looked at for this change; the check above draws on GPUI's test platform |
 | Screen reader on the native face's navigation | Blocked | GPUI 0.2.2 exposes no accessibility tree; every gpui HEAR check is blocked by the toolkit |
 
+## A lens over any resource's Turtle face (ledger #5647)
+
+`urn:iki:ui:lens:turtle:{iri}` is a graph a lens reads, not a page: it draws nothing itself, and
+a lens over it renders with the lens's own renderer, so every drawing keeps its text form (a
+table, a list, a graph's text) and the keyboard and no-script behavior of that renderer. What it
+adds that people read:
+
+- **A resource the viewer may not read** is the lens's existing withheld sentence ("{legend}:
+  withheld. You may not read what this lens reads for {resource}."), naming the scope when the
+  denial names one; never an empty table, and never what another viewer read before
+  (`tests/lens_turtle.rs`, `the_source_reads_under_the_callers_capability`).
+- **A resource with no Turtle face** refuses the lensed view in one sentence naming the resource
+  and what it answered: "`{iri}` has no Turtle face: asked for text/turtle, it answered
+  text/html." (`a_lens_over_a_resource_with_no_turtle_face_is_refused_in_words`).
+- **A Turtle face of a Turtle face** is refused: "`{iri}` is already a Turtle face; name the
+  resource itself."
+
+Each name in those sentences is escaped as every echoed name is (`echo`), so a crafted IRI
+cannot insert markup or control characters.
+
 ## Contributing
 
 Read this file before changing anything listed above, and keep the rules above. A page composed

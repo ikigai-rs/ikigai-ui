@@ -17,6 +17,7 @@
 //! | `urn:iki:ui:lens:title:lens:{lens}:resource:{iri}` | text | a lensed page's title: the legend and the resource; a family with [`crate::Pages::lenses`] serves `{base}page:lens:{lens}:resource:{iri}` in the shell, at the door's `/lens/name/{lens}/resource/{iri}` ([`html_href`]) |
 //! | `urn:iki:ui:lens:report:{graph}` | data | `{graph}`'s SHACL validation report, Turtle: `urn:shacl:validate` over `{graph}` (as Turtle, read through `urn:sparql:construct`) against `urn:iki:ui:lens:shapes:{graph}` (a host's binding), every read under the CALLER's capability; a lens joins it to the data by naming it in `graphs` (ledger #3521) |
 //! | `urn:iki:ui:lens:readout:name:{readout}`, `…:name:{readout}:subject:{iri}` | data, live | a kernel readout's Turtle face as a source a lens names in `graphs` (ledger #4775): `urn:kernel:{readout}` read `as=text/turtle`, `{iri}` passed as the one argument that readout declares (`thread` for `dependents`, `target` for `explain`), issued through the invocation so the CALLER's capability decides; never cached ([`READOUTS`]) |
+//! | `urn:iki:ui:lens:turtle:{iri}` | data | any resource's Turtle face as a source a lens names in `graphs` (ledger #5647): `{iri}` read `as=text/turtle`, issued through the invocation so the CALLER's capability decides, its answer kept with the resource's own expiry (cached when it is, live when it is); an answer in any other type is refused, never loaded as Turtle, and so is a name under this prefix ([`TURTLE`]) |
 //! | `urn:iki:ui:lens:shapes:{graph}` | data (a host's) | the SHACL shapes `{graph}` is held to, Turtle |
 //! | `urn:iki:ui:lens:inferred:{graph}` | data | what OWL 2 RL derives from `{graph}` and `{graph}` does not assert: `urn:reason:inferred` over it, Turtle, under the CALLER's capability (ledger #3521) |
 //! | `urn:iki:ui:lens:name:{lens}:action:extend`, `:action:connect` | data / Sink | configured by the lens's `actions` map: a fixed graph, generated forms, the caller's narrow graph-write capability, SHACL pre-flight when shapes exist ([`actions`]) |
@@ -169,6 +170,9 @@ pub const READOUTS: [(&str, Option<&str>); 6] = [
     ("dependents", Some("thread")),
     ("explain", Some("target")),
 ];
+/// Any resource's Turtle face as a lens source: `{TURTLE}{iri}`, `{iri}` read `as=text/turtle`
+/// under the caller's capability, cached or live as `{iri}`'s own answer says.
+pub const TURTLE: &str = "urn:iki:ui:lens:turtle:";
 /// The shapes a graph is held to (a host's) are this plus the graph's IRI.
 pub const SHAPES: &str = "urn:iki:ui:lens:shapes:";
 /// What OWL 2 RL derives from a graph, and the graph does not assert, is this plus its IRI.
@@ -3230,6 +3234,63 @@ pub(crate) fn readout_endpoint(subject: bool) -> AsyncFnEndpoint {
         description
             .title("A kernel readout as a lens source")
             .summary("urn:kernel:{readout} as Turtle, with the subject passed as the argument the readout declares, read under the caller's capability and never cached.")
+            .verb(Verb::Source)
+            .output("text/turtle"),
+    )
+}
+
+/// `urn:iki:ui:lens:turtle:{iri}`: `{iri}`'s Turtle face, as its own expiry says (ledger #5647).
+///
+/// `urn:sparql:*` asks a `graph=` source for Turtle only when its default face is plain JSON;
+/// a resource whose default is a model, a page or a JSON type of its own, and which answers
+/// Turtle when asked, is read here, the request carrying `as=text/turtle`. Issued through the
+/// invocation, so the caller's capability decides and a denial is the lens's withheld sentence;
+/// the kernel keys what it caches on that capability. The answer is returned as it came, its
+/// expiry the resource's own, so a cacheable resource stays cached (cut when it is written) and a
+/// live one stays live.
+pub(crate) fn turtle_endpoint() -> AsyncFnEndpoint {
+    AsyncFnEndpoint::new("ui-lens-turtle", |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+        Box::pin(async move {
+            let resource = inv.bindings.get("iri").unwrap_or_default().to_string();
+            let target = iri(&resource)?;
+            if resource.starts_with(TURTLE) {
+                return Err(refuse(
+                    "iri",
+                    format!("`{}` is already a Turtle face; name the resource itself", echo(&resource)),
+                ));
+            }
+            let rep = inv
+                .issue(
+                    Request::new(Verb::Source, target)
+                        .with_arg("as", ArgRef::Inline(b"text/turtle".to_vec())),
+                )
+                .await?;
+            let media = rep.repr_type.media_type.as_str();
+            let base = media.split(';').next().unwrap_or_default().trim();
+            if !base.eq_ignore_ascii_case("text/turtle") {
+                return Err(refuse(
+                    "iri",
+                    format!(
+                        "`{}` has no Turtle face: asked for text/turtle, it answered {}",
+                        echo(&resource),
+                        if base.is_empty() { "no type".to_string() } else { echo(base) }
+                    ),
+                ));
+            }
+            Ok(rep)
+        })
+    })
+    .with_description(
+        Description::new("ui-lens-turtle")
+            .input(
+                ikigai_core::ArgSpec::new("iri")
+                    .summary("the resource whose Turtle face is read")
+                    .class(XSD_ANY_URI)
+                    .binding()
+                    .example("urn:kernel:actions"),
+            )
+            .title("Any resource's Turtle face as a lens source")
+            .summary("The resource read as text/turtle under the caller's capability, cached or live as its own answer says; an answer in another type is refused.")
             .verb(Verb::Source)
             .output("text/turtle"),
     )
