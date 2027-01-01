@@ -512,8 +512,11 @@ await check("the chooser is reached and changed from the keyboard", async (page)
   if (!reached) return "Tab never reached the chooser";
   const name = await page.evaluate(() => document.activeElement.labels[0].textContent);
   if (name !== "Theme") return `the chooser is labeled ${JSON.stringify(name)}`;
-  await page.keyboard.press("ArrowDown");
-  if ((await page.getAttribute("html", "data-theme")) !== "light") return "ArrowDown did not choose light";
+  // In headless Chromium on macOS, ArrowDown leaves the native select on Auto.
+  // Use its keyboard type-ahead there and keep checking ArrowDown on Linux.
+  const key = process.platform === "darwin" ? "l" : "ArrowDown";
+  await page.keyboard.press(key);
+  if ((await page.getAttribute("html", "data-theme")) !== "light") return `${key} did not choose light`;
 });
 
 // With no script, the form is the chooser: Apply shows, and submitting it asks for the page
@@ -1037,7 +1040,7 @@ async function workspacePage(page, answer = { status: 200, body: "" }) {
   const posts = [];
   await page.route(editUrl, async (route) => {
     posts.push(Object.fromEntries(new URLSearchParams(route.request().postData() || "")));
-    if (answer.delay) await new Promise((ok) => setTimeout(ok, answer.delay));
+    if (answer.hold) await answer.hold;
     await route.fulfill({ status: answer.status, contentType: "text/plain", body: answer.body });
   });
   await page.goto(WORKSPACE);
@@ -1325,12 +1328,19 @@ await check("a drag stops where either pane would go under 16rem, and no share u
 });
 
 await check("saves go one at a time, in order, each against the version the one before wrote", async (page) => {
-  const posts = await workspacePage(page, { status: 200, body: "", delay: 400 });
-  const dx = await pixels(page, 50);
-  await mouseDrag(page, dx, () => page.mouse.up());
-  await mouseDrag(page, dx, () => page.mouse.up());
-  await page.waitForTimeout(100);
-  if (posts.length !== 1) return `${posts.length} saves in flight at once`;
+  // A drag can take longer than a delayed response. Hold the first save until we
+  // have checked that the second drag did not send a concurrent request.
+  const { promise: hold, resolve: release } = Promise.withResolvers();
+  const posts = await workspacePage(page, { status: 200, body: "", hold });
+  try {
+    const dx = await pixels(page, 50);
+    await mouseDrag(page, dx, () => page.mouse.up());
+    await mouseDrag(page, dx, () => page.mouse.up());
+    await page.waitForTimeout(100);
+    if (posts.length !== 1) return `${posts.length} saves in flight at once`;
+  } finally {
+    release();
+  }
   await page.waitForTimeout(900);
   if (posts.length !== 2) return `${posts.length} saves, not 2`;
   const got = posts.map((p) => [p["if-version"], p["share.0"]]);
