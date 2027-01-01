@@ -520,3 +520,23 @@ technology, if you are comfortable sharing them. You never need to disclose a di
 repository has no private reporting channel yet; for anything security-sensitive, open an issue
 that says only that you have something to report privately, with no details.
 **We acknowledge a report within 7 days**, and promise nothing further.
+
+
+## Document comparison (ledger #5656)
+
+`text_diff::Comparison` retains every line as text for any host renderer. Its HTML face is a
+captioned table whose Change column says Same, Added or Removed. Six or more consecutive Same
+lines are folded into a native `details`/`summary` that says their count and contains a second
+captioned table with all the lines; a keyboard can operate the disclosure without script. The
+base stylesheet preserves spaces and wraps long lines. Controls, invisible format characters
+(including bidirectional overrides), and line/paragraph separators are shown as `\u{…}`;
+markup is escaped. A nonempty document without a final LF is named in a sentence. Each
+per-document limit is named in its refusal. The host must read both documents under the viewer's
+capability; `compare_sources` does so through the kernel.
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Text alternatives, change words, escaping, folding and limits | Pass | `cargo test --test text_diff`; tests inspect the complete rows and HTML, including the folded text and refusal sentences. |
+| Keyboard and script-off browser pass | Pass (scripted) | `axe/shell-smoke.mjs`: Chromium tabs to and opens the disclosure with script disabled and finds all ten lines. A person has not run this check. |
+| Screen reader | Blocked | No screen reader pass has been run. |
+| Automated browser accessibility scan and reflow | Pass (scripted) | `axe/check.mjs`: the generated comparison in light, dark and more contrast; `axe/shell-smoke.mjs`: 320px reflow with the disclosure open. |

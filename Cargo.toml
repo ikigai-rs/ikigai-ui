@@ -32,6 +32,8 @@ default = []
 testkit = ["dep:futures-executor"]
 
 [dependencies]
+# Bounded line comparison; no runtime dependencies, MIT OR Apache-2.0, wasm-clean.
+diff = "0.1.13"
 # 0.4.0 is the core 0.4 cascade (ledger #4089): opaque scopes, which the screen compile already
 # asks through the prefix corridor's `:in-force` door rather than reads (ledger #3870), and
 # structured denials (`Error::Denied` carries a `Denial`, built from the message with `.into()`).

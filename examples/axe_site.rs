@@ -591,6 +591,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "image/jpeg".to_string(),
         include_bytes!("../demo/assets/lighthouse.jpg").to_vec(),
     ));
+    // A real document comparison in the shell for axe and keyboard checks.
+    let same = format!("{}\n", "unchanged ".repeat(30)).repeat(10);
+    let before = format!("{same}old\n");
+    let after = format!("{same}new");
+    let comparison = ikigai_ui::text_diff::compare(&before, &after)?.html();
+    let diff_head = head.replace(
+        "</head>",
+        "<link rel=\"stylesheet\" href=\"/ui/base.css\"></head>",
+    );
+    files.push((
+        "/text-diff.html".to_string(),
+        common::HTML.to_string(),
+        format!("{diff_head}<main id=\"main\" tabindex=\"-1\"><h1>Document comparison</h1>{comparison}</main>{tail}").into_bytes(),
+    ));
     let borrowed: Vec<(&str, &str, &[u8])> = files
         .iter()
         .map(|(p, t, b)| (p.as_str(), t.as_str(), b.as_slice()))

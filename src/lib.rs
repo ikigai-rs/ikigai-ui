@@ -146,6 +146,7 @@ pub mod sexpr;
 pub mod target;
 #[cfg(feature = "testkit")]
 pub mod testkit;
+pub mod text_diff;
 pub mod view;
 pub mod workspace;
 
