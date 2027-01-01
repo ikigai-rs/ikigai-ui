@@ -104,13 +104,7 @@ impl PerRow {
         // Keep the usual one extra row for overflow detection (including context
         // comparisons). Never ask for that row's graph. Validate the whole batch first.
         answer.results.bindings.truncate(lens.bound + 1);
-        let prepared = read_prepared(inv, name).await?;
-        let detail_vars = projected(&prepared.query)?;
-        for var in &detail_vars {
-            if !answer.head.vars.contains(var) {
-                answer.head.vars.push(var.clone());
-            }
-        }
+        let mut detail_vars = projected(&read_prepared(inv, name).await?.query);
         let graphs = answer
             .results
             .bindings
@@ -158,6 +152,18 @@ impl PerRow {
             }
         });
         let replies = join_all(requests).await;
+        for (_, detail) in replies.iter().flatten() {
+            for var in &detail.head.vars {
+                if !detail_vars.contains(var) {
+                    detail_vars.push(var.clone());
+                }
+            }
+        }
+        for var in &detail_vars {
+            if !answer.head.vars.contains(var) {
+                answer.head.vars.push(var.clone());
+            }
+        }
         let mut expiry = source.expiry;
         let mut unavailable = 0;
         for ((row, graph), reply) in answer.results.bindings.iter_mut().zip(&graphs).zip(replies) {
@@ -260,26 +266,37 @@ fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
-fn projected(query: &str) -> Result<Vec<String>, Error> {
-    use spargebra::{algebra::GraphPattern, Query, SparqlParser};
-    let parsed = SparqlParser::new()
-        .parse_query(query)
-        .map_err(|e| bad(&format!("Invalid row query: {e}")))?;
-    let Query::Select { mut pattern, .. } = parsed else {
-        return Err(bad("A per-row query must be a SELECT."));
-    };
-    loop {
-        match pattern {
-            GraphPattern::Project { variables, .. } => {
-                return Ok(variables.iter().map(|v| v.as_str().to_owned()).collect())
+/// The variables a prepared SELECT projects, in order. `SELECT *` names none: a readable row's
+/// own answer does. Read from the words, with no SPARQL parser: spargebra compiles only when its
+/// features agree with oxrdf's across a host's whole build, which a library cannot promise.
+fn projected(query: &str) -> Vec<String> {
+    let words = words(query);
+    let mut rest = words
+        .iter()
+        .skip_while(|w| !w.eq_ignore_ascii_case("SELECT"))
+        .skip(1)
+        .peekable();
+    let (mut vars, mut depth) = (Vec::new(), 0usize);
+    while let Some(word) = rest.next() {
+        let name = |w: &String| w.strip_prefix(['?', '$']).map(str::to_owned);
+        match word.as_str() {
+            "{" if depth == 0 => break,
+            w if depth == 0
+                && (w.eq_ignore_ascii_case("WHERE") || w.eq_ignore_ascii_case("FROM")) =>
+            {
+                break
             }
-            GraphPattern::Distinct { inner }
-            | GraphPattern::Reduced { inner }
-            | GraphPattern::Slice { inner, .. }
-            | GraphPattern::OrderBy { inner, .. } => pattern = *inner,
-            _ => return Err(bad("Expected SELECT projection.")),
+            "(" | "{" => depth += 1,
+            ")" | "}" => depth = depth.saturating_sub(1),
+            _ if depth == 0 => vars.extend(name(word)),
+            // `(expression AS ?name)`: only the name is projected.
+            w if depth == 1 && w.eq_ignore_ascii_case("AS") => {
+                vars.extend(rest.peek().and_then(|w| name(w)))
+            }
+            _ => (),
         }
     }
+    vars
 }
 
 impl Select {
@@ -303,6 +320,26 @@ mod tests {
         for value in ["relative", "urn:a urn:b", "urn:a\tku", "urn:a\u{2028}"] {
             let term = json!({"type":"uri","value":value});
             assert!(graph_iri(Some(&term), "Test", None).is_err(), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn a_projection_is_read_from_the_words_of_the_query() {
+        for (query, want) in [
+            ("SELECT ?a $b WHERE { ?a ?p ?b }", vec!["a", "b"]),
+            ("select distinct ?a { ?a ?p ?o }", vec!["a"]),
+            (
+                "PREFIX e: <urn:e:> # SELECT ?no\nSELECT ?a (COUNT(DISTINCT ?x) AS ?n) \
+                 (IF(?y > 1, \"AS ?no\", ?z) as ?m) FROM <urn:g> WHERE { ?a e:p ?x }",
+                vec!["a", "n", "m"],
+            ),
+            (
+                "SELECT (EXISTS { SELECT (?q AS ?no) { ?q ?r ?s } } AS ?yes) ?a { ?a ?p ?o }",
+                vec!["yes", "a"],
+            ),
+            ("SELECT * WHERE { ?a ?p ?o }", vec![]),
+        ] {
+            assert_eq!(projected(query), want, "{query}");
         }
     }
 }

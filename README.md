@@ -824,9 +824,11 @@ must belong to the context's corpus when it has one. A row graph that cannot
 be read, including a denied graph, an unbound or missing name, an invalid RDF
 graph, or a graph outside the prefix or corpus, leaves its row in place with
 “Not available” in its detail columns. The page says how many rows could not
-be read. “(none)” means the graph was read and had no match. An unavailable
-row keeps the answer uncached so it can recover. A denied source lens still
-withholds the whole result. A live reading keeps the result live.
+be read. Name the detail columns in the SELECT: with `SELECT *`, a page on
+which no row could be read has the count and no detail columns. “(none)” means
+the graph was read and had no match. An unavailable row keeps the answer
+uncached so it can recover. A denied source lens still withholds the whole
+result. A live reading keeps the result live.
 
 Declare matching facets on both lenses to limit the source rows before the
 graph reads. The selected value gets the displayed answer's count. Checking an

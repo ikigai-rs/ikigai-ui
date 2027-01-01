@@ -735,3 +735,18 @@ fn a_row_outside_the_corpus_is_unavailable_and_recovers_in_a_broader_context() {
         "b is up"
     );
 }
+
+/// `SELECT *` projects no name in its text, so a readable row's answer names the columns.
+#[test]
+fn a_select_star_detail_still_marks_an_unavailable_row() {
+    let failure = Arc::new(Mutex::new("denied".to_owned()));
+    let star =
+        "SELECT * WHERE { { SELECT ?focus ?status WHERE { GRAPH ?g { ?s <urn:status> ?status } } } }";
+    let (k, _) = host_with_failure(DRIVER, LIST, DETAIL, star, failure);
+    let answer = issue(&k, RESULT, &Capability::root()).unwrap();
+    let rows = lens::rows(&answer.bytes, 2).unwrap().rows;
+    assert_eq!(
+        [&rows[0]["status"], &rows[1]["status"]],
+        ["a is up", "Not available"]
+    );
+}
