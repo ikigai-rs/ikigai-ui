@@ -107,6 +107,23 @@ breaks off does not say whether the host saved. The shell then says "It is not k
 this was saved", with the reason, and to reload the page to check. "Nothing was saved" is said
 only for what fails before the submission is sent, and for a `4xx` refusal.
 
+### A resend by the browser itself
+
+The shell sends the submission once. But when a connection drops before any byte of the answer
+arrives, the browser's own network stack may send the same request again on a new connection,
+assertion included; Chromium does (seen in CI: `axe/passkey.spec.mjs`, "a lost connection", the
+host received three bodies for one request). No `fetch` option turns this off. A host must therefore apply a write **at most once** per
+challenge, taking the challenge as it is read, atomically; the single-use challenge already makes
+the resend unable to write twice.
+
+**Open, for the design's owner:** when the first request was accepted and only its answer was
+lost, the resend meets a used challenge and, under the rule above, gets a `403`. The browser hands
+that answer to the page, which then says "Nothing was saved" about a write that was saved. The
+proposal: a host answers a resend of a submission it already accepted (the same challenge and the
+same bytes, within the two minutes) with the answer it gave the first time, applying nothing
+again; any other use of a used challenge is refused. This PR does not make that change: the stub
+hosts still refuse every used challenge, as the accepted design says.
+
 ## The rest of the page after a save
 
 An ordinary ui form (`assets/template/kind/form.html`) is posted by htmx, which swaps the form

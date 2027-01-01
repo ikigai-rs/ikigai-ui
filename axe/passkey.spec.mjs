@@ -355,13 +355,21 @@ for (const [name, set, said] of [
   test(`after the assertion is sent, ${name} is said as not known`, async ({ page }) => {
     await authenticator(page);
     set(host);
+    const sent = [];
+    page.on("request", (r) => { if (r.method() === "POST" && r.url() === base + "/save") sent.push(r.url()); });
     await page.goto(base + "/form");
     await nameField(page).fill("kitchen");
     await pressSave(page);
     await expect(status(page)).toHaveText("Host name: " + said);
     await expect(nameField(page)).toHaveValue("kitchen");
     await expect(save(page)).toBeFocused();
-    expect(host.submits.length).toBe(1);
+    // The shell sends once. On a connection dropped before any answer, Chromium's own transport
+    // may resend the same body on a new connection (seen in CI: three bodies for one request),
+    // which no fetch option turns off; the contract makes the host answer such a resend.
+    expect(sent.length).toBe(1);
+    expect(host.submits.length).toBeGreaterThanOrEqual(1);
+    if (name !== "a lost connection") expect(host.submits.length).toBe(1);
+    expect(host.stored).toBe(null);
   });
 }
 
