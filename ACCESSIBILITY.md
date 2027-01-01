@@ -502,6 +502,49 @@ adds that people read:
 Each name in those sentences is escaped as every echoed name is (`echo`), so a crafted IRI
 cannot insert markup or control characters.
 
+## A form confirmed by a passkey (ledger #5654)
+
+A `form` that declares `confirm` asks for the person's passkey on each save
+(docs/design/passkey-form.md). What people read and hear:
+
+- **In the form's own text**, always shown and pointed at by the form's `aria-describedby`:
+  "Saving asks for your passkey, so that each change is confirmed by you. Only this page's
+  script can ask your browser for a passkey: with script turned off, saving is refused." With
+  script off the form still submits, and the host refuses it; nothing offers a way around the
+  passkey.
+- **Every ending is one sentence in `#status`**, prefixed with the form's name, as an alert
+  unless it is a success. The form stays filled in and focus returns to its submit button:
+  - "Nothing was saved: the passkey request was canceled, or no passkey was chosen." Browsers
+    report both with one error, so one sentence covers both.
+  - "Nothing was saved: the passkey request timed out. Save again to retry."
+  - "Nothing was saved: no passkey for this site is available on this device."
+  - "Nothing was saved: this browser cannot use passkeys."
+  - "Nothing was saved: passkeys work only on a secure (https) page, and this page is not one."
+  - "Nothing was saved: the site would not start the passkey check (status {code})."
+  - "Nothing was saved: the site's passkey check answered something this page cannot read."
+  - "Nothing was saved: the site refused it. Your passkey did not confirm this change, or you
+    may not make it." (403)
+  - "Nothing was saved: this was changed somewhere else since you opened it. Reload the page to
+    see the latest, then save again." (409)
+  - "Nothing was saved: what you edited is no longer the latest version. Reload the page to see
+    the latest, then save again." (412)
+  - "Nothing was saved: the site refused it (status {code})." (any other refusal)
+  - "Nothing was saved: the site could not be reached."
+  - "Nothing was saved: the form changed while your passkey was asked for. Check it and save
+    again."
+  - "Nothing was saved: this form's passkey check is not on this site, and this page sends it
+    nowhere else."
+  - "Nothing was saved: a form with a file cannot be confirmed by a passkey."
+  - "Nothing was saved: a field's name starts with “passkey-”, which is kept for the passkey."
+  - On success, the host's `[data-ui-said]` sentence, else "Saved."
+- **By keyboard**: the submit button is a native button; Enter or Space saves. A second press
+  while the browser's dialog is open does nothing, and the form is marked `aria-busy` until the
+  save ends. The browser's own passkey dialog is the browser's, not this page's.
+
+Tested in `tests/passkey_form.rs` (the drawn form, the sentences, the contract) and in
+`axe/passkey.spec.mjs` (each ending in Chromium, with a virtual authenticator and with script
+off).
+
 ## Contributing
 
 Read this file before changing anything listed above, and keep the rules above. A page composed
