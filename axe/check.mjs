@@ -6,9 +6,10 @@
 // and 2.2 A and AA rules. It also fails on any page error or console error, so a script
 // refused by its integrity value or by the CSP is a failure, not a quiet blank. It exits 1 on
 // any violation, and on a site with no pages: a check that covers nothing must not read as a
-// pass.
+// pass. If the site includes _keyboard.json, run each keyboard task once in its own context.
 import { chromium } from "playwright";
 import { AxeBuilder } from "@axe-core/playwright";
+import { readTasks, runTask } from "./keyboard.mjs";
 import { pages, serve } from "./serve.mjs";
 
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
@@ -29,6 +30,10 @@ if (list.length === 0) {
   process.exit(1);
 }
 
+const tasks = await readTasks(dir, list).catch((error) => {
+  console.error(`FAIL _keyboard.json: ${error.message}`);
+  process.exit(1);
+});
 const site = await serve(dir);
 const browser = await chromium.launch();
 let failures = 0;
@@ -60,7 +65,18 @@ for (const path of list) {
     await context.close();
   }
 }
+for (const task of tasks) {
+  const where = `${task.name} (${task.page}, script ${task.script ? "on" : "off"})`;
+  try {
+    await runTask(browser, site.base, task);
+    console.log(`ok   ${where}`);
+  } catch (error) {
+    failures += 1;
+    console.error(`FAIL ${where}: ${error.message}`);
+  }
+}
 await browser.close();
 await site.close();
-console.log(`${list.length} page(s) x ${MODES.length} media settings, ${failures} failure(s)`);
+const keyboard = tasks.length ? `, ${tasks.length} keyboard task(s)` : "";
+console.log(`${list.length} page(s) x ${MODES.length} media settings${keyboard}, ${failures} failure(s)`);
 process.exit(failures === 0 ? 0 : 1);

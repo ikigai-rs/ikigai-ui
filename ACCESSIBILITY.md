@@ -502,6 +502,20 @@ adds that people read:
 Each name in those sentences is escaped as every echoed name is (`echo`), so a crafted IRI
 cannot insert markup or control characters.
 
+## Keyboard paths in the test kit (ledger #5653)
+
+The [test kit](README.md#testing-a-keyboard-path) checks a task with real browser key presses.
+A focus check observes where the key left focus. A text check reads the rendered words in the
+specified element. Neither check measures what a screen reader announces. A failure names the
+task, page, script setting, step and key in the test log. The pages themselves are unchanged.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Skip to content with scripts on | Pass | `node axe/check.mjs`, “Skip to the restricted debugger” in `examples/axe_site.rs`, Playwright 1.64.0 and Chromium 156.0.8078.4. Tab focuses “Skip to content”, Enter focuses the main region, and the withheld explanation remains there. |
+| Skip to content with scripts off | Pass | The same path on `/debug-withheld.html` with `script: false`, same browser and runner. |
+| Wrong focus and hidden text fail the check | Pass | `axe/keyboard.spec.mjs` runs the checker on a two-button page and verifies both failures and the exit status in the same Chromium version. |
+| Screen reader on this path | Blocked | No screen reader was run for this task. |
+
 ## Contributing
 
 Read this file before changing anything listed above, and keep the rules above. A page composed

@@ -1,4 +1,4 @@
-// The accessibility-tree snapshots (aria.spec.mjs, ledger #3550) as a Playwright test run:
+// Accessibility-tree snapshots and keyboard checker tests as a Playwright test run:
 // `AXE_SITE=<site-dir> npx playwright test -c axe/playwright.config.mjs`, over the demo site
 // `cargo run --example axe_site` writes. One worker, Chromium only, no retries: a snapshot that
 // passes on a second try is not a pass.
@@ -6,7 +6,7 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: ".",
-  testMatch: "aria.spec.mjs",
+  testMatch: ["aria.spec.mjs", "keyboard.spec.mjs"],
   workers: 1,
   retries: 0,
   forbidOnly: true,

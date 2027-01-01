@@ -841,7 +841,7 @@ has no terms yet for these fields:
 
 ## The test kit
 
-`ikigai-ui = { version = "0.6", features = ["testkit"] }` as a dev-dependency gives a UI repo:
+Enable the `testkit` feature on your `ikigai-ui` dev-dependency to use these helpers:
 
 - `snapshot`: pages held to files in the repo (written once, never re-blessed by a switch);
   `snapshot::assert_snapshots` checks every page, writes all missing files, then fails once
@@ -849,7 +849,8 @@ has no terms yet for these fields:
 - `vectors`: FND-H's escaping and link vectors, ikigai-fn's file verbatim, to run any escaper against;
 - `contrast`: the floor for every palette, through ikigai-a11y;
 - `lint`: no hex color outside the palette tables, every `var(--x)` defined;
-- `site`: rendered pages written as a static site, for axe.
+- `site`: rendered pages written as a static site, for axe;
+- `keyboard`: tasks to run in headless Chromium over those pages.
 
 And axe as a CI step:
 
@@ -863,6 +864,40 @@ And axe as a CI step:
 
 It serves the site with the door default CSP and fails on any WCAG 2.2 A/AA violation, page
 error or console error, in light, dark and more-contrast media.
+
+### Testing a keyboard path
+
+Render each fixture under the intended viewer's capability with `testkit::render::source_as`.
+After `testkit::site::write`, add tasks to the same directory. For example, on a page with the
+shell's skip link, check both script modes with the same keys.
+
+```rust
+use ikigai_ui::testkit::keyboard::{self, Step, Task};
+
+let steps = [
+    Step::press("Tab").focus(".ui-skip").text(".ui-skip", "Skip to content"),
+    Step::press("Enter").focus("#main").text("h1", "Inbox"),
+];
+keyboard::write(&dir, &[true, false].map(|script| Task {
+    name: "Skip to the inbox",
+    page: "/inbox.html",
+    script,
+    steps: &steps,
+}))?;
+```
+
+The axe workflow runs each task once in a fresh browser context. To run locally, install the
+locked packages and Chromium in `axe/` (`npm ci`, `npx playwright install chromium`), then run
+`node axe/check.mjs target/axe-site` from the repository root. The checker reads the optional
+`_keyboard.json` written by `keyboard::write`. A host can also write that JSON array directly.
+
+Each task names an existing site path, a script setting and an ordered list of steps. Each step
+sends one Playwright `key` (including chords like `Shift+Tab`) to the current focus. An optional
+`focus` CSS selector must match one focused element. An optional `text` must occur in the rendered
+text of the visible element selected by `within` (default `body`), matching case and normalizing
+whitespace. The checker waits up to five seconds per assertion. A task needs at least one check.
+A malformed plan fails the run. A failed step reports the task, script mode, step number and key,
+then the checker continues with the next task.
 
 ## Decisions
 
