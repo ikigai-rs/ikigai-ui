@@ -38,7 +38,8 @@
 //!   title, summary, contract and form, and a sentence naming the argument, never a value; a
 //!   name that nothing answers (neither its read nor its contract) says so. A top-level
 //!   resource whose endpoint returns `NotFound` passes that status to the door with
-//!   [`not_found_sentence`].
+//!   [`not_found_sentence`], unless the caller may write it: then the view keeps its title,
+//!   contract and form, so a resource can be made from its own page.
 //!
 //! ## Recursion
 //!
@@ -664,8 +665,9 @@ fn view<'a, 'b: 'a>(
         let read = read(inv, &resource).await?;
         let (d, answered, needs) = match read {
             Read::Answered(d) => (d, true, None),
-            // A missing nested reference must not turn the entire page into a 404.
-            Read::Missing if walk.path.is_empty() => {
+            // A missing nested reference must not turn the entire page into a 404, and a
+            // resource not written yet keeps its form for a caller who may write it.
+            Read::Missing if walk.path.is_empty() && !may_sink(inv, &resource).await? => {
                 return Err(Error::NotFound(not_found_sentence(&resource)));
             }
             Read::Missing | Read::Nothing => (None, false, None),

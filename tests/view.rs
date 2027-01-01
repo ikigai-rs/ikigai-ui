@@ -771,3 +771,39 @@ fn a_table_of_resources_is_bounded_like_any_other_nested_read() {
     let few = view(&kernel, "urn:demo:few", &Capability::root());
     assert_eq!(kinds(&few, "table").len(), 1);
 }
+
+/// A resource nobody has written yet: its read is `NotFound`, and a caller who may write it still
+/// gets its form, so it can be made from its own page. Anyone else is told that it was not found.
+#[test]
+fn a_resource_not_written_yet_keeps_its_form_for_a_caller_who_may_write_it() {
+    let draft = FnEndpoint::new("draft", |_: &Invocation<'_>| {
+        Err(Error::NotFound("no draft yet".into()))
+    })
+    .with_description(
+        Description::new("draft")
+            .title("Draft")
+            .summary("A demo draft.")
+            .verb(Verb::Source)
+            .verb(Verb::Sink)
+            .verb(Verb::Meta)
+            .action(ActionSpec::new(Verb::Source).output("application/json"))
+            .action(
+                ActionSpec::new(Verb::Sink)
+                    .summary("Write the draft.")
+                    .requires(WRITE)
+                    .input(ArgSpec::new("note").optional())
+                    .output("text/plain"),
+            ),
+    );
+    let space = EndpointSpace::new().bind(Exact::new("urn:demo:draft"), draft);
+    let kernel = common::host_with(None, vec![Arc::new(space)]);
+    let read = |cap: &Capability| {
+        let at = Iri::parse("urn:iki:ui:view:resource:urn:demo:draft").unwrap();
+        block_on(kernel.issue(Request::new(Verb::Source, at), cap))
+    };
+    let written = read(&Capability::scoped([WRITE])).expect("the form, not a 404");
+    let written = model::parse(&written.bytes).unwrap();
+    assert_eq!(kinds(&written, "form").len(), 1, "{written:?}");
+    let reader = read(&Capability::scoped(["urn:cap:demo:other"]));
+    assert!(matches!(reader, Err(Error::NotFound(_))), "{reader:?}");
+}
