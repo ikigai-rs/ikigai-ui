@@ -95,8 +95,9 @@ authenticator.
   refused, the submission refused (403, 409, 412, any other status), the site not reached, and
   the form changed. ACCESSIBILITY.md lists the sentences.
 
-Browsers report "canceled" and "no passkey on this device" as the same error
-(`NotAllowedError`) in most cases, so that sentence covers both. A `NotAllowedError` that
+Browsers report "canceled", "no passkey on this device", and a prompt opened while the window
+did not have focus as the same error (`NotAllowedError`) in most cases, so that sentence covers
+them (ikigai-gonk's sign-in page reads the error the same way). A `NotAllowedError` that
 arrives at the options' timeout is reported as timed out.
 
 ## The host's fetch transport
