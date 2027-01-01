@@ -235,6 +235,21 @@ is reopened, and every view is refetched once the new stream is ready, since a c
 was heard by nobody. A stream the door refuses (a `400` past its subscription bound) is said
 once in `#status`. The door grants `urn:cap:kernel:listen` for the stream to answer.
 
+### A form's 412 (ledger #5655)
+
+A Sink that checks a version (`If-Match`, or a hidden field the form carries) refuses a write
+made against an older one with 412 Precondition Failed. Answer that 412 with
+`conflict::kept(&form, &mine, &stored, again)`: the same form, holding what the person sent
+(`mine`, the request's own names and values), each field whose stored value differs described
+"Stored now: {value}." as text, a hidden field at its stored value (so the next save is checked
+against what is stored now), a password never sent back, and, in place of the form's buttons,
+"Use mine" (submit) and "Start again" (a link to `again`, the page's own path). Read `stored`
+under the viewer's own capability, as you would to draw the form; a stored name the form does
+not hold is never shown. Draw the node in the page's own screen, in the form's place, so it keeps
+the form's id: the shell's script swaps a 412 answer holding the ui form of the same id in place
+of the sent one and says its description once in `#status`; with no script, answer the whole
+page with it. A 412 with no such form is a refusal like any other.
+
 ## Target contracts and screen faces
 
 The descriptors are data in `assets/target/html.json`, `assets/target/gpui.json` and

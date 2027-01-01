@@ -84,10 +84,60 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .output(ikigai_ui::model::MEDIA_TYPE),
         ),
     );
+    // A form kept after a 412 (ledger #5655): the person's values, what is stored now under
+    // each field that differs, "Use mine" and "Start again".
+    let settings: ikigai_ui::model::Node = serde_json::from_value(serde_json::json!({
+        "kind": "form",
+        "properties": {"label": "Settings", "action": "/settings", "method": "post",
+                       "resource": "urn:iki:demo:settings", "verb": "sink"},
+        "children": [
+            {"kind": "field", "properties": {"label": "Name", "name": "name", "value": "Old"}},
+            {"kind": "choice", "properties": {"label": "Size", "name": "size", "value": "s"},
+             "children": [
+                {"kind": "option", "properties": {"label": "Small", "value": "s"}},
+                {"kind": "option", "properties": {"label": "Large", "value": "l"}}]},
+            {"kind": "field", "properties": {"label": "Version", "name": "if-match",
+                                             "input": "hidden", "value": "\"v1\""}},
+            {"kind": "button", "properties": {"label": "Save"}}
+        ]
+    }))?;
+    let pair = |n: &str, v: &str| (n.to_string(), v.to_string());
+    let kept = serde_json::to_vec(&ikigai_ui::conflict::kept(
+        &settings,
+        &[
+            pair("name", "Mine"),
+            pair("size", "l"),
+            pair("if-match", "\"v1\""),
+        ],
+        &[
+            pair("name", "Theirs"),
+            pair("size", "s"),
+            pair("if-match", "\"v2\""),
+        ],
+        "/kept.html",
+    )?)?;
+    let kept = ikigai_core::EndpointSpace::new().bind(
+        ikigai_core::Exact::new("urn:iki:ui:screen:name:kept"),
+        ikigai_core::FnEndpoint::new("axe-kept-screen", move |_: &ikigai_core::Invocation<'_>| {
+            Ok(ikigai_core::Representation::new(
+                ikigai_core::ReprType::new(ikigai_ui::model::MEDIA_TYPE),
+                kept.clone(),
+            )
+            .cacheable())
+        })
+        .with_description(
+            ikigai_core::Description::new("axe-kept-screen")
+                .title("A form kept after a 412")
+                .summary("The axe site's form answered 412, the person's values kept.")
+                .verb(ikigai_core::Verb::Source)
+                .output(ikigai_ui::model::MEDIA_TYPE),
+        ),
+    );
     let spaces: Vec<std::sync::Arc<dyn ikigai_core::Space>> = vec![
         std::sync::Arc::new(atoms),
         std::sync::Arc::new(debugger),
         std::sync::Arc::new(preferences),
+        std::sync::Arc::new(kept),
     ];
     let kernel = common::host_with(None, spaces.clone());
     // The debugger's pages are written from a kernel of their own over the same spaces (ledger
@@ -143,6 +193,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("gallery", "Gallery"),
         ("elements", "Elements"),
         ("preferences", "Preferences"),
+        ("kept", "Settings changed elsewhere"),
     ] {
         let body = ikigai_ui::testkit::render::source(
             &kernel,

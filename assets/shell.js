@@ -19,7 +19,9 @@
 //    role and an id; the control points at it with aria-describedby, a link removed when the
 //    note is replaced or swapped away. Anything else goes to #status as an alert. A 403 marks
 //    the control aria-disabled (and disables a button): an authority refusal is permanent for
-//    this grant. Every other status leaves the control usable.
+//    this grant. Every other status leaves the control usable. A ui form answered 412 with a
+//    ui form of its own id (the person's values kept, what is stored now beside them, "Use
+//    mine" and "Start again": ikigai_ui::conflict) is swapped for it instead (2b, ledger #5655).
 // 3. The one status region (D13). #status is the page's only live region: an in-place note's
 //    sentence is said there too (politely, visually hidden, since the note is on screen),
 //    prefixed with the control's accessible name. A request clears #status, except one made by
@@ -527,6 +529,40 @@
     var again = had.id && document.getElementById(had.id);
     var region = document.contains(target) ? target : target.id && document.getElementById(target.id);
     focusOn(again || region || document.getElementById("main"));
+  });
+
+  // ---- 2b. a form's 412, kept (ledger #5655) --------------------------------------------------
+  // A ui form (form[data-ui-form]) answered 412 Precondition Failed with a form[data-ui-form] of
+  // its own id (ikigai_ui::conflict::kept: the person's values, what is stored now under each
+  // field that differs, "Use mine" and "Start again") is swapped for that form, as htmx swaps a
+  // success, and not said as a refusal. The form's description is said once, politely, in
+  // #status, and focus goes to its first field (a field's description says what is stored now,
+  // so it is heard with the field). A 412 without such a form is a refusal like any other (2).
+  // Only the form of the same id is taken from the answer: the rest of it is never drawn here.
+  var kept = new WeakSet();
+  document.addEventListener("htmx:beforeSwap", function (e) {
+    var d = e.detail || {};
+    var elt = d.elt;
+    if (!d.xhr || d.xhr.status !== 412 || !elt || !elt.id) return;
+    if (!elt.matches || !elt.matches("form[data-ui-form]")) return;
+    var doc = new DOMParser().parseFromString(d.xhr.responseText || "", "text/html");
+    var form = doc.getElementById(elt.id);
+    if (!form || !form.matches("form[data-ui-form]")) return;
+    d.shouldSwap = true;
+    d.isError = false;
+    d.selectOverride = "#" + (window.CSS && CSS.escape ? CSS.escape(elt.id) : elt.id);
+    kept.add(d.xhr);
+  });
+  document.addEventListener("htmx:afterSettle", function (e) {
+    var d = e.detail || {};
+    if (!d.xhr || !kept.has(d.xhr)) return;
+    kept["delete"](d.xhr);
+    var form = d.elt && d.elt.id && document.getElementById(d.elt.id);
+    if (!form) return;
+    var hint = form.querySelector(":scope > .ui-hint");
+    var field = form.querySelector("input:not([type=hidden]), select, textarea, button");
+    if (field) focusOn(field);
+    if (hint) status(squash(hint.textContent), false);
   });
 
   // ---- 5. live views ----------------------------------------------------------------------------

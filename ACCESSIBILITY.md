@@ -54,6 +54,17 @@ is the host's to keep accessible.
   `disabled`: it stays in the tab order, announces as unavailable, is described by the refusal
   note, and the shell blocks its activation (a click, Enter, Space, a form submit it would make,
   any request htmx would send for it). Markup in a refusal is text. Quiet elements never announce.
+- **A form's 412, kept** (ledger #5655, `conflict::kept`, shell rule 2b). A ui form answered
+  412 with the form of its own id is swapped for it, not said as a refusal. The person's values
+  stay in the fields. Each field whose stored value differs says so as text in its own
+  description (`aria-describedby`), "Stored now: {value}." ("empty", "checked" or "not checked"
+  in words; a choice by its option's label). A password is never sent back: its description is
+  "Enter this again: a password is never sent back to the page." The form's description, said
+  once, politely, in `#status`, is "This was changed by someone else after you opened it. Your
+  values are kept. What is stored now is shown under each field that differs. Use mine saves
+  your values over it; Start again shows what is stored now." Focus goes to the form's first
+  field. "Use mine" is the form's native submit button; "Start again" is a plain link to the
+  page, so both work by keyboard and with no script (the host then answers the whole page).
 - **Reconnecting** (ledger #3810). While a GET is retried through a `502`, `503`, `504` or no
   answer, `#status` says "Reconnecting…" once, politely (no `role="alert"`), not once per
   attempt, and focus does not move. On success it is cleared; after the limit it is replaced by
