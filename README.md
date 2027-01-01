@@ -235,6 +235,81 @@ is reopened, and every view is refetched once the new stream is ready, since a c
 was heard by nobody. A stream the door refuses (a `400` past its subscription bound) is said
 once in `#status`. The door grants `urn:cap:kernel:listen` for the stream to answer.
 
+## Lists and dependent form fields
+
+A host can use one `form::Plan` to draw controls and check what the viewer submits.
+For example, the following form asks which collection to use, then lists only that
+collection's permissions. The viewer can select several permissions. Only a local
+collection needs a directory.
+
+```rust
+use ikigai_ui::form::{Control, Field, Options, Plan};
+
+const EDIT: Plan<'_> = Plan {
+    label: "Edit access",
+    resource: "urn:example:edit",
+    fields: &[
+        Field {
+            name: "collection", label: "Collection", required: true, when: None,
+            control: Control::Choice(Options::Resource("urn:example:collections")),
+        },
+        Field {
+            name: "rights", label: "Permissions", required: true, when: None,
+            control: Control::Many(Options::ForChoice {
+                resource: "urn:example:rights", choice: "collection",
+            }),
+        },
+        Field {
+            name: "directory", label: "Directory", required: true,
+            when: Some(("collection", "local")), control: Control::Text,
+        },
+        Field {
+            name: "tags", label: "Tags", required: false, when: None,
+            control: Control::List,
+        },
+        Field {
+            name: "key", label: "Secret name", required: true, when: None,
+            control: Control::SecretName("urn:example:key-names"),
+        },
+    ],
+};
+```
+
+- In the screen's Source, call `EDIT.render(inv).await?`. A catalog is a Source read
+  through that invocation with `as=application/json`. It returns up to 256 distinct
+  options in display order, such as `["local", "remote"]` or
+  `[{"value":"read","label":"Read files"},{"value":"add","label":"Add files"}]`.
+  A fixed set uses `Options::Fixed(&[("local", "On this computer"), ("remote", "Remote")])`.
+- A condition or `ForChoice` must refer to an earlier `Choice`. **Update fields** sends a
+  POST, even without script. Here the validated value goes to the fixed rights resource
+  as its `collection` argument. Inactive fields have no controls, no reads and no answers.
+- A secret catalog must publish **only names**, a JSON string array of identifiers made
+  of ASCII letters, digits, underscores and hyphens. The control has no free text entry.
+  It returns an `Answer::SecretName` from the viewer's current list. The form never looks
+  up the secret. A name conveys no authority to use it.
+- In the host's Sink, pass the decoded form pairs to `EDIT.submit(inv, pairs).await?`.
+  For a URL-encoded POST use `ikigai_fn::html::form_pairs` on the body. Keep duplicates
+  for the validator to reject. Native submissions use the named arguments. Reserve
+  `_action` for the buttons and `as` for the representation. Field names use the same
+  alphabet as secret names. Each checkbox has its own name, such as `rights.read`.
+- On `Submission::Update(form)`, return the draft without writing. For HTML, mount the
+  space from `let (ui, renderer) = ikigai_ui::html::forms();` in place of
+  `ikigai_ui::space()`. Use `renderer.render(inv, form, "n.1").await?` for a form that
+  is the second child of the screen root. Pass the original position from the host's
+  layout (`"n"` for a whole-screen form) so labels and focus survive an update.
+  Wrap the fragment in the page shell for a full-page response. For GPUI, return the serialized
+  form as `model::MEDIA_TYPE`. The window updates that form in place.
+- Only `Submission::Ready(answers)` gives the host values to write, subject to its own
+  authorization. The plan checks current options again under the submitting viewer's
+  capability. It refuses unknown or inactive controls and missing required answers.
+  A line list keeps order and duplicates, skipping blank lines. A checkbox list follows
+  catalog order. Both return `Answer::Many`. Choices and text return `Answer::One`.
+
+See [the test host](tests/common/planned.rs) and [the form tests](tests/form_plan.rs).
+The OpenAPI reader also presents arrays of strings in a text area, one value per
+line. A host can decode that field with `form::lines`. The generated form still
+posts form data. The host handles any conversion to a JSON request body.
+
 ## Target contracts and screen faces
 
 The descriptors are data in `assets/target/html.json`, `assets/target/gpui.json` and

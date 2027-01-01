@@ -346,3 +346,127 @@ test("the status region says a refusal, naming the control", async ({ page }) =>
       - paragraph: "Load details: not found"
   `);
 });
+
+for (const javaScriptEnabled of [false, true]) {
+  test.describe(`dependent fields with script ${javaScriptEnabled ? "on" : "off"}`, () => {
+    test.use({ javaScriptEnabled });
+    test("a keyboard can update the form and send several values and a secret name", async ({ page }) => {
+      const posts = [];
+      const draft = readFileSync(`${dir}/updated.html`, "utf8");
+      await page.route("**/resolution/iri/**", async (route) => {
+        posts.push(new URLSearchParams(route.request().postData()));
+        const body = posts.length === 1
+          ? (javaScriptEnabled ? draft.match(/<form [^>]*data-ui-form[^>]*>.*?<\/form>/s)[0] : draft)
+          : "<p>Saved</p>";
+        await route.fulfill({ contentType: "text/html", body });
+      });
+      await open(page, "/edit.html");
+      const form = page.getByRole("form", { name: "Edit" });
+      const source = form.getByRole("combobox", { name: "Source" });
+      await expect(form.getByRole("textbox", { name: "Directory" })).toHaveCount(0);
+      await source.focus();
+      const key = (name) => page.keyboard.press(name);
+      await key("p");
+      await key("Tab");
+      await key("f");
+      await key("Tab");
+      await key("Tab");
+      await key("Tab");
+      await expect(form.getByRole("button", { name: "Update fields" })).toBeFocused();
+      await key("Enter");
+      const read = form.getByRole("checkbox", { name: "Read files" });
+      await expect(read).toBeVisible();
+      expect(Object.fromEntries(posts[0])).toEqual({
+        source: "public", kind: "folder", tags: "", key: "", _action: "update",
+      });
+      await expect(form.getByRole("textbox", { name: "Socket" })).toHaveCount(0);
+      await source.focus();
+      await key("Tab");
+      await expect(read).toBeFocused();
+      await key("Space");
+      await key("Tab");
+      await key("Space");
+      await key("Tab");
+      await key("Tab");
+      await expect(form.getByRole("textbox", { name: "Directory" })).toBeFocused();
+      await page.keyboard.type("docs");
+      await key("Tab");
+      const tags = form.getByRole("textbox", { name: "Tags" });
+      await expect(tags).toHaveAccessibleDescription(/one value per line/);
+      await page.keyboard.type("one");
+      await key("Enter");
+      await page.keyboard.type("two");
+      await key("Tab");
+      const secret = form.getByRole("combobox", { name: "Secret name" });
+      await expect(secret).toBeFocused();
+      await expect(secret).toHaveAccessibleDescription(/Never enter its value/);
+      await key("b");
+      await key("Tab");
+      await key("Tab");
+      await expect(form.getByRole("button", { name: "Submit" })).toBeFocused();
+      await key("Enter");
+      await expect(page.getByText("Saved")).toBeVisible();
+      expect(Object.fromEntries(posts[1])).toEqual({
+        source: "public", "rights.read": "on", "rights.add": "on", kind: "folder",
+        directory: "docs", tags: expect.stringMatching(/^one\r?\ntwo$/), key: "backup_1", _action: "submit",
+      });
+    });
+  });
+}
+
+test("updating the second form preserves labels and focus and announces once", async ({ page }) => {
+  const draft = readFileSync(`${dir}/updated.html`, "utf8").match(/<form [^>]*data-ui-form[^>]*>.*?<\/form>/s)[0];
+  await page.route("**/resolution/iri/**", (route) => route.fulfill({ contentType: "text/html", body: draft }));
+  await open(page, "/edit.html");
+  await page.evaluate(() => {
+    window.updates = [];
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) window.updates.push(node.textContent);
+      }
+    }).observe(document.querySelector("#status"), { childList: true });
+  });
+  const form = page.getByRole("form", { name: "Edit" });
+  await form.getByLabel("Source").selectOption("public");
+  await form.getByLabel("Kind").selectOption("folder");
+  await form.getByRole("button", { name: "Update fields" }).press("Enter");
+  await expect(page.getByLabel("Directory")).toBeVisible();
+  expect.soft(await page.evaluate(() => {
+    const ids = [...document.querySelectorAll("[id]")].map((el) => el.id);
+    return ids.filter((id, i) => ids.indexOf(id) !== i);
+  })).toEqual([]);
+  expect.soft(await page.locator("form input, form select, form textarea").evaluateAll(
+    (fields) => fields.filter((field) => !field.labels.length).map((field) => field.name)
+  )).toEqual([]);
+  expect(await page.locator("form label").evaluateAll(
+    (labels) => labels.every((label) => label.control?.form === label.closest("form"))
+  )).toBe(true);
+  await expect.soft(page.locator("form:focus-within")).toHaveId("ui-n.1");
+  await expect(page.locator("#status")).toHaveText("Fields updated.");
+  expect(await page.evaluate(() => window.updates)).toEqual(["Fields updated."]);
+});
+
+test("a group refusal describes and focuses the first checkbox", async ({ page }) => {
+  await page.route("**/resolution/iri/**", (route) => route.fulfill({
+    status: 400, contentType: "text/plain", body: "invalid argument `rights`: Select Update fields, then fill in Permissions.",
+  }));
+  await open(page, "/updated.html");
+  await page.getByRole("button", { name: "Submit" }).press("Enter");
+  const read = page.getByRole("checkbox", { name: "Read files" });
+  await expect(read).toBeFocused();
+  await expect(read).toHaveAttribute("aria-invalid", "true");
+  await expect(read).toHaveAccessibleDescription(/Select Update fields, then fill in Permissions/);
+});
+
+for (const javaScriptEnabled of [false, true]) {
+  test.describe(`one-line input with script ${javaScriptEnabled ? "on" : "off"}`, () => {
+    test.use({ javaScriptEnabled });
+    test("Enter updates without submitting", async ({ page }) => {
+      await page.route("**/resolution/iri/**", (route) => route.fulfill({ body: "Updated" }));
+      await open(page, "/updated.html");
+      const request = page.waitForRequest("**/resolution/iri/**");
+      await page.getByLabel("Directory").press("Enter");
+      expect(new URLSearchParams((await request).postData()).get("_action")).toBe("update");
+    });
+  });
+}

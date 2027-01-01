@@ -103,6 +103,25 @@ is the host's to keep accessible.
   pointer, with no script and no ARIA written; the body is in the tab order and the accessibility
   tree only while open. Expanded: a `<section>` named by the summary (`aria-label`) with the
   summary as a real heading at its `level` and the body always shown.
+- **Lists and dependent fields** (ledger #5651). Tab reaches each labeled control in
+  reading order. A multiline field is a native text area. Enter starts a new line.
+  A list says “Enter one value per line. Blank lines are ignored.” A checkbox group
+  names the list and says “Choose at least one.” or “Choose any that apply.”
+  Space toggles each labeled box. A select starts at “Choose an option” and gives the
+  resource's labels in words. An empty set says “No options available”. A secret
+  name is a select with the hint “Choose a secret name. Never enter its value.”
+  A controlling choice says “Choose an option, then select Update fields.”
+  Enter on **Update fields** posts the choices and returns the applicable controls.
+  When that button is present, Enter in a one-line text field also updates the fields
+  and does not submit the answers. Choose **Submit** to send them. Both buttons work
+  without script. With script, focus stays in the updated form and the status region
+  says “Fields updated.” once. Inactive fields are absent from the page and tab order.
+  If a newly required field is missing, the refusal names the field by its label,
+  for example “Select Update fields, then fill in Socket.” A checkbox group refusal
+  focuses the first box, marks it invalid and describes it with the error.
+  A line break or null character in a one-line answer gives “Enter one line without
+  null characters.” A null character in a list gives “Remove the null character from
+  the list.” Neither message repeats the answer.
 - **The embedded 3D scene** (PR 41) is never the only form of what it shows: a `scene` without a
   `replacement` is refused, and the replacement (the gallery's: a table with a row per edge of the
   graph, row headers on the subject) is the accessible form. On the HTML face it is always on the
@@ -116,6 +135,10 @@ is the host's to keep accessible.
   The scene moves only when the viewer moves it, so `prefers-reduced-motion` needs nothing more.
 
 ### The native (GPUI) face
+
+- **Update fields** replaces that form's controls in tab order and says “Fields updated.”
+  The window keeps edits in other forms. The new controls are the same labeled choices,
+  checkboxes and text fields as in the HTML model. Enter in a multiline field adds a line.
 
 - It draws only with the palettes, read as `urn:iki:ui:palette:{name}` through the kernel: light,
   dark and high contrast, `auto` following the window's light or dark appearance live. No color is
@@ -185,7 +208,7 @@ test (tab order and toggles) are in a window test CI does not run (below).
 ## How it is tested
 
 Every named check has a result: Pass, Fail or Blocked, with evidence. A Pass covers only the
-stated check, not overall accessibility. Each Pass below was run on main at a60eb0e on
+stated check, not overall accessibility. Unless a row gives another date, each Pass below was run on main at a60eb0e on
 2026-11-12: the cargo tests locally (`cargo test --workspace`, cargo 1.99.0, Linux, all passed)
 and in CI's `ci / fmt · clippy · test` job; the browser checks in CI's `axe (WCAG 2.2 AA)` job
 ([run 43319333090](https://github.com/ikigai-rs/ikigai-ui/actions/runs/43319333090)), Node 22,
@@ -216,9 +239,11 @@ WebKit 27.2 and Node 24.
 | A 403 leaves its control focusable, `aria-disabled` and inert (PR 68) | Pass | `axe/shell-smoke.mjs`, "a 403 leaves its control focusable, aria-disabled, and inert; markup in a refusal is text". |
 | A GET rides out a 502, 503, 504 or no answer; "Reconnecting…" said once, politely, focus kept; POST never resent | Pass | `axe/shell-smoke.mjs` (seven retry checks, ledger #3810). Scripted in Chromium; not what a screen reader says. |
 | Live views refetch quietly, keep focus; a refused stream said once | Pass | `axe/shell-smoke.mjs` (ten live-view checks). |
+| Lists, resource choices, conditional fields and secret names | Pass | 2026-12-31 on macOS with Cargo 1.100.1, Playwright 1.64.0, Chromium 156.0.8078.4 and axe-core 4.13.0. `axe/aria.spec.mjs` drives the keyboard with script off and on. On 2027-01-01 the same suite checked Enter in a one-line field, unique IDs, labels and focus after updating the second of two forms, one status message and focus on the first checkbox after a group refusal. `axe/check.mjs` checks both forms in three media settings. `tests/form_plan.rs` checks the text face and real form POST. The GPUI window test `updating_a_choice_replaces_only_its_forms_controls` checks selection, focus order and text entry. |
+| Screen-reader announcements for the new forms | Blocked | No screen reader was run for these forms. Chromium's accessibility tree checks names and descriptions. GPUI has no accessibility tree. |
 | Theme chooser: label, choices in words, keyboard, no-script Apply, kept in this browser | Pass | `tests/pages.rs` (snapshots in each theme), `tests/chooser.rs`, `axe/shell-smoke.mjs` (four chooser checks). |
 | Automated checker: axe, WCAG 2.0, 2.1 and 2.2 A and AA rules | Pass | `axe/check.mjs`: 63 pages (every demo page in every theme, the gallery, elements and lens pages, the preferences page, the debugger's pages, and each of the demo's four ui-configs' entry screens, `/config-{default,compact,simplified,focus}.html`) x 3 media settings, 0 failures ("63 page(s) x 3 media settings, 0 failure(s)", the `axe` job on PR 124, [run 51379135592](https://github.com/ikigai-rs/ikigai-ui/actions/runs/51379135592)), under the door default CSP. Includes axe's target-size rule (SC 2.5.8). axe finds only what rules can find. |
-| Accessibility tree: each kind's role and name (PR 69) | Pass | `axe/aria.spec.mjs` (`toMatchAriaSnapshot`), 14 tests passed, run at the end of `axe/shell-smoke.mjs`. Covers Chromium's tree for buttons, links, fields with hint-then-error descriptions, the radio group, checkboxes, the table, card, key-value, tag-list, meter, image, figure, disclosure's expanded state and `#status`; each expectation derived from its kind's html criterion. Not what a screen reader says. |
+| Accessibility tree: each kind's role and name (PR 69) | Pass | `axe/aria.spec.mjs` (`toMatchAriaSnapshot`), 20 tests passed, run at the end of `axe/shell-smoke.mjs`. Covers Chromium's tree for buttons, links, fields with hint-then-error descriptions, the radio group, checkboxes, the table, card, key-value, tag-list, meter, image, figure, disclosure's expanded state and `#status`; each expectation derived from its kind's html criterion. Not what a screen reader says. |
 | Workspace splitter: pointer and keyboard resize (ledger #3951, SC 2.1.1, 2.5.2, 2.5.7, 2.5.8) | Pass | `tests/workspace.rs` (the separator's markup; a `resize` edit moves shares only; the "Layout" form is a resize edit). `axe/shell-smoke.mjs` (fourteen checks): a focusable `role="separator"` with its value in words and a 24px target; a stacked split's horizontal splitter by Up, Down and a vertical drag; arrows by 1%, Shift by 10%, Home and End to either minimum, one save a second after the last key or on blur, nothing in `#status`; a mouse drag and a touch drag (Chromium touch input) resizing live and saving one edit at the end with the same shares as the keys; Escape and `pointercancel` putting it back with no save; the 16rem minimum; saves one at a time, each against the version the one before wrote; a refused save put back and said once; an `aria-disabled` splitter inert; axe mid-drag and after in light, dark and more contrast. `axe/aria.spec.mjs`: the separator in Chromium's tree before, mid-drag and after. Chromium leaves a separator's `valuetext` out of its tree, so what a screen reader says for it is not checked; no person's keyboard or screen-reader pass yet. |
 | Workspace page: reflow at 320 CSS px, the tab list's keys, hidden fields (ledger #3967, SC 1.4.10, 2.1.1, 2.4.3, 1.3.1) | Pass | `axe/workspace.spec.mjs`, over the demo door's `/workspace/{iri}` (run by `scripts/screenshots.sh`, so in the `screenshots` job): at 320 CSS px no horizontal scroll, nothing past the right edge, the panes in one column in the "Panes" list's order, no splitter, the tab list kept and working; at 1000 px the same page side by side (so the check tells them apart); one tab in the tab order, Right and Left (wrapping), Home and End moving focus and showing that tab's panel, the others hidden; a "Panes" link into a hidden pane showing its tab on the same page. `tests/workspace.rs`: the Layout form's `op` and `if-version` are bare hidden inputs, with no label naming no control. Screenshots of the page in light, dark and more contrast (`docs/screenshots/workspace-*.webp`). No person's keyboard or screen-reader pass yet. |
 | Workspace selection: selection links and boosted selection (ledger #3955, SC 2.4.3, 2.4.4, 3.2.2, 4.1.3) | Pass (scripted); a person's keyboard and screen-reader pass not yet done | `demo/tests/door.rs` (`a_selection_link_is_a_get_of_the_workspace_with_the_role_changed`): in a pane that emits a role, each result link is a link to the same workspace with `select.{role}=` changed, the resource's home beside it as "Open" (named "Open {label}"), and with no script following it is a GET of the whole workspace. `axe/selection.spec.mjs` over the demo door's selection workspace: by keyboard (Enter) and by a single pointer click, every pane that follows the role is swapped, the emitting pane too when it follows the role (so the page matches the no-script GET), and a pane that does not follow it keeps its element; the address is pushed; focus stays on the activated link, moved to the same link (role and IRI) in its pane's new section; `#status` says one polite sentence ("email selected. Parts and Part now show it.", the label without "(selected)") and nothing else is announced; Back and Forward move the following panes, keep focus on the selection link that had it and say nothing; the same link with JavaScript off loads the whole workspace; axe after a boosted selection in light, dark and more contrast. No screen reader has heard the sentence. |

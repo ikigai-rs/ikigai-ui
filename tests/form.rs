@@ -229,3 +229,72 @@ fn an_envelope_carrier_is_not_a_field() {
         .collect();
     assert_eq!(names, [&text("name")], "{node:?}");
 }
+
+#[test]
+fn string_arrays_offer_one_value_per_line() {
+    let doc = br#"{"openapi":"3.1.0","servers":[{"url":"https://example.org"}],"paths":{"/edit":{"post":{"operationId":"edit",
+        "requestBody":{"content":{"application/json":{"schema":{"properties":{
+            "tags":{"type":"array","items":{"type":"string"},"default":["one","two"]}
+        }}}}}}}}}"#;
+    let f = ikigai_ui::form::from_openapi("urn:doc", doc, "edit").unwrap();
+    let tags = &f.children[0];
+    assert_eq!(prop(tags, "input"), Some(&text("textarea")));
+    assert_eq!(prop(tags, "value"), Some(&text("one\ntwo")));
+}
+
+#[test]
+fn string_array_defaults_must_round_trip_as_lines() {
+    use serde_json::json;
+    for default in [
+        json!([""]),
+        json!("one"),
+        json!(["a\nb"]),
+        json!([" "]),
+        json!([1]),
+        json!(["a\0b"]),
+    ] {
+        let doc = json!({
+            "openapi":"3.1.0", "servers":[{"url":"https://example.org"}],
+            "components":{"schemas":{"Tag":{"type":"string"}}},
+            "paths":{"/edit":{"post":{"operationId":"edit","requestBody":{"content":{
+                "application/json":{"schema":{"properties":{
+                    "tags":{"type":["array","null"],"items":{"$ref":"#/components/schemas/Tag"},"default":default}
+                }}}
+            }}}}}
+        });
+        let form =
+            ikigai_ui::form::from_openapi("urn:doc", &serde_json::to_vec(&doc).unwrap(), "edit")
+                .unwrap();
+        assert_eq!(prop(&form.children[0], "input"), Some(&text("textarea")));
+        assert_eq!(prop(&form.children[0], "value"), None);
+    }
+}
+
+#[test]
+fn unrestricted_array_items_keep_the_existing_fallback() {
+    let doc = br#"{"openapi":"3.1.0","servers":[{"url":"https://example.org"}],"paths":{"/edit":{"post":{"operationId":"edit",
+        "requestBody":{"content":{"application/json":{"schema":{"properties":{
+            "anything":{"type":"array","items":true}
+        }}}}}}}}}"#;
+    let f = ikigai_ui::form::from_openapi("urn:doc", doc, "edit").unwrap();
+    assert_eq!(prop(&f.children[0], "input"), Some(&text("text")));
+}
+
+#[test]
+fn unsupported_item_references_keep_text_fields() {
+    for reference in ["https://example.org/tag", "#/components/schemas/Alias"] {
+        let doc = serde_json::json!({
+            "openapi":"3.1.0", "servers":[{"url":"https://example.org"}],
+            "components":{"schemas":{"Alias":{"$ref":"#/components/schemas/Tag"},"Tag":{"type":"string"}}},
+            "paths":{"/edit":{"post":{"operationId":"edit","requestBody":{"content":{
+                "application/json":{"schema":{"properties":{
+                    "tags":{"type":"array","items":{"$ref":reference}}
+                }}}
+            }}}}}
+        });
+        let form =
+            ikigai_ui::form::from_openapi("urn:doc", &serde_json::to_vec(&doc).unwrap(), "edit")
+                .unwrap();
+        assert_eq!(prop(&form.children[0], "input"), Some(&text("text")));
+    }
+}

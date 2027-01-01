@@ -206,33 +206,79 @@ impl Worker {
     pub fn submit(&self, form: &Node, values: BTreeMap<String, String>) -> Pending<()> {
         let this = self.clone();
         let form = form.clone();
+        spawn(move || this.send(&form, values).map(|_| ()))
+    }
+
+    /// An Update fields button requests the new controls from the same Sink.
+    /// An ordinary submission still only reports success or refusal.
+    pub(crate) fn submit_form(
+        &self,
+        form: &Node,
+        values: BTreeMap<String, String>,
+    ) -> Pending<Option<Snapshot>> {
+        let this = self.clone();
+        let form = form.clone();
         spawn(move || {
-            if form.kind != "form" || text(&form, "verb").unwrap_or("sink") != "sink" {
-                return Err(Error::InvalidArgument {
-                    name: "form".into(),
-                    detail: "native forms require a Sink resource".into(),
-                });
+            let update = values.get("_action").is_some_and(|v| v == "update");
+            let reply = this.send(&form, values)?;
+            if !update || reply.repr_type.media_type != ikigai_ui::model::MEDIA_TYPE {
+                return Ok(None);
             }
-            let resource = text(&form, "resource").ok_or_else(|| Error::InvalidArgument {
-                name: "form".into(),
-                detail: "this form has no Sink resource".into(),
-            })?;
-            let iri = Iri::parse(resource).map_err(|e| Error::InvalidArgument {
-                name: "resource".into(),
-                detail: e.to_string(),
-            })?;
-            let mut request = Request::new(Verb::Sink, iri);
-            for (name, value) in values {
-                request = request.with_arg(name, ArgRef::Inline(value.into_bytes()));
-            }
-            futures::executor::block_on(this.kernel.issue_in(
-                request,
-                &this.capability,
-                this.scope,
-            ))?;
-            Ok(())
+            updated_form(&form, &reply.bytes).map(Some)
         })
     }
+
+    fn send(
+        self,
+        form: &Node,
+        values: BTreeMap<String, String>,
+    ) -> Result<ikigai_core::Representation, Error> {
+        if form.kind != "form" || text(form, "verb").unwrap_or("sink") != "sink" {
+            return Err(Error::InvalidArgument {
+                name: "form".into(),
+                detail: "native forms require a Sink resource".into(),
+            });
+        }
+        let resource = text(form, "resource").ok_or_else(|| Error::InvalidArgument {
+            name: "form".into(),
+            detail: "this form has no Sink resource".into(),
+        })?;
+        let iri = Iri::parse(resource).map_err(|e| Error::InvalidArgument {
+            name: "resource".into(),
+            detail: e.to_string(),
+        })?;
+        let mut request = Request::new(Verb::Sink, iri);
+        for (name, value) in values {
+            request = request.with_arg(name, ArgRef::Inline(value.into_bytes()));
+        }
+        futures::executor::block_on(self.kernel.issue_in(request, &self.capability, self.scope))
+    }
+}
+
+fn updated_form(form: &Node, bytes: &[u8]) -> Result<Snapshot, Error> {
+    let snapshot = Snapshot::from_face(bytes)?;
+    let next = snapshot.root();
+    // A draft may change the controls, never the destination or operation.
+    if next.kind != "form"
+        || text(next, "resource") != text(form, "resource")
+        || text(next, "verb") != Some("sink")
+        || text(next, "method") != Some("post")
+        || !next.children.iter().all(form_control)
+    {
+        return Err(Error::InvalidArgument {
+            name: "form".into(),
+            detail: "Expected updated controls for the same form.".into(),
+        });
+    }
+    Ok(snapshot)
+}
+
+fn form_control(node: &Node) -> bool {
+    matches!(
+        node.kind.as_str(),
+        "field" | "choice" | "option" | "text" | "group" | "button"
+    ) && !node.properties.contains_key("resource")
+        && node.children.iter().all(form_control)
 }
 
 /// Presentation state for a completed submission. Field refusals retain their names.
@@ -255,6 +301,39 @@ impl Feedback {
                 self.fields.insert(name, detail);
             }
             Err(error) => self.message = error.to_string(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_update_cannot_redirect_a_write_or_install_another_operation() {
+        let form = ikigai_ui::form::form("Edit", "", "urn:test:edit", &[]).unwrap();
+        let valid = serde_json::to_value(&form).unwrap();
+        let check = |v| updated_form(&form, &serde_json::to_vec(&v).unwrap());
+        check(valid.clone()).unwrap();
+        for (name, value) in [
+            ("resource", "urn:test:other"),
+            ("method", "get"),
+            ("verb", "source"),
+        ] {
+            let mut draft = valid.clone();
+            draft["properties"][name] = json!(value);
+            assert!(check(draft).is_err());
+        }
+        for child in [
+            valid.clone(),
+            json!({"kind":"field","properties":{"name":"other","label":"Other","resource":"urn:test:other"}}),
+            json!({"kind":"link","properties":{"label":"Other","href":"/other"}}),
+        ] {
+            let mut draft = valid.clone();
+            draft["children"] =
+                json!([{"kind":"group","properties":{"label":"More"},"children":[child]}]);
+            assert!(check(draft).is_err());
         }
     }
 }

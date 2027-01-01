@@ -115,7 +115,7 @@ pub const HINT_TEMPLATE_PREFIX: &str = "urn:iki:ui:template:hint:";
 /// the viewer may write neither nor copy, marked `data-ui-write-note` (ledger #3954); a
 /// view's count of the selection it holds (ledger #3942); and a selection link with the home
 /// link kept beside it as "Open" (ledger #3955).
-pub const HINT_TEMPLATES: [crate::Artifact; 17] = [
+pub const HINT_TEMPLATES: [crate::Artifact; 18] = [
     crate::Artifact {
         iri: "urn:iki:ui:template:hint:link-select",
         id: "ui-template-hint",
@@ -178,6 +178,13 @@ pub const HINT_TEMPLATES: [crate::Artifact; 17] = [
         file: "template/hint/group-pane.html",
         media_type: crate::HTML,
         bytes: include_bytes!("../assets/template/hint/group-pane.html"),
+    },
+    crate::Artifact {
+        iri: "urn:iki:ui:template:hint:field-textarea",
+        id: "ui-template-hint",
+        file: "template/hint/field-textarea.html",
+        media_type: crate::HTML,
+        bytes: include_bytes!("../assets/template/hint/field-textarea.html"),
     },
     crate::Artifact {
         iri: "urn:iki:ui:template:hint:field-hidden",
@@ -582,6 +589,7 @@ fn reserved(argument: &str, name: &str) -> Error {
 pub(crate) const MAX_HELD: usize = 64;
 
 struct Held {
+    at: Arc<str>,
     root: Arc<Node>,
     capability: ikigai_core::Capability,
 }
@@ -602,6 +610,60 @@ struct Table {
 /// One mounted html face's live pages and decoded kernel answers.
 #[derive(Clone)]
 pub(crate) struct Renders(Arc<std::sync::Mutex<Table>>);
+
+/// A host's handle to its HTML face for a script-free form update. Mount the
+/// space returned by [`forms`] in the same kernel as the form's Sink.
+#[derive(Clone)]
+pub struct FormRenderer(Renders);
+
+/// [`crate::space`] together with a handle for rendering a [`crate::form::Submission::Update`]
+/// directly in the response to a POST. No draft is stored in a URL or a session.
+pub fn forms() -> (ikigai_core::EndpointSpace, FormRenderer) {
+    let renders = Renders::default();
+    (crate::space_holding(renders.clone()), FormRenderer(renders))
+}
+
+impl FormRenderer {
+    /// Render a form generated in this invocation with the same templates as a
+    /// screen. The live model belongs to this capability only and expires on return.
+    /// Pass the form's original position in the composed screen, e.g. `n` for
+    /// the whole screen or `n.1` for its second child. The host supplies this
+    /// path, never a submitted field.
+    pub async fn render(
+        &self,
+        inv: &Invocation<'_>,
+        form: Node,
+        at: &str,
+    ) -> Result<Representation, Error> {
+        let mut parts = at.split('.');
+        if parts.next() != Some("n")
+            || !parts.all(|part| {
+                part == "r" || part.parse::<usize>().is_ok_and(|i| i.to_string() == part)
+            })
+        {
+            return Err(Error::InvalidArgument {
+                name: "at".into(),
+                detail: "Expected a form position such as n or n.1.".into(),
+            });
+        }
+        if form.kind != "form" {
+            return Err(Error::InvalidArgument {
+                name: "form".into(),
+                detail: "Expected a form.".into(),
+            });
+        }
+        model::validate(&form)?;
+        let descriptor = crate::target::read_descriptor(inv, "html").await?;
+        let root = crate::target::compose(inv, &form, &descriptor).await?;
+        let rendering = self
+            .0
+            .hold_at(Arc::new(root), inv.capability, at)
+            .ok_or_else(|| too_many_rendering(self.0.table().max))?;
+        let iri = Iri::parse(format!("{SCREEN_PREFIX}{}:node:{at}", rendering.name))
+            .expect("validated node path");
+        inv.issue(Request::new(Verb::Source, iri)).await
+    }
+}
 
 impl Default for Renders {
     fn default() -> Self {
@@ -666,6 +728,15 @@ impl Renders {
 
     /// Hold `root`, read under `capability`, for one page; `None` when [`MAX_HELD`] are held.
     fn hold(&self, root: Arc<Node>, capability: &ikigai_core::Capability) -> Option<Rendering> {
+        self.hold_at(root, capability, "n")
+    }
+
+    fn hold_at(
+        &self,
+        root: Arc<Node>,
+        capability: &ikigai_core::Capability,
+        at: &str,
+    ) -> Option<Rendering> {
         let mut table = self.table();
         if table.held.len() >= table.max {
             return None;
@@ -675,6 +746,7 @@ impl Renders {
         table.held.insert(
             name.clone(),
             Held {
+                at: at.into(),
                 root,
                 capability: capability.clone(),
             },
@@ -691,9 +763,13 @@ impl Renders {
     }
 
     /// The model held under `screen`, for `capability` only.
-    fn get(&self, screen: &str, capability: &ikigai_core::Capability) -> Option<Arc<Node>> {
+    fn get(
+        &self,
+        screen: &str,
+        capability: &ikigai_core::Capability,
+    ) -> Option<(Arc<Node>, Arc<str>)> {
         match self.table().held.get(screen) {
-            Some(h) if &h.capability == capability => Some(h.root.clone()),
+            Some(h) if &h.capability == capability => Some((h.root.clone(), h.at.clone())),
             _ => None,
         }
     }
@@ -762,12 +838,19 @@ fn answer(inv: &Invocation<'_>, renders: &Renders, rep: Representation) -> Repre
 async fn node_at(inv: &Invocation<'_>, renders: &Renders, at: &str) -> Result<NodeRef, Error> {
     let screen = inv.bindings.get("screen").unwrap_or_default();
     if renders.is_held(screen) {
-        let Some(root) = renders.get(screen, inv.capability) else {
+        let Some((root, position)) = renders.get(screen, inv.capability) else {
             // Not this caller's page, or not rendering: to anyone else, only a reserved name.
             return Err(reserved("screen", screen));
         };
-        locate(&root, at)?;
-        return Ok(NodeRef::Held(root, at.to_string()));
+        // The templates use screen positions for ids. Only model lookup is
+        // relative to the held subtree, whose own root is always n.
+        let suffix = at
+            .strip_prefix(position.as_ref())
+            .filter(|s| s.is_empty() || s.starts_with('.'))
+            .ok_or_else(|| Error::NotFound(format!("{at}: no such node")))?;
+        let relative = format!("n{suffix}");
+        locate(&root, &relative)?;
+        return Ok(NodeRef::Held(root, relative));
     }
     let rep = inv
         .issue_body(Request::new(Verb::Source, model_iri(screen, at)?))
@@ -962,6 +1045,7 @@ async fn view(
         "group" if layout(node, crate::workspace::PANE).is_some() => "group-pane",
         "group" if layout(node, crate::workspace::MENU).is_some() => "group-menu",
         "link" if select_link(node).is_some() => "link-select",
+        "field" if text_of(node, "input") == Some("textarea") => "field-textarea",
         "field" if property(node, "input").as_deref() == Some("hidden") => "field-hidden",
         // Restore (only on a maximized page, which says its sentence as `#ui-said`) is described
         // by that sentence (ledger #3953).
