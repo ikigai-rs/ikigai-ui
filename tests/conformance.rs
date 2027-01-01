@@ -265,6 +265,11 @@ fn conforms() {
             Fixture::new("ui-lens-inferred", Verb::Source)
                 .binding("iri", ikigai_ui::lens::EXAMPLE_LOG),
         )
+        // Any resource's Turtle face as a lens source (ledger #5647): the demo graph's.
+        .fixture(
+            Fixture::new("ui-lens-turtle", Verb::Source)
+                .binding("iri", ikigai_ui::lens::DEMO_GRAPH),
+        )
         // A kernel readout as a lens source (ledger #4775): explain, about a kernel name. It is
         // live: each read issues the readout again. Its gate is the readout's own (inspect for all but actions), not one scope.
         .fixture(Fixture::new("ui-lens-readout", Verb::Source).binding("readout", "cache"))

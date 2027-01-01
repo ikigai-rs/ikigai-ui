@@ -266,6 +266,11 @@ fn conforms() {
     }
     suite = suite
         .pure("ui-workspace-debug")
+        // Any resource's Turtle face as a lens source (ledger #5647): the demo graph's.
+        .fixture(
+            Fixture::new("ui-lens-turtle", Verb::Source)
+                .binding("iri", ikigai_ui::lens::DEMO_GRAPH),
+        )
         .fixture(Fixture::new("ui-lens-readout", Verb::Source).binding("readout", "cache"))
         .fixture(
             Fixture::new("ui-lens-readout-subject", Verb::Source)
