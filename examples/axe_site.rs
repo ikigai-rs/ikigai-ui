@@ -222,6 +222,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 page.into_bytes(),
             ));
         }
+        // A preview (ledger #5534): `focus` as someone holding only the contact write, its
+        // form shown unsendable and its line the page's one level-1 heading, so axe checks it.
+        {
+            let writer =
+                ikigai_ui::config::GrantSet::new("writer", "Writer", &[common::CONTACT_WRITE])?;
+            let previewing = configs.grants(vec![writer])?;
+            let preview_kernel = common::host_with(
+                None,
+                vec![
+                    std::sync::Arc::new(previewing.space("urn:iki:ui:dir:")?),
+                    std::sync::Arc::new(common::form_models()),
+                ],
+            );
+            let screen = ikigai_ui::config::preview_name("focus", "writer").replace(':', "%3a");
+            let at = ikigai_core::Iri::parse(format!("urn:iki:ui:html:screen:{screen}"))?;
+            let body = futures::executor::block_on(preview_kernel.issue(
+                ikigai_core::Request::new(ikigai_core::Verb::Source, at),
+                &ikigai_core::Capability::scoped([common::CONTACT_WRITE]),
+            ))?;
+            let body = String::from_utf8(body.bytes)?;
+            let page = format!("{head}<main id=\"main\" tabindex=\"-1\">\n{body}\n</main>{tail}");
+            files.push((
+                "/config-focus-preview.html".to_string(),
+                common::HTML.to_string(),
+                page.into_bytes(),
+            ));
+        }
         // The inventory (ledger #5533): what a config here may use, as a page, so axe checks
         // its sections and every entry's disclosure under every media setting.
         let with_inventory = configs.inventory(

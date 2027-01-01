@@ -6,7 +6,8 @@ setting stack of section 2 and a person's preferences are built (`setting::Stack
 among shipped configs are built (`config`, ledger #5204); a config arranging the page's
 navigation is built (`navigation`, ledger #5313, section 3A; the demo host ships seven
 configs, three of them navigation layouts); the inventory and the starting template are built
-(`inventory`, ledger #5533, section 1); slots, flows, supplied configs and trust are not.
+(`inventory`, ledger #5533, section 1); a config's preview under a named grant set is built
+(`config::GrantSet`, ledger #5534, section 1A); slots, flows, supplied configs and trust are not.
 
 A **ui-config** is a named arrangement of screens, slots, lenses, flows and setting
 defaults. A host ships one or more, one of them the default. A host that allows it
@@ -47,13 +48,40 @@ where wanted.
 | flow | `urn:iki:ui:flow:name:{f}` | data | ordered steps, each with a gate |
 | current step | `urn:iki:ui:flow:name:{f}:step` | tiny function | the first step whose gate or completion is not met |
 | flow draft | `urn:iki:ui:flow:name:{f}:draft:person:{p}` | **ATOM** | only for a wizard with unsaved answers |
-| preview | `urn:iki:ui:config:name:{c}:preview:grant:{set}` | composition | the config under a named grant set |
+| preview | `urn:iki:ui:config:name:{c}:preview:grant:{set}` | composition | the config under a named grant set the host declares (built, ledger #5534, section 1A) |
 
 One atom, and one resource per person for their preferences. Everything a person sees is composed.
 
 Code that cannot be a composition: the model-to-outline compiler, the signature
 check, and the builder libraries for TypeScript and Python (which live in their
 own repositories).
+
+## 1A. Preview (built, ledger #5534)
+
+- The HOST declares named grant sets (`config::GrantSet`: a name, a label, the grants);
+  `Configs::grants`. A host that declares none has no previews: the name is not bound.
+- A preview is config `c` as someone holding only set `s` would see it: the host's entry as
+  `c` arranges it, each replaceable host screen (`c`'s where it replaces it, else the host's
+  own), then `c`'s other screens, each read and composed under the caller's capability
+  attenuated to `s`. What `s` may not read is absent, even when the caller may read it; when
+  `s` may not read `c` itself, the preview is refused before its label is said.
+- Nothing is left for a face or a browser to read later, because it would be read under the
+  CALLER's capability: a scene is its replacement, an image its alternative text, a map its
+  table.
+- A screen that does not load for a reason other than its grants says so in its place.
+- It does not show `c`'s navigation or its setting defaults. A screen that names a host screen
+  by its own name gets the ACTIVE config's answer for it, not `c`'s (open).
+- A preview inside a preview is refused.
+- It never widens: refused (Denied) unless the caller is root or holds every grant of `s`
+  exactly. A broad grant (a path prefix, a grant ending in `*`) is not counted, because attenuation
+  keeps a grant only when it is held exactly: counting it would show less than `s` while
+  saying it shows `s`.
+- Nothing in it can write: a form is shown as a group of its fields, with no submit; a button
+  is text.
+- Its first line is a level-1 heading saying it is a preview, of which config and under which
+  set.
+- The set is in the preview's name, and every read inside is attenuated, so one set's cached
+  answer is never served for another.
 
 ## 2. Spaces
 

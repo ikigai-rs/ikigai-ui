@@ -381,11 +381,16 @@ pub(crate) fn empty_endpoint() -> FnEndpoint {
 async fn screen(inv: &Invocation<'_>) -> Result<Node, Error> {
     let name = crate::lens::unescape_screen(inv.bindings.get("screen").unwrap_or_default());
     refuse_reserved("screen", &name)?;
-    let iri = Iri::parse(format!("urn:iki:ui:screen:name:{name}")).map_err(|e| {
-        Error::InvalidArgument {
-            name: "screen".into(),
-            detail: e.to_string(),
-        }
+    // A ui-config's preview (ledger #5534) is the screen `config:name:{c}:preview:grant:{set}`:
+    // its own name, `urn:iki:ui:config:name:{c}:preview:grant:{set}`, already composed under its
+    // grant set, so the composition below finds nothing left to read under the caller's.
+    let iri = match crate::config::preview_screen(&name) {
+        Some(preview) => Iri::parse(preview),
+        None => Iri::parse(format!("urn:iki:ui:screen:name:{name}")),
+    }
+    .map_err(|e| Error::InvalidArgument {
+        name: "screen".into(),
+        detail: e.to_string(),
     })?;
     let rep = inv.issue(Request::new(Verb::Source, iri)).await?;
     let node = model::parse(&rep.bytes)?;
@@ -506,13 +511,14 @@ fn locate<'a>(root: &'a Node, at: &str) -> Result<(&'a Node, Option<&'a Node>), 
 /// kernel's cache answers them all from one entry.
 fn model_iri(screen: &str, at: &str) -> Result<Iri, Error> {
     let name = crate::lens::unescape_screen(screen);
-    let name =
-        if name.starts_with("lens:") || name.starts_with("workspace:") || name.starts_with("view:")
-        {
-            crate::lens::pct(&name)
-        } else {
-            name
-        };
+    let name = if ["lens:", "workspace:", "view:", "config:"]
+        .iter()
+        .any(|p| name.starts_with(p))
+    {
+        crate::lens::pct(&name)
+    } else {
+        name
+    };
     Iri::parse(format!("{SCREEN_PREFIX}{name}:model:{at}")).map_err(|e| Error::InvalidArgument {
         name: "screen".into(),
         detail: e.to_string(),

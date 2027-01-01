@@ -2750,9 +2750,11 @@ pub(crate) fn unpct(v: &str) -> Result<String, Error> {
 pub fn unescape_screen(name: &str) -> String {
     let lower = name.get(..12).unwrap_or(name).to_ascii_lowercase();
     // A workspace's face name (ledger #3950) and a view's (ledger #5404) escape the same way.
+    // A ui-config's preview (ledger #5534) too.
     if lower.starts_with("lens%3a")
         || lower.starts_with("workspace%3a")
         || lower.starts_with("view%3a")
+        || lower.starts_with("config%3a")
     {
         unpct(name).unwrap_or_else(|_| name.to_string())
     } else {

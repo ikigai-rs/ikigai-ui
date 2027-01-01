@@ -10,6 +10,7 @@
 //! | `urn:iki:ui:config:name:{c}:screen:name:{s}` | composition | a config's own screen, compiled like any screen ([`crate::screen::compile`]) |
 //! | `urn:iki:ui:config:name:{c}:element:name:{e}` | composition | a config's own custom element, an expansion into kinds, usable only inside that config |
 //! | `urn:iki:ui:config:name:template` | composition | reserved: the starting template generated from the caller's inventory, with [`Configs::inventory`] ([`crate::inventory`], ledger #5533); never a file, never listed or chosen; a host shipping a config by that name, or opening in it, is refused at start |
+//! | `urn:iki:ui:config:name:{c}:preview:grant:{set}` | composition | config `c` as someone holding only the grant set `set` the host declares would see it, with [`Configs::grants`] ([`preview`], ledger #5534): refused unless the caller holds every grant of the set exactly; nothing in it can be sent |
 //! | `urn:iki:ui:inventory` | composition | what a config here may use, under the caller's capability, with [`Configs::inventory`] ([`crate::inventory`]) |
 //! | `urn:iki:ui:setting:name:config` | setting | the active config, through the setting stack ([`crate::setting::CONFIG`]) |
 //! | `urn:iki:ui:screen:name:{entry}` | composition | the host's entry screen: the active config's `home`, else the host's own |
@@ -112,7 +113,10 @@ use crate::screen::{Head, Line, Outline};
 use crate::setting::{self, Source, Stack};
 use crate::{Artifact, ConfigError};
 
+pub mod preview;
 mod write;
+
+pub use preview::{holds, preview_name, preview_screen, GrantSet, FORM_NOTE, NOT_SENT, PREVIEW};
 
 /// The listing: the configs this caller may choose here.
 pub const LISTING: &str = "urn:iki:ui:config";
@@ -1446,6 +1450,9 @@ struct Inner {
     /// What a config here may use beside the kinds ([`Configs::inventory`]). `None`: the host
     /// answers no inventory and no starting template.
     inventory: Option<crate::inventory::Inventory>,
+    /// The grant sets a config may be previewed under ([`Configs::grants`], ledger #5534).
+    /// Empty: the host declares none, and answers no preview.
+    grants: Vec<preview::GrantSet>,
 }
 
 /// The names a host's navigation declares.
@@ -1616,6 +1623,7 @@ impl Configs {
                 selected: None,
                 navigation: None,
                 inventory: None,
+                grants: Vec::new(),
             }),
         })
     }
@@ -1653,6 +1661,7 @@ impl Configs {
                 selected: i.selected.clone(),
                 navigation: Some(declared),
                 inventory: i.inventory.clone(),
+                grants: i.grants.clone(),
             }),
         })
     }
@@ -1674,8 +1683,44 @@ impl Configs {
                 selected: i.selected.clone(),
                 navigation: i.navigation.clone(),
                 inventory: Some(inventory),
+                grants: i.grants.clone(),
             }),
         }
+    }
+
+    /// These configs, previewable under each of `sets` (ledger #5534, [`GrantSet`]): config
+    /// `c` under set `s` is `urn:iki:ui:config:name:{c}:preview:grant:{s}`, answered only to a
+    /// caller holding every grant `s` names ([`preview::holds`]). Without sets (the default) a
+    /// host binds no preview. Refused in words: a set's name declared twice.
+    pub fn grants(&self, sets: Vec<GrantSet>) -> Result<Configs, ConfigError> {
+        for (i, set) in sets.iter().enumerate() {
+            if sets[..i].iter().any(|s| s.name == set.name) {
+                return Err(ConfigError(format!(
+                    "the grant set `{}` is declared twice",
+                    set.name
+                )));
+            }
+        }
+        let i = &self.inner;
+        Ok(Configs {
+            inner: Arc::new(Inner {
+                policy: i.policy.clone(),
+                shipped: i.shipped.clone(),
+                replaceable: i.replaceable.clone(),
+                entry: i.entry.clone(),
+                entry_host: i.entry_host.clone(),
+                compiled: i.compiled.clone(),
+                selected: i.selected.clone(),
+                navigation: i.navigation.clone(),
+                inventory: i.inventory.clone(),
+                grants: sets,
+            }),
+        })
+    }
+
+    /// The grant sets a config may be previewed under ([`Configs::grants`]), in their order.
+    pub fn grant_sets(&self) -> &[GrantSet] {
+        &self.inner.grants
     }
 
     /// The active config's navigation arrangement for `inv` (the default's when the choice is
@@ -1800,6 +1845,7 @@ impl Configs {
                 selected: Some(name.to_string()),
                 navigation: i.navigation.clone(),
                 inventory: i.inventory.clone(),
+                grants: i.grants.clone(),
             }),
         })
     }
@@ -1944,6 +1990,13 @@ impl Configs {
         let mut space = crate::artifacts(&self.inner.shipped, dir)?;
         let t = |s: String| UriTemplate::parse(s).expect("a template");
         let me = self.clone();
+        // Ahead of `{c}`, which would take the whole rest of the name.
+        if !self.inner.grants.is_empty() {
+            space = space.bind(
+                t(format!("{PREFIX}{{c}}{PREVIEW}{{set}}")),
+                endpoint("ui-config-preview", me.clone(), Kind::Preview),
+            );
+        }
         space = space
             .bind(
                 Exact::new(LISTING),
@@ -2038,6 +2091,7 @@ enum Kind {
     Config,
     Screen,
     Element,
+    Preview,
     Host(String),
 }
 
@@ -2164,6 +2218,20 @@ fn endpoint(id: &'static str, configs: Configs, kind: Kind) -> AsyncFnEndpoint {
             .summary("Compiled from the config's written form like any screen, under the viewer's capability: application/vnd.ikigai.ui+json, JSON-LD with as=application/ld+json, or the s-expression face with as=text/x-ikigai-ui-sexpr.")
             .input(ArgSpec::new("c").summary("the config").class(crate::XSD_STRING).binding())
             .input(ArgSpec::new("part").summary("the screen or element").class(crate::XSD_STRING).binding())),
+        Kind::Preview => Description::new(id)
+            .title("A ui-config previewed under a grant set")
+            .summary("A ui-config as someone holding only a grant set the host declares would see it: its first line says it is a preview and under which set; each of its screens composed under that set, a screen the set may not read left out; no form in it can be sent. Refused (Denied) unless the caller holds every grant the set names, each exactly: application/vnd.ikigai.ui+json, JSON-LD with as=application/ld+json, or the s-expression face with as=text/x-ikigai-ui-sexpr.")
+            .input(ArgSpec::new("c").summary("the config").class(crate::XSD_STRING).binding())
+            .input(ArgSpec::new("set").summary("the grant set the host declares").class(crate::XSD_STRING).binding())
+            .input(
+                ArgSpec::new("as")
+                    .summary("the face: application/ld+json or text/x-ikigai-ui-sexpr; the model by default")
+                    .class(crate::XSD_STRING)
+                    .optional(),
+            )
+            .output(model::MEDIA_TYPE)
+            .output(model::JSON_LD)
+            .output(crate::sexpr::MEDIA_TYPE),
         Kind::Host(_) => faces(Description::new(id)
             .title("A host screen under the active ui-config")
             .summary("The active ui-config's screen where it replaces this one (or its home, for the entry), else the host's own: application/vnd.ikigai.ui+json, JSON-LD with as=application/ld+json, or the s-expression face with as=text/x-ikigai-ui-sexpr.")),
@@ -2218,6 +2286,24 @@ fn endpoint(id: &'static str, configs: Configs, kind: Kind) -> AsyncFnEndpoint {
                     })?;
                     let node = compiled(inv, &c, word, found).await?;
                     crate::model_face(inv, &node)
+                }
+                Kind::Preview => {
+                    let name = inv.bindings.get("c").unwrap_or_default().to_string();
+                    let set = inv.bindings.get("set").unwrap_or_default().to_string();
+                    let set = configs
+                        .inner
+                        .grants
+                        .iter()
+                        .find(|s| s.name == set)
+                        .cloned()
+                        .ok_or_else(|| {
+                            Error::NotFound(format!(
+                                "{PREFIX}{}{PREVIEW}{}: not a grant set this host declares",
+                                echo(&name),
+                                echo(&set)
+                            ))
+                        })?;
+                    preview::answer(inv, &configs, &name, &set).await
                 }
                 Kind::Inventory => {
                     let inventory = configs.inner.inventory.clone().unwrap_or_default();
