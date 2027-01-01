@@ -138,9 +138,9 @@ impl PerRow {
             let allowed = graph.as_ref().is_some_and(|graph| {
                 self.prefix.iter().any(|p| graph.starts_with(p))
                     && graph != &own_result
-                    && !context
+                    && context
                         .and_then(|c| c.corpus.as_ref())
-                        .is_some_and(|corpus| !corpus.contains(graph))
+                        .is_none_or(|corpus| corpus.contains(graph))
             });
             let query = request.clone().with_arg(
                 "graph",
