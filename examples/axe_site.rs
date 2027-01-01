@@ -596,6 +596,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(|(p, t, b)| (p.as_str(), t.as_str(), b.as_slice()))
         .collect();
     ikigai_ui::testkit::site::write(&dir, &borrowed)?;
+    // The same keyboard path on the page rendered without the inspect grant, with and
+    // without the shell script. The refusal must still be there after following the link.
+    use ikigai_ui::testkit::keyboard::{self, Step, Task};
+    let steps = [
+        Step::press("Tab")
+            .focus(".ui-skip")
+            .text(".ui-skip", "Skip to content"),
+        Step::press("Enter").focus("#main").text(
+            "#main",
+            "withheld. You may not read what this lens reads for urn:kernel:topology.",
+        ),
+    ];
+    keyboard::write(
+        &dir,
+        &[true, false].map(|script| Task {
+            name: "Skip to the restricted debugger",
+            page: "/debug-withheld.html",
+            script,
+            steps: &steps,
+        }),
+    )?;
     println!("wrote {} files to {}", files.len(), dir.display());
     Ok(())
 }

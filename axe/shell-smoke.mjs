@@ -1,7 +1,7 @@
 // The shell script's behavior in a real browser (UI conventions D12, D13, D14):
 // `node axe/shell-smoke.mjs <site-dir>`, over the demo site `cargo run --example axe_site`
 // writes. Each check prints ok or FAIL; the exit status is 1 on any failure. It ends by running
-// axe/aria.spec.mjs, the accessibility-tree snapshots, over the same site.
+// the accessibility-tree snapshots and keyboard checker tests.
 //
 // Controls the demo pages do not carry are added with page.evaluate and handed to htmx with
 // htmx.process: the test driver is not the page, so the door CSP does not apply to it.
@@ -1431,15 +1431,15 @@ await browser.close();
 await site.close();
 console.log(`${failures} failure(s)`);
 
-// Then each kind's role, name and state in Chromium's accessibility tree (axe/aria.spec.mjs,
-// ledger #3550), by the @playwright/test this directory's lock pins. It runs from here, in the
+// Then the accessibility-tree snapshots and keyboard checker tests, using the
+// @playwright/test this directory's lock pins. They run from here, in the
 // axe job's smoke step, because the workflow token cannot change .github/workflows; its own
 // step there would read the same.
 const here = fileURLToPath(new URL(".", import.meta.url));
-const aria = spawnSync(
+const specs = spawnSync(
   process.execPath,
   [join(here, "node_modules/@playwright/test/cli.js"), "test", "-c", join(here, "playwright.config.mjs")],
   { stdio: "inherit", env: { ...process.env, AXE_SITE: resolve(dir) } },
 );
-if (aria.status !== 0) console.log(`FAIL accessibility-tree snapshots (axe/aria.spec.mjs): exit ${aria.status ?? aria.signal}`);
-process.exit(failures === 0 && aria.status === 0 ? 0 : 1);
+if (specs.status !== 0) console.log(`FAIL accessibility-tree and keyboard specs: exit ${specs.status ?? specs.signal}`);
+process.exit(failures === 0 && specs.status === 0 ? 0 : 1);

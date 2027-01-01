@@ -105,3 +105,38 @@ fn the_hex_lint_skips_comments_and_still_finds_colors() {
         ["#fff"]
     );
 }
+
+#[test]
+fn keyboard_tasks_keep_the_order_and_only_the_checks_requested() {
+    use ikigai_ui::testkit::keyboard::{self, Step, Task};
+    let dir = common::scratch("keyboard");
+    keyboard::write(
+        &dir,
+        &[Task {
+            name: "Go back",
+            page: "/nested/start.html",
+            script: false,
+            steps: &[
+                Step::press("Tab"),
+                Step::press("Tab").focus("#next"),
+                Step::press("Shift+Tab")
+                    .focus("#back")
+                    .text("#back", "Back"),
+            ],
+        }],
+    )
+    .unwrap();
+    let bytes = std::fs::read(dir.join("_keyboard.json")).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+        serde_json::json!([{
+            "name": "Go back", "page": "/nested/start.html", "script": false,
+            "steps": [
+                {"key": "Tab"},
+                {"key": "Tab", "focus": "#next"},
+                {"key": "Shift+Tab", "focus": "#back", "within": "#back", "text": "Back"}
+            ]
+        }])
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
