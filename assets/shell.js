@@ -93,7 +93,12 @@
 //    assertion are posted once to the form's action. The host verifies and decides. A second
 //    press while one is pending starts nothing; a field changed meanwhile refuses the save; an
 //    assertion is never kept, logged, put in an address or sent twice, and the form is never
-//    resent automatically. Every ending is one sentence in #status, the form stays filled in,
+//    resent automatically. Neither step follows a redirect. The challenge request also names the
+//    action's path as passkey-action, so the host binds the challenge to the address written.
+//    Once the assertion is sent, a lost connection, a 5xx or a broken-off answer is said as not
+//    known whether it was saved. A success's or a 4xx refusal's HTML may speak: its
+//    [data-ui-said] text is said, and a form[data-ui-passkey] with the form's id replaces it.
+//    Every ending is one sentence in #status, the form stays filled in,
 //    and focus returns to its submit button. The contract is docs/design/passkey-form.md.
 (function () {
   "use strict";
@@ -2508,6 +2513,10 @@
     });
     return file ? null : out;
   }
+  // Neither step follows a redirect (manual): the browser answers an opaque one instead.
+  function moved(response) {
+    return response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400);
+  }
   function refusalOf(code) {
     if (code === 403) return "Nothing was saved: the site refused it. Your passkey did not confirm this change, or you may not make it.";
     if (code === 409) return "Nothing was saved: this was changed somewhere else since you opened it. Reload the page to see the latest, then save again.";
@@ -2580,13 +2589,22 @@
     asked.forEach(function (_, key) { if (key.indexOf(RESERVED) === 0) reserved = true; });
     if (reserved) return done("Nothing was saved: a field's name starts with “passkey-”, which is kept for the passkey.", true);
     var body = asked.toString();
+    // The challenge is bound to the address written: the host digests this path with the fields.
+    var target = new URL(actionUrl);
+    var challenged = new URLSearchParams(body);
+    challenged.append("passkey-action", target.pathname + target.search);
     var stage = "challenge";
     shellFetch(challengeUrl, {
       method: "POST",
       credentials: "same-origin",
+      redirect: "manual",
       headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-      body: body,
+      body: challenged.toString(),
     }).then(function (response) {
+      if (moved(response)) {
+        stage = "told";
+        throw new Error("Nothing was saved: the site sent this page to another address instead of starting the passkey check. You may need to sign in again.");
+      }
       if (!response.ok) {
         stage = "told";
         throw new Error("Nothing was saved: the site would not start the passkey check (status " + response.status + ").");
@@ -2629,15 +2647,28 @@
       sent.append("passkey-user-handle", r.userHandle ? b64url(r.userHandle) : "");
       credential = null;
       r = null;
+      // From here the assertion is out: whether the host saved is known only from its answer.
+      stage = "sent";
       return shellFetch(actionUrl, {
         method: "POST",
         credentials: "same-origin",
+        redirect: "manual",
         headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "text/html" },
         body: sent.toString(),
       });
     }).then(function (response) {
       stage = "told";
-      if (!response.ok) throw new Error(refusalOf(response.status));
+      if (moved(response)) {
+        throw new Error("Nothing was confirmed as saved: the site sent this page to another address instead of answering. You may need to sign in again; reload the page to check.");
+      }
+      var code = response.status;
+      if (code >= 500 || (!response.ok && code < 400)) {
+        throw new Error("It is not known whether this was saved: the site had an error (status " + code + "). Reload the page to check.");
+      }
+      var ok = response.ok;
+      // A success or a 4xx refusal speaks with its own HTML: its [data-ui-said] text is said, and
+      // a form[data-ui-passkey] with this form's id (carrying what the person entered) replaces
+      // the form. Without them, the built-in sentence, and the form stays as it is.
       return response.text().then(function (html) {
         var doc = new DOMParser().parseFromString(html, "text/html");
         var said = doc.querySelector("[data-ui-said]");
@@ -2647,11 +2678,17 @@
           form.replaceWith(node);
           if (window.htmx && typeof window.htmx.process === "function") window.htmx.process(node);
         }
-        done(said && said.textContent.trim() ? said.textContent.trim() : "Saved.", false);
+        var text = said && said.textContent.trim();
+        done(text || (ok ? "Saved." : refusalOf(code)), !ok);
+      }, function () {
+        throw new Error(ok
+          ? "It is not known whether this was saved: the site's answer broke off. Reload the page to check."
+          : refusalOf(code));
       });
     }).catch(function (err) {
       if (stage === "told") return done(err.message, true);
       if (stage === "dialog") return done(failureOf(err, started, timeout), true);
+      if (stage === "sent") return done("It is not known whether this was saved: the connection was lost before the site answered. Reload the page to check.", true);
       return done("Nothing was saved: the site could not be reached.", true);
     });
   }

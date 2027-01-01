@@ -82,6 +82,40 @@ fn a_challenge_address_off_the_pages_origin_is_refused() {
     }
 }
 
+/// The model refuses a confirmed form whose `action` is off the page's origin, by the challenge
+/// path's rule, when the config is read, not when the person presses Save (ledger #5654, round
+/// two, point 7).
+#[test]
+fn a_confirmed_forms_action_off_the_pages_origin_is_refused() {
+    for off in [
+        "https://elsewhere.example/save",
+        "//elsewhere.example/save",
+        "/\\elsewhere.example/save",
+        "save",
+        "javascript:alert(1)",
+        "/with space",
+    ] {
+        let mut form = confirmed_form(CHALLENGE);
+        form.properties.insert("action".into(), text(off));
+        let err = model::validate(&form).unwrap_err();
+        assert!(err.to_string().contains("action"), "{off}: {err}");
+    }
+    // A confirmed form names its own action: the address the challenge is bound to.
+    let mut none = confirmed_form(CHALLENGE);
+    none.properties.remove("action");
+    assert!(model::validate(&none)
+        .unwrap_err()
+        .to_string()
+        .contains("action"));
+    // A form without `confirm` keeps the rule it had.
+    let mut plain = confirmed_form(CHALLENGE);
+    plain.properties.remove("confirm");
+    plain
+        .properties
+        .insert("action".into(), text("https://elsewhere.example/save"));
+    assert!(model::validate(&plain).is_ok());
+}
+
 #[test]
 fn a_confirmed_form_is_a_write() {
     let mut get = confirmed_form(CHALLENGE);
@@ -199,6 +233,25 @@ fn the_shell_sends_the_contracts_fields_and_keeps_no_assertion() {
     );
     // The fields are read once, then compared before the assertion is sent.
     assert!(s.contains("now.toString() !== body"));
+    // Neither step follows a redirect: a sign-in page's 200 is not "Saved.", and a 307 or 308
+    // elsewhere never receives the body again.
+    assert_eq!(s.matches("redirect: \"manual\"").count(), 2);
+    // The challenge is bound to the address written.
+    assert!(s.contains("\"passkey-action\""));
+}
+
+#[test]
+fn an_unknown_outcome_is_never_said_as_nothing_saved() {
+    let s = section();
+    for sentence in [
+        "It is not known whether this was saved: the connection was lost before the site answered. Reload the page to check.",
+        "It is not known whether this was saved: the site had an error (status ",
+        "It is not known whether this was saved: the site's answer broke off. Reload the page to check.",
+        "Nothing was confirmed as saved: the site sent this page to another address instead of answering. You may need to sign in again; reload the page to check.",
+        "Nothing was saved: the site sent this page to another address instead of starting the passkey check. You may need to sign in again.",
+    ] {
+        assert!(s.contains(sentence), "{sentence}");
+    }
 }
 
 #[test]
@@ -320,11 +373,43 @@ enum Answer {
 struct StubHost {
     now: u64,
     nonce: u64,
-    issued: HashMap<String, (String, u64)>,
+    issued: HashMap<String, Issued>,
     stored: BTreeMap<String, String>,
 }
 
 const CREDENTIAL: &[u8] = b"credential-1";
+
+/// What a challenge was issued for: the form's own fields, the address to be written, and when.
+struct Issued {
+    fields: String,
+    action: String,
+    at: u64,
+}
+
+/// `%XX` decoded, `+` as a space: enough for the stub's `passkey-action`.
+fn decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < b.len() => {
+                out.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap_or(b'?'));
+                i += 2;
+            }
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// What the shell sends to the challenge path: the form's fields and `passkey-action`, the
+/// form's action path, urlencoded as `URLSearchParams` does.
+fn challenged(body: &str, action: &str) -> String {
+    format!("{body}&passkey-action={}", action.replace('/', "%2F"))
+}
 
 impl StubHost {
     fn new() -> Self {
@@ -336,15 +421,33 @@ impl StubHost {
         }
     }
 
-    /// Step 1: the same fields the form would submit; the request options.
+    /// Step 1: the same fields the form would submit and `passkey-action`; the request options.
+    /// The challenge is the digest of the address to be written and the fields (which carry the
+    /// `If-Match` value), after a nonce.
     fn challenge(&mut self, body: &str) -> Answer {
+        let Some(action) = fields(body)
+            .into_iter()
+            .find(|(k, _)| k == "passkey-action")
+            .map(|(_, v)| decode(&v))
+        else {
+            return Answer::Refused(400, "no passkey-action");
+        };
+        let own = request_of(body);
         self.nonce += 1;
         let mut h = Sha256::new();
         h.update(self.nonce.to_be_bytes());
-        h.update(body.as_bytes());
+        h.update(action.as_bytes());
+        h.update([0]);
+        h.update(own.as_bytes());
         let challenge = b64url(&h.finalize());
-        self.issued
-            .insert(challenge.clone(), (body.to_string(), self.now));
+        self.issued.insert(
+            challenge.clone(),
+            Issued {
+                fields: own,
+                action,
+                at: self.now,
+            },
+        );
         Answer::Ok(
             serde_json::json!({ "publicKey": {
                 "challenge": challenge,
@@ -357,8 +460,8 @@ impl StubHost {
         )
     }
 
-    /// Step 2: the same fields and the assertion.
-    fn submit(&mut self, body: &str) -> Answer {
+    /// Step 2, at `path`: the same fields and the assertion.
+    fn submit(&mut self, path: &str, body: &str) -> Answer {
         const NO: u16 = 403;
         let got: BTreeMap<String, String> = fields(body).into_iter().collect();
         let mut assertion = Vec::new();
@@ -379,11 +482,19 @@ impl StubHost {
         };
         let challenge = client_data["challenge"].as_str().unwrap_or_default();
         // Accepted once: taken out as it is read.
-        let Some((asked, at)) = self.issued.remove(challenge) else {
+        let Some(Issued {
+            fields: asked,
+            action,
+            at,
+        }) = self.issued.remove(challenge)
+        else {
             return Answer::Refused(NO, "a challenge not issued, or used");
         };
         if self.now > at + WINDOW {
             return Answer::Refused(NO, "an expired challenge");
+        }
+        if path != action {
+            return Answer::Refused(NO, "a challenge issued for another address");
         }
         if request_of(body) != asked {
             return Answer::Refused(NO, "fields differ from the challenged ones");
@@ -438,8 +549,8 @@ const BODY: &str = "name=cedar&if-match=%22v1%22";
 #[test]
 fn the_stub_host_accepts_a_submission_with_the_assertion_over_its_fields() {
     let mut host = StubHost::new();
-    let c = challenge_of(host.challenge(BODY));
-    let answer = host.submit(&format!("{BODY}{}", assert_over(&c)));
+    let c = challenge_of(host.challenge(&challenged(BODY, ACTION)));
+    let answer = host.submit(ACTION, &format!("{BODY}{}", assert_over(&c)));
     assert_eq!(
         answer,
         Answer::Ok("<p data-ui-said>Saved the host name.</p>".into())
@@ -450,20 +561,23 @@ fn the_stub_host_accepts_a_submission_with_the_assertion_over_its_fields() {
 #[test]
 fn the_stub_host_refuses_a_submission_without_an_assertion() {
     let mut host = StubHost::new();
-    let _ = host.challenge(BODY);
+    let _ = host.challenge(&challenged(BODY, ACTION));
     // What a browser with script off sends: the form's own fields alone.
-    assert_eq!(host.submit(BODY), Answer::Refused(403, "no assertion"));
+    assert_eq!(
+        host.submit(ACTION, BODY),
+        Answer::Refused(403, "no assertion")
+    );
     assert!(host.stored.is_empty());
 }
 
 #[test]
 fn the_stub_host_refuses_a_used_challenge() {
     let mut host = StubHost::new();
-    let c = challenge_of(host.challenge(BODY));
+    let c = challenge_of(host.challenge(&challenged(BODY, ACTION)));
     let sent = format!("{BODY}{}", assert_over(&c));
-    assert!(matches!(host.submit(&sent), Answer::Ok(_)));
+    assert!(matches!(host.submit(ACTION, &sent), Answer::Ok(_)));
     assert_eq!(
-        host.submit(&sent),
+        host.submit(ACTION, &sent),
         Answer::Refused(403, "a challenge not issued, or used")
     );
 }
@@ -473,7 +587,7 @@ fn the_stub_host_refuses_a_challenge_it_never_issued() {
     let mut host = StubHost::new();
     let sent = format!("{BODY}{}", assert_over(&b64url(b"made up")));
     assert_eq!(
-        host.submit(&sent),
+        host.submit(ACTION, &sent),
         Answer::Refused(403, "a challenge not issued, or used")
     );
 }
@@ -481,18 +595,18 @@ fn the_stub_host_refuses_a_challenge_it_never_issued() {
 #[test]
 fn the_stub_host_refuses_an_expired_challenge() {
     let mut host = StubHost::new();
-    let c = challenge_of(host.challenge(BODY));
+    let c = challenge_of(host.challenge(&challenged(BODY, ACTION)));
     host.now += WINDOW + 1;
     assert_eq!(
-        host.submit(&format!("{BODY}{}", assert_over(&c))),
+        host.submit(ACTION, &format!("{BODY}{}", assert_over(&c))),
         Answer::Refused(403, "an expired challenge")
     );
     // Within the window it is accepted.
     let mut host = StubHost::new();
-    let c = challenge_of(host.challenge(BODY));
+    let c = challenge_of(host.challenge(&challenged(BODY, ACTION)));
     host.now += WINDOW;
     assert!(matches!(
-        host.submit(&format!("{BODY}{}", assert_over(&c))),
+        host.submit(ACTION, &format!("{BODY}{}", assert_over(&c))),
         Answer::Ok(_)
     ));
 }
@@ -500,17 +614,20 @@ fn the_stub_host_refuses_an_expired_challenge() {
 #[test]
 fn the_stub_host_refuses_fields_that_differ_from_the_challenged_ones() {
     let mut host = StubHost::new();
-    let c = challenge_of(host.challenge(BODY));
+    let c = challenge_of(host.challenge(&challenged(BODY, ACTION)));
     let changed = "name=elsewhere&if-match=%22v1%22";
     assert_eq!(
-        host.submit(&format!("{changed}{}", assert_over(&c))),
+        host.submit(ACTION, &format!("{changed}{}", assert_over(&c))),
         Answer::Refused(403, "fields differ from the challenged ones")
     );
     // The If-Match value is part of what was challenged.
     let mut host = StubHost::new();
-    let c = challenge_of(host.challenge(BODY));
+    let c = challenge_of(host.challenge(&challenged(BODY, ACTION)));
     assert_eq!(
-        host.submit(&format!("name=cedar&if-match=%22v2%22{}", assert_over(&c))),
+        host.submit(
+            ACTION,
+            &format!("name=cedar&if-match=%22v2%22{}", assert_over(&c))
+        ),
         Answer::Refused(403, "fields differ from the challenged ones")
     );
 }
@@ -518,13 +635,13 @@ fn the_stub_host_refuses_fields_that_differ_from_the_challenged_ones() {
 #[test]
 fn the_stub_host_refuses_an_assertion_that_does_not_verify() {
     let mut host = StubHost::new();
-    let c = challenge_of(host.challenge(BODY));
+    let c = challenge_of(host.challenge(&challenged(BODY, ACTION)));
     let sent = format!("{BODY}{}", assert_over(&c)).replace(
         &format!("passkey-id={}", b64url(CREDENTIAL)),
         &format!("passkey-id={}", b64url(b"another")),
     );
     assert_eq!(
-        host.submit(&sent),
+        host.submit(ACTION, &sent),
         Answer::Refused(403, "the assertion does not verify")
     );
 }
@@ -532,14 +649,31 @@ fn the_stub_host_refuses_an_assertion_that_does_not_verify() {
 #[test]
 fn the_stub_host_refuses_padded_base64() {
     let mut host = StubHost::new();
-    let c = challenge_of(host.challenge(BODY));
+    let c = challenge_of(host.challenge(&challenged(BODY, ACTION)));
     let sent = format!("{BODY}{}", assert_over(&c)).replace(
         &format!("passkey-id={}", b64url(CREDENTIAL)),
         &format!("passkey-id={}==", b64url(CREDENTIAL)),
     );
     assert_eq!(
-        host.submit(&sent),
+        host.submit(ACTION, &sent),
         Answer::Refused(403, "not base64url without padding")
+    );
+}
+
+#[test]
+fn the_stub_host_refuses_a_challenge_used_at_another_address() {
+    let mut host = StubHost::new();
+    let c = challenge_of(host.challenge(&challenged(BODY, ACTION)));
+    // The same fields and a good assertion, at another address.
+    assert_eq!(
+        host.submit("/settings/other", &format!("{BODY}{}", assert_over(&c))),
+        Answer::Refused(403, "a challenge issued for another address")
+    );
+    assert!(host.stored.is_empty());
+    // A challenge request that names no address is refused: there is nothing to bind it to.
+    assert_eq!(
+        host.challenge(BODY),
+        Answer::Refused(400, "no passkey-action")
     );
 }
 
@@ -569,6 +703,12 @@ fn the_contract_document_names_every_field_and_refusal() {
         "403",
         "409",
         "412",
+        "`passkey-action`",
+        "must not answer either step with a redirect",
+        "It is not known whether",
+        "Use my version",
+        "must carry what the person entered",
+        "The rest of the page",
     ] {
         assert!(doc.contains(words), "{words}");
     }

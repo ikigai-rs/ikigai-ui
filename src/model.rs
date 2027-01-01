@@ -489,6 +489,19 @@ pub fn validate(root: &Node) -> Result<(), Error> {
                     .into(),
             ));
         }
+        // Its `action` is where the challenge is bound to and where the assertion is sent: a
+        // path on the page's own origin, by the challenge path's rule.
+        if k.name == "form"
+            && node.properties.contains_key("confirm")
+            && !matches!(node.properties.get("action"), Some(Value::Text(a)) if is_same_origin_path(a))
+        {
+            return Err(refuse(
+                &path,
+                "a form confirmed by a passkey (`confirm`) needs an `action` that is a path on \
+                 the page's own origin"
+                    .into(),
+            ));
+        }
         for (p, v) in &node.properties {
             let Some(t) = k.property(p) else {
                 return Err(refuse(&path, format!("a {} has no property `{p}`", k.name)));

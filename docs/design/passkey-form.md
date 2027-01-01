@@ -10,8 +10,9 @@ decides whether to allow the write. The shell never decides that a write is allo
 A `form` node carries `confirm`: the path that issues a challenge. It must be a path on the
 page's own origin: one `/`, not followed by a second `/` or a `\`, with no whitespace. The model
 refuses anything else (`model::is_same_origin_path`), and so does the shell when the page runs.
-The form's `action` must also be on the page's own origin. A confirmed form is a write: method
-`post`, verb `sink`.
+A confirmed form must name its `action`, and it must be a path on the page's own origin by the
+same rule; the model refuses it otherwise, when the config is read. A confirmed form is a write:
+method `post`, verb `sink`.
 
 ```json
 { "type": "form", "label": "Host name", "action": "/settings/host-name", "method": "post",
@@ -35,7 +36,14 @@ own fields, which are sent as the form would submit them
 
 **Step 1: the challenge.** On submit the shell reads the form's fields once (with the pressed
 button's name and value) and POSTs them to the `confirm` path, with
-`Accept: application/json` and same-origin credentials. The host answers `200` with
+`Accept: application/json` and same-origin credentials, followed by one more field:
+
+| Field | Value |
+|---|---|
+| `passkey-action` | the form's action path (with its query, if any), as the shell will post to it |
+
+The host computes the challenge's digest over `passkey-action` and the fields (which carry the
+`If-Match` value), so a challenge is bound to the address written. The host answers `200` with
 WebAuthn request options as JSON (`PublicKeyCredentialRequestOptionsJSON`), either bare or under
 `publicKey`:
 
@@ -48,7 +56,8 @@ WebAuthn request options as JSON (`PublicKeyCredentialRequestOptionsJSON`), eith
 Any other answer ends the save, and the shell says so.
 
 **Step 2: the submission.** The shell passes the options to `navigator.credentials.get`, then
-POSTs to the form's `action`, once, the **same** fields it sent in step 1, followed by:
+POSTs to the form's `action`, once, the **same** form fields it sent in step 1 (without
+`passkey-action`: the address is the request's own), followed by:
 
 | Field | Value |
 |---|---|
@@ -58,7 +67,7 @@ POSTs to the form's `action`, once, the **same** fields it sent in step 1, follo
 | `passkey-signature` | `signature` |
 | `passkey-user-handle` | `userHandle`, empty when the authenticator gave none |
 
-Field names starting with `passkey-` are kept for these. The shell refuses to send a form that
+Field names starting with `passkey-` are kept for these and for `passkey-action`. The shell refuses to send a form that
 has one, and it refuses a form with a file field.
 
 ## What a host must do
@@ -70,12 +79,47 @@ has one, and it refuses a form with a file field.
   - **without an assertion**, which is what a browser with script off sends;
   - with a challenge it did not issue, one already **used**, or one that has **expired**;
   - whose fields **differ** from the ones the challenge was issued for;
+  - that arrives at an address other than the challenge's `passkey-action`;
   - whose assertion does not verify for a credential of the person.
 - Answer `409` for a conflicting write and `412` when `If-Match` no longer holds. The shell says
-  each in its own words.
-- On success, answer `2xx` HTML. A `[data-ui-said]` element's text is said in `#status`;
-  otherwise the shell says "Saved.". An element in the answer with the form's own `id`, itself a
-  `form[data-ui-passkey]`, replaces the form, so a new `If-Match` value can arrive with it.
+  each in its own words, unless the answer speaks (below).
+- The host **must not answer either step with a redirect**. The shell follows none
+  (`redirect: "manual"`): a redirect is its own ending. At the first step nothing was saved, and
+  the person may need to sign in again. At the second, nothing was confirmed as saved: the shell
+  says so, that the person may need to sign in again, and to reload the page to check. A `307` or
+  `308` elsewhere never receives the body, so the assertion is never sent twice.
+- On success, answer `2xx` HTML. On a refusal (`4xx`), the answer may be HTML too, and it is read
+  the same way. A `[data-ui-said]` element's text is said in `#status` in place of the built-in
+  sentence ("Saved." on success). An element in the answer with the form's own `id`, itself a
+  `form[data-ui-passkey]`, replaces the form, so a new `If-Match` value can arrive with it. For a
+  `409` or `412` this is how the accepted design shows both versions and offers "Use my version":
+  the replacement carries the latest version beside the person's and a new `If-Match`, and its
+  button is the next save, confirmed by a new assertion. A replacement
+  **must carry what the person entered**: the shell does not copy values into it. Without either element, the shell
+  says its built-in sentence and leaves the form as it is, filled in.
+
+## When it is not known whether a save happened
+
+Once the assertion has been sent, a lost connection, a `5xx` answer, or an answer whose body
+breaks off does not say whether the host saved. The shell then says "It is not known whether
+this was saved", with the reason, and to reload the page to check. "Nothing was saved" is said
+only for what fails before the submission is sent, and for a `4xx` refusal.
+
+## The rest of the page after a save
+
+An ordinary ui form (`assets/template/kind/form.html`) is posted by htmx, which swaps the form
+for its re-rendered self (`hx-target="this"`, `hx-swap="outerHTML"`); other parts of the page
+come to show the new state through the door's push stream (shell rule 5): a host that writes
+announces a `cut` for the written paths, and every live view that declared one of them
+(`data-ui-push`) refetches. A confirmed form does the same: its answer's replacement is its
+re-rendered self, and the push stream does not depend on which script sent the write, so a host
+that announces its writes updates the rest of the page for this form too.
+
+What is missing: this form is not sent by htmx, so it fires no `htmx:*` events, and a host that
+updates other parts of the page from a form's answer with `hx-swap-oob` or an `HX-Trigger`
+header gets nothing from this form: the shell reads only `[data-ui-said]` and the form's own
+replacement. A host without the push stream must reload the page to show the new state
+elsewhere.
 
 `tests/passkey_form.rs` holds a small stub host that follows this contract, with a test for each
 refusal. `axe/passkey.spec.mjs` runs the shell against a stub host in Chromium with a virtual
@@ -92,8 +136,9 @@ authenticator.
 - **Every ending is said once in `#status`**, prefixed with the form's name, and the form stays
   filled in. Focus returns to the submit button. The endings are: canceled (or no passkey
   chosen), timed out, no passkey available, no WebAuthn, not a secure context, the challenge
-  refused, the submission refused (403, 409, 412, any other status), the site not reached, and
-  the form changed. ACCESSIBILITY.md lists the sentences.
+  refused, the submission refused (403, 409, 412, any other 4xx), a redirect at either step,
+  the site not reached before the submission, not known whether it was saved (the connection
+  lost after it was sent, a 5xx, or an answer that broke off), and the form changed. ACCESSIBILITY.md lists the sentences.
 
 Browsers report "canceled", "no passkey on this device", and a prompt opened while the window
 did not have focus as the same error (`NotAllowedError`) in most cases, so that sentence covers
