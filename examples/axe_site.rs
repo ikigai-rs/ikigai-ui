@@ -162,7 +162,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // A form before and after a real Update fields POST. The keyboard check
     // serves the resulting draft in response to the browser's matching request.
-    let edit = planned::fixture();
+    let edit = planned::two_forms();
     let updated = planned::post(&edit, "source=public&kind=folder&tags=&key=&_action=update")?;
     for (name, body) in [
         ("edit", common::source(&edit, planned::HTML)?),

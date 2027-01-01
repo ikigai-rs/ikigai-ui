@@ -246,6 +246,7 @@ fn string_arrays_offer_one_value_per_line() {
 fn string_array_defaults_must_round_trip_as_lines() {
     use serde_json::json;
     for default in [
+        json!([""]),
         json!("one"),
         json!(["a\nb"]),
         json!([" "]),
@@ -261,13 +262,11 @@ fn string_array_defaults_must_round_trip_as_lines() {
                 }}}
             }}}}}
         });
-        let e =
+        let form =
             ikigai_ui::form::from_openapi("urn:doc", &serde_json::to_vec(&doc).unwrap(), "edit")
-                .unwrap_err();
-        assert!(
-            e.to_string().contains("one nonempty string per line"),
-            "{e}"
-        );
+                .unwrap();
+        assert_eq!(prop(&form.children[0], "input"), Some(&text("textarea")));
+        assert_eq!(prop(&form.children[0], "value"), None);
     }
 }
 
@@ -279,4 +278,23 @@ fn unrestricted_array_items_keep_the_existing_fallback() {
         }}}}}}}}}"#;
     let f = ikigai_ui::form::from_openapi("urn:doc", doc, "edit").unwrap();
     assert_eq!(prop(&f.children[0], "input"), Some(&text("text")));
+}
+
+#[test]
+fn unsupported_item_references_keep_text_fields() {
+    for reference in ["https://example.org/tag", "#/components/schemas/Alias"] {
+        let doc = serde_json::json!({
+            "openapi":"3.1.0", "servers":[{"url":"https://example.org"}],
+            "components":{"schemas":{"Alias":{"$ref":"#/components/schemas/Tag"},"Tag":{"type":"string"}}},
+            "paths":{"/edit":{"post":{"operationId":"edit","requestBody":{"content":{
+                "application/json":{"schema":{"properties":{
+                    "tags":{"type":"array","items":{"$ref":reference}}
+                }}}
+            }}}}}
+        });
+        let form =
+            ikigai_ui::form::from_openapi("urn:doc", &serde_json::to_vec(&doc).unwrap(), "edit")
+                .unwrap();
+        assert_eq!(prop(&form.children[0], "input"), Some(&text("text")));
+    }
 }

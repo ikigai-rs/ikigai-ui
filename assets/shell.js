@@ -262,6 +262,13 @@
     var m = /invalid argument `([^`]+)`:\s*([\s\S]*)/.exec(text || "");
     if (!m || !form.elements) return null;
     var field = form.elements.namedItem(m[1]);
+    // A checkbox group is refused by its field name (rights), while each
+    // control carries the option too (rights.read, rights.add, ...).
+    if (!field) {
+      field = Array.prototype.find.call(form.elements, function (control) {
+        return control.matches("input, select, textarea") && control.name.startsWith(m[1] + ".");
+      });
+    }
     if (!field || !field.matches || !field.matches("input, select, textarea")) return null;
     return { field: field, text: m[2] || text };
   }
@@ -516,6 +523,12 @@
     var d = e.detail || {};
     var target = d.target;
     if (!target) return;
+    // Only announce an update when the same form replaced itself.
+    var params = d.requestConfig && d.requestConfig.parameters;
+    if (params && params._action === "update" && d.elt && d.elt !== target &&
+        d.elt.matches("form[data-ui-form]") && d.elt.id === target.id && !quiet(d.elt)) {
+      status("Fields updated.", false);
+    }
     // A quiet element's swap never moves focus on purpose, but it may still have taken it.
     if (target.id === "main" && !quiet(d.elt)) {
       focusOn(target.querySelector("h1, h2") || target);

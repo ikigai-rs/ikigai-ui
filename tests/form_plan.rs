@@ -4,7 +4,9 @@ mod common;
 mod planned;
 
 use futures::executor::block_on;
-use ikigai_core::{ArgRef, Capability, Error, Iri, ReprType, Representation, Request, Verb};
+use ikigai_core::{
+    ArgRef, Capability, Error, Iri, Kernel, ReprType, Representation, Request, Verb,
+};
 use ikigai_ui::{
     form::{Control, Field, Options},
     model, sexpr,
@@ -13,6 +15,18 @@ use planned::*;
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+
+fn host(
+    fields: &'static [Field<'static>],
+    keys: Representation,
+    reads: Arc<AtomicUsize>,
+) -> Kernel {
+    host_at(fields, keys, reads, "n")
+}
+
+fn fixture() -> Kernel {
+    host(FIELDS, json_rep(["backup_1", "work-key"]), Arc::default())
+}
 
 const VALID: &str = "source=public&rights.add=on&rights.read=on&kind=folder&directory=%2Ftmp\
                      &tags=red%2Cblue%0D%0A%0D%0Ared%0Ared&key=backup_1";
@@ -169,6 +183,17 @@ fn ambiguous_declarations_and_dependencies_are_refused() {
     const BAD: &[&[Field<'_>]] = &[
         &[FIELDS[0], FIELDS[0]],
         &[FIELDS[1]],
+        &[
+            FIELDS[2],
+            Field {
+                when: Some(("kind", "other")),
+                ..FIELDS[3]
+            },
+        ],
+        &[Field {
+            control: Control::Choice(Options::Fixed(&[("a\nb", "A")])),
+            ..FIELDS[2]
+        }],
         &[FIELDS[3], FIELDS[2]],
         &[Field {
             name: "_action",
@@ -315,9 +340,70 @@ async fn a_browser_post_through_the_door_updates_then_submits_the_form() {
         sent.starts_with("HTTP/1.1 200") && sent.contains(r#""rights":["read","add"]"#),
         "{sent}"
     );
-    let refused = send(VALID.replace("backup_1", "pasted-value")).await;
+    for body in [
+        VALID.replace("backup_1", "pasted-value"),
+        VALID.replace("%2Ftmp", "pasted-value%0Aline"),
+        VALID.replace("%2Ftmp", "pasted-value%00"),
+        VALID.replace("red%2Cblue", "pasted-value%00"),
+    ] {
+        let refused = send(body).await;
+        assert!(
+            refused.starts_with("HTTP/1.1 400") && !refused.contains("pasted-value"),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
+fn second_form_keeps_its_position() {
+    let k = two_forms();
+    let initial = common::text(&k, HTML, &[]);
+    let draft = String::from_utf8(post(&k, "_action=update&kind=folder").unwrap().bytes).unwrap();
+    for html in [initial, draft] {
+        assert!(html.contains(r#"<form id="ui-n.1""#));
+        assert!(html.contains(r#"for="ui-n.1.0""#));
+    }
+}
+
+#[test]
+fn missing_dependent_answer_names_the_next_step_and_label() {
+    let error = post(&fixture(), &VALID.replace("kind=folder", "kind=machine")).unwrap_err();
     assert!(
-        refused.starts_with("HTTP/1.1 400") && !refused.contains("pasted-value"),
-        "{refused}"
+        error
+            .to_string()
+            .contains("Select Update fields, then fill in Socket."),
+        "{error}"
     );
+}
+
+#[test]
+fn malformed_text_and_lines_are_not_echoed_or_accepted() {
+    let k = fixture();
+    for (field, bad) in [
+        ("directory", "%0A"),
+        ("directory", "%0D"),
+        ("directory", "%00"),
+        ("tags", "%00"),
+    ] {
+        for action in ["update", "submit"] {
+            let body = VALID.replace(&format!("{field}="), &format!("{field}=private{bad}"));
+            let error = post(&k, &format!("{body}&_action={action}")).unwrap_err();
+            assert!(matches!(&error, Error::InvalidArgument {name,..} if name == field));
+            assert!(!error.to_string().contains("private"));
+        }
+    }
+}
+
+#[test]
+fn draft_positions_are_canonical_screen_paths() {
+    for at in ["", "ui-n.1", "n.", "n.01", "n.+1", "n.1:child", "n.1?x"] {
+        let k = host_at(FIELDS, json_rep(["key"]), Arc::default(), at);
+        assert!(
+            matches!(post(&k, "_action=update"), Err(Error::InvalidArgument { name, .. }) if name == "at"),
+            "{at}"
+        );
+    }
+    let k = host_at(FIELDS, json_rep(["key"]), Arc::default(), "n.2.r.3");
+    let draft = String::from_utf8(post(&k, "_action=update").unwrap().bytes).unwrap();
+    assert!(draft.contains(r#"<form id="ui-n.2.r.3""#));
 }

@@ -85,10 +85,20 @@ pub fn json_rep(value: impl serde::Serialize) -> Representation {
     )
 }
 
-pub fn host(
+pub fn two_forms() -> Kernel {
+    host_at(
+        FIELDS,
+        json_rep(["backup_1", "work-key"]),
+        Arc::default(),
+        "n.1",
+    )
+}
+
+pub fn host_at(
     fields: &'static [Field<'static>],
     keys: Representation,
     reads: Arc<AtomicUsize>,
+    at: &'static str,
 ) -> Kernel {
     let plan = Plan {
         label: "Edit",
@@ -119,6 +129,31 @@ pub fn host(
         move |inv: &Invocation<'_>| -> InvokeFuture<'_> {
             Box::pin(async move {
                 let form = plan.render(inv).await?;
+                let form = if at == "n.1" {
+                    let first = Plan {
+                        label: "Search",
+                        resource: "urn:test:search",
+                        fields: &[Field {
+                            name: "query",
+                            label: "Search terms",
+                            control: Control::Text,
+                            required: false,
+                            when: None,
+                        }],
+                    }
+                    .render(inv)
+                    .await?;
+                    model::Node {
+                        kind: "group".into(),
+                        properties: [("label".into(), model::Value::Text("Settings".into()))]
+                            .into(),
+                        children: vec![first, form],
+                        hint: Default::default(),
+                        replacement: None,
+                    }
+                } else {
+                    form
+                };
                 Ok(Representation::new(
                     ReprType::new(model::MEDIA_TYPE),
                     serde_json::to_vec(&form).unwrap(),
@@ -136,7 +171,7 @@ pub fn host(
                 }
             })?;
             match plan.submit(inv, pairs).await? {
-                Submission::Update(form) => renderer.render(inv, form).await,
+                Submission::Update(form) => renderer.render(inv, form, at).await,
                 Submission::Ready(answers) => {
                     // Echo the checked answers so the test can inspect exactly what a host would write.
                     let mut result = json!({});
@@ -145,10 +180,12 @@ pub fn host(
                             Answer::One(v) => json!(v),
                             Answer::Many(v) => json!(v),
                             Answer::SecretName(v) => json!({"name":v}),
+                            _ => unreachable!("unexpected answer"),
                         };
                     }
                     Ok(json_rep(result))
                 }
+                _ => unreachable!("unexpected submission"),
             }
         })
     });
@@ -159,10 +196,6 @@ pub fn host(
         .bind(Exact::new(SCREEN), screen)
         .bind(Exact::new(EDIT), edit);
     common::kernel(Arc::new(Fallback::new(vec![Arc::new(ui), Arc::new(app)])))
-}
-
-pub fn fixture() -> Kernel {
-    host(FIELDS, json_rep(["backup_1", "work-key"]), Arc::default())
 }
 
 pub fn post(k: &Kernel, body: &str) -> Result<Representation, Error> {

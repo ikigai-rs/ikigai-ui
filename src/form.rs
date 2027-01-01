@@ -445,37 +445,34 @@ fn resolve<'a>(doc: &'a Doc, s: &'a Schema, at: &str) -> Result<&'a Schema, Erro
     Ok(target)
 }
 
-fn string_array(doc: &Doc, property: &Schema, at: &str) -> Result<bool, Error> {
+// Array support is an enhancement. Unrecognized item schemas retain the
+// text input that the reader used before it inspected items.
+fn string_array(doc: &Doc, property: &Schema, at: &str) -> bool {
     if schema_type(property) != "array" {
-        return Ok(false);
+        return false;
     }
-    let Some(items) = property.items.as_ref().filter(|v| v.is_object()) else {
-        return Ok(false);
+    let Some(schema) = property
+        .items
+        .as_ref()
+        .and_then(|v| Schema::deserialize(v).ok())
+    else {
+        return false;
     };
-    let schema = Schema::deserialize(items)
-        .map_err(|_| invalid("doc", format!("{at}: invalid array items")))?;
-    let item = resolve(doc, &schema, at)?;
-    Ok(item.kind.is_some() && schema_type(item) == "string")
+    resolve(doc, &schema, at).is_ok_and(|item| item.kind.is_some() && schema_type(item) == "string")
 }
 
-// A value containing a line break would round-trip as two entries. A blank
-// one would disappear. Reject both without echoing the default.
-fn list_default(default: &serde_json::Value, name: &str, at: &str) -> Result<String, Error> {
-    let bad = || {
-        invalid(
-            "doc",
-            format!("{at}: `{name}` needs one nonempty string per line"),
-        )
-    };
+// Omit the entire default if a blank line would disappear or one entry
+// would become two. Keep the field and the rest of the form usable.
+fn list_default(default: &serde_json::Value) -> Option<String> {
     let mut values = Vec::new();
-    for value in default.as_array().ok_or_else(bad)? {
-        let value = value.as_str().ok_or_else(bad)?;
+    for value in default.as_array()? {
+        let value = value.as_str()?;
         if value.trim().is_empty() || value.contains(['\r', '\n', '\0']) {
-            return Err(bad());
+            return None;
         }
         values.push(value);
     }
-    Ok(values.join("\n"))
+    Some(values.join("\n"))
 }
 
 /// The form for operation `op` (its `operationId`) of the OpenAPI 3.1 document `doc`. The
@@ -526,12 +523,8 @@ pub fn from_openapi(doc_iri: &str, doc: &[u8], op: &str) -> Result<Node, Error> 
     let mut inputs = Vec::new();
     for (name, property) in schema.properties.iter().flat_map(|p| &p.0) {
         let property = resolve(&doc, property, &at)?;
-        if string_array(&doc, property, &at)? {
-            let default = property
-                .default
-                .as_ref()
-                .map(|v| list_default(v, name, &at))
-                .transpose()?;
+        if string_array(&doc, property, &at) {
+            let default = property.default.as_ref().and_then(list_default);
             inputs.push(Input {
                 name: name.clone(),
                 summary: format!("{} {}", property.description, plan::LINES),

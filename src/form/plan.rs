@@ -50,6 +50,7 @@ pub struct Field<'a> {
 
 /// The input offered by a [`Field`].
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub enum Control<'a> {
     /// Single-line text.
     Text,
@@ -66,6 +67,7 @@ pub enum Control<'a> {
 
 /// Where a choice gets its values and the words to show for them.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub enum Options<'a> {
     /// Pairs of (value, label).
     Fixed(&'a [(&'a str, &'a str)]),
@@ -83,6 +85,7 @@ pub enum Options<'a> {
 
 /// Only checked, active answers reach the host. Empty optional scalars are absent.
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Answer {
     /// Text or one choice's value.
     One(String),
@@ -94,6 +97,7 @@ pub enum Answer {
 
 /// The two buttons have separate outcomes. An update must never perform the write.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Submission {
     /// Render this form again with its new fields.
     Update(Node),
@@ -250,12 +254,24 @@ impl Field<'_> {
         }
         let value = values.remove(self.name).unwrap_or_default();
         if matches!(self.control, Control::List) {
+            if value.contains('\0') {
+                return Err(invalid(
+                    self.name,
+                    "Remove the null character from the list.",
+                ));
+            }
             return Ok(Some(Answer::Many(lines(&value))));
         }
         if value.is_empty() {
             return Ok(None);
         }
         if matches!(self.control, Control::Text) {
+            if value.contains(['\r', '\n', '\0']) {
+                return Err(invalid(
+                    self.name,
+                    "Enter one line without null characters.",
+                ));
+            }
             return Ok((!value.trim().is_empty()).then_some(Answer::One(value)));
         }
         if !items.iter().any(|i| i.value == value) {
@@ -421,7 +437,7 @@ impl Plan<'_> {
     // choice rules out cycles, forward references and free text as arguments.
     fn controllers(&self) -> Result<BTreeSet<&str>, Error> {
         let mut names = BTreeSet::new();
-        let mut choices = BTreeSet::new();
+        let mut choices = BTreeMap::new();
         let mut controllers = BTreeSet::new();
         for field in self.fields {
             let Field {
@@ -443,15 +459,25 @@ impl Plan<'_> {
             }
             for key in when.map(|(k, _)| k).into_iter().chain(control.parent()) {
                 controllers.insert(key);
-                if !choices.contains(key) {
+                if !choices.contains_key(key) {
                     return Err(invalid(
                         name,
                         "A dependent field must follow its controlling choice.",
                     ));
                 }
             }
-            if matches!(control, Control::Choice(_)) {
-                choices.insert(name);
+            if let Some((key, want)) = when {
+                if let Some(Options::Fixed(items)) = choices.get(key) {
+                    if !items.iter().any(|(value, _)| *value == want) {
+                        return Err(invalid(
+                            name,
+                            "The controlling choice does not offer this value.",
+                        ));
+                    }
+                }
+            }
+            if let Control::Choice(options) = control {
+                choices.insert(name, options);
             }
         }
         Ok(controllers)
@@ -492,6 +518,12 @@ impl Plan<'_> {
             } else if required
                 && (answer.is_none() || matches!(&answer, Some(Answer::Many(v)) if v.is_empty()))
             {
+                if when.is_some() || control.parent().is_some() {
+                    return Err(invalid(
+                        name,
+                        format!("Select Update fields, then fill in {}.", field.label),
+                    ));
+                }
                 return Err(invalid(name, "This field is required."));
             }
             if let Some(answer) = answer {

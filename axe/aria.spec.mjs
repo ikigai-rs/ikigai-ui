@@ -413,3 +413,60 @@ for (const javaScriptEnabled of [false, true]) {
     });
   });
 }
+
+test("updating the second form preserves labels and focus and announces once", async ({ page }) => {
+  const draft = readFileSync(`${dir}/updated.html`, "utf8").match(/<form [^>]*data-ui-form[^>]*>.*?<\/form>/s)[0];
+  await page.route("**/resolution/iri/**", (route) => route.fulfill({ contentType: "text/html", body: draft }));
+  await open(page, "/edit.html");
+  await page.evaluate(() => {
+    window.updates = [];
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) window.updates.push(node.textContent);
+      }
+    }).observe(document.querySelector("#status"), { childList: true });
+  });
+  const form = page.getByRole("form", { name: "Edit" });
+  await form.getByLabel("Source").selectOption("public");
+  await form.getByLabel("Kind").selectOption("folder");
+  await form.getByRole("button", { name: "Update fields" }).press("Enter");
+  await expect(page.getByLabel("Directory")).toBeVisible();
+  expect.soft(await page.evaluate(() => {
+    const ids = [...document.querySelectorAll("[id]")].map((el) => el.id);
+    return ids.filter((id, i) => ids.indexOf(id) !== i);
+  })).toEqual([]);
+  expect.soft(await page.locator("form input, form select, form textarea").evaluateAll(
+    (fields) => fields.filter((field) => !field.labels.length).map((field) => field.name)
+  )).toEqual([]);
+  expect(await page.locator("form label").evaluateAll(
+    (labels) => labels.every((label) => label.control?.form === label.closest("form"))
+  )).toBe(true);
+  await expect.soft(page.locator("form:focus-within")).toHaveId("ui-n.1");
+  await expect(page.locator("#status")).toHaveText("Fields updated.");
+  expect(await page.evaluate(() => window.updates)).toEqual(["Fields updated."]);
+});
+
+test("a group refusal describes and focuses the first checkbox", async ({ page }) => {
+  await page.route("**/resolution/iri/**", (route) => route.fulfill({
+    status: 400, contentType: "text/plain", body: "invalid argument `rights`: Select Update fields, then fill in Permissions.",
+  }));
+  await open(page, "/updated.html");
+  await page.getByRole("button", { name: "Submit" }).press("Enter");
+  const read = page.getByRole("checkbox", { name: "Read files" });
+  await expect(read).toBeFocused();
+  await expect(read).toHaveAttribute("aria-invalid", "true");
+  await expect(read).toHaveAccessibleDescription(/Select Update fields, then fill in Permissions/);
+});
+
+for (const javaScriptEnabled of [false, true]) {
+  test.describe(`one-line input with script ${javaScriptEnabled ? "on" : "off"}`, () => {
+    test.use({ javaScriptEnabled });
+    test("Enter updates without submitting", async ({ page }) => {
+      await page.route("**/resolution/iri/**", (route) => route.fulfill({ body: "Updated" }));
+      await open(page, "/updated.html");
+      const request = page.waitForRequest("**/resolution/iri/**");
+      await page.getByLabel("Directory").press("Enter");
+      expect(new URLSearchParams((await request).postData()).get("_action")).toBe("update");
+    });
+  });
+}

@@ -294,8 +294,10 @@ const EDIT: Plan<'_> = Plan {
   alphabet as secret names. Each checkbox has its own name, such as `rights.read`.
 - On `Submission::Update(form)`, return the draft without writing. For HTML, mount the
   space from `let (ui, renderer) = ikigai_ui::html::forms();` in place of
-  `ikigai_ui::space()`. Use `renderer.render(inv, form).await?` for the fragment and
-  wrap it in the page shell for a full-page response. For GPUI, return the serialized
+  `ikigai_ui::space()`. Use `renderer.render(inv, form, "n.1").await?` for a form that
+  is the second child of the screen root. Pass the original position from the host's
+  layout (`"n"` for a whole-screen form) so labels and focus survive an update.
+  Wrap the fragment in the page shell for a full-page response. For GPUI, return the serialized
   form as `model::MEDIA_TYPE`. The window updates that form in place.
 - Only `Submission::Ready(answers)` gives the host values to write, subject to its own
   authorization. The plan checks current options again under the submitting viewer's

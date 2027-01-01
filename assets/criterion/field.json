@@ -11,7 +11,7 @@
       "keyboard": [
         { "key": "Tab", "outcome": "Focus moves to the input and is strongly visually indicated." },
         { "key": "Typing", "outcome": "Enters text in the input; a checkbox field toggles with Space instead." },
-        { "key": "Enter", "outcome": "Starts a new line in a text area. In a single-line text input, submits the form." }
+        { "key": "Enter", "outcome": "Starts a new line in a text area. In a single-line text input, activates Update fields when present and does not submit the answers. Otherwise submits the form." }
       ],
       "name": "The field's label, the same words as the visible label.",
       "role": "The input's type: text input, email, password, checkbox and so on.",
