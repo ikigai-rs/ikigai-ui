@@ -1,9 +1,9 @@
 //! The contrast floor (UI conventions D12), measured with ikigai-a11y's own math.
 //!
-//! [`measure`] walks every pair in [`PAIRS`](crate::palette::PAIRS) for every palette it is
+//! [`measure`] walks every pair in [`PAIRS`] for every palette it is
 //! given and returns one row per pair, failing or not, so a test can both assert the floor and
 //! print the table. A repo whose own palette tables have not moved here yet builds
-//! [`Palette`](crate::palette::Palette) values for them and runs the same check.
+//! [`Palette`] values for them and runs the same check.
 
 use ikigai_a11y::{ratio, Rgba};
 
