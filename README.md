@@ -790,12 +790,18 @@ focus and names the first lens and its graph column in place of `graphs`.
 ```json
 {
   "renderer": "table", "legend": "Station readings", "bound": 50,
-  "per-row": { "lens": "stations", "graph": "reading" }
+  "per-row": { "lens": "stations", "graph": "reading",
+               "prefix": "urn:example:readings:" }
 }
 ```
 
-The second lens's query runs once per displayed row, concurrently. Each request
-gets one graph IRI through `graph=`. No row text enters the query.
+The required `prefix` is one string or a nonempty list of strings, each an IRI
+ending in `:` or `/`. Only graph names starting with a declared prefix may be
+read. A row cannot name this lens's own result. Each request gets one allowed
+graph IRI through `graph=`; no row text enters the query. Graph reads that wait
+without blocking a thread run at the same time. Reads that block a thread do
+not, and the page waits for its slowest row. In a release build, 50 rows that
+are never cached cost about 110 ms per view.
 
 ```sparql
 SELECT ?focus ?temperature WHERE {
@@ -807,15 +813,20 @@ The table keeps the catalog order and adds the temperature column. No match
 leaves that cell unbound. More than one match or conflicting bindings for a
 shared column refuse the answer. Use an aggregate or an ordered `LIMIT 1` to
 choose one reading. A graph column must hold an IRI, including when computed
-with SPARQL `IRI()`. A literal, an unbound value or a comma in a graph name
-refuses the batch before any reading is requested.
+with SPARQL `IRI()`. A literal or a comma in a graph name refuses the batch
+before any reading is requested. An unbound graph name is unavailable.
 
 The source must be an ordinary SELECT lens with a bound at least as large as
 the second lens's. The second bound is 1–50, even for a renderer with a larger
 answer window. The extra source row signals overflow and is never probed.
 Both queries run under the viewer's capability and context. Every row graph
-must belong to the context's corpus when it has one. A denial withholds the
-whole result. A live reading keeps the result live.
+must belong to the context's corpus when it has one. A row graph that cannot
+be read, including a denied graph, an unbound or missing name, an invalid RDF
+graph, or a graph outside the prefix or corpus, leaves its row in place with
+“Not available” in its detail columns. The page says how many rows could not
+be read. “(none)” means the graph was read and had no match. An unavailable
+row keeps the answer uncached so it can recover. A denied source lens still
+withholds the whole result. A live reading keeps the result live.
 
 Declare matching facets on both lenses to limit the source rows before the
 graph reads. The selected value gets the displayed answer's count. Checking an

@@ -1,6 +1,6 @@
 //! A bounded left join on the rows of another lens (ledger #5648).
 use super::*;
-use futures_util::future::try_join_all;
+use futures_util::future::join_all;
 
 /// The most graph requests one per-row answer may start.
 pub const MAX_ROW_GRAPHS: usize = 50;
@@ -15,6 +15,22 @@ pub struct PerRow {
     pub lens: String,
     /// A projected variable name without the question mark.
     pub graph: String,
+    /// Allowed complete graph-name prefixes, each ending in `:` or `/`.
+    #[serde(deserialize_with = "prefixes")]
+    pub prefix: Vec<String>,
+}
+
+fn prefixes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match OneOrMany::deserialize(d)? {
+        OneOrMany::One(s) => vec![s],
+        OneOrMany::Many(v) => v,
+    })
 }
 
 fn bad(detail: &str) -> Error {
@@ -25,6 +41,14 @@ impl PerRow {
     pub(super) fn check(&self, lens: &Lens) -> Result<(), Error> {
         if !lens_name_ok(&self.lens) || !variable_name(&self.graph) {
             return Err(bad("Name a source lens and its graph variable."));
+        }
+        if self.prefix.is_empty()
+            || self
+                .prefix
+                .iter()
+                .any(|p| !(p.ends_with(':') || p.ends_with('/')) || iri(p).is_err())
+        {
+            return Err(bad("Each graph prefix must be an IRI ending in : or /."));
         }
         if lens.bound > MAX_ROW_GRAPHS {
             return Err(bad(&format!(
@@ -40,13 +64,24 @@ impl PerRow {
     pub(super) async fn read(
         &self,
         inv: &Invocation<'_>,
-        lens: &Lens,
+        (name, lens): (&str, &Lens),
         resource: &str,
         chosen: &Selection,
         context: Option<&context::Context>,
         request: Request,
     ) -> Result<Representation, Error> {
         let driver = read_lens(inv, &self.lens).await?;
+        for facet in chosen.keys().filter(|k| k.as_str() != "page") {
+            if !driver.facets.iter().any(|f| &f.name == facet) {
+                return Err(bad(&format!(
+                    "{} ({}): source lens {} does not declare facet {}.",
+                    echo(&lens.legend),
+                    echo(name),
+                    echo(&self.lens),
+                    echo(facet)
+                )));
+            }
+        }
         if driver.per_row.is_some() {
             return Err(bad(
                 "A per-row lens cannot use another per-row lens as its source.",
@@ -69,43 +104,99 @@ impl PerRow {
         // Keep the usual one extra row for overflow detection (including context
         // comparisons). Never ask for that row's graph. Validate the whole batch first.
         answer.results.bindings.truncate(lens.bound + 1);
+        let prepared = read_prepared(inv, name).await?;
+        let detail_vars = projected(&prepared.query)?;
+        for var in &detail_vars {
+            if !answer.head.vars.contains(var) {
+                answer.head.vars.push(var.clone());
+            }
+        }
         let graphs = answer
             .results
             .bindings
             .iter()
             .take(lens.bound)
-            .map(|row| graph_iri(row.get(&self.graph), &lens.legend, context))
+            .map(|row| match row.get(&self.graph) {
+                None => Ok(None),
+                term => graph_iri(term, &lens.legend, None)
+                    .map(|g| Some(g.to_owned()))
+                    .map_err(|e| {
+                        let graph = term
+                            .and_then(|t| t["value"].as_str())
+                            .unwrap_or("(unknown)");
+                        bad(&format!(
+                            "{}: row graph `{}`: {}",
+                            echo(&lens.legend),
+                            echo(graph),
+                            echo(&e.to_string())
+                        ))
+                    }),
+            })
             .collect::<Result<Vec<_>, Error>>()?;
-        let requests = graphs.into_iter().map(|graph| {
-            let query = request
-                .clone()
-                .with_arg("graph", ArgRef::Inline(graph.as_bytes().to_vec()));
-            issue_query(inv, context, query)
-        });
-        let replies = try_join_all(requests).await?;
-        let mut expiry = source.expiry;
-        for (row, reply) in answer.results.bindings.iter_mut().zip(replies) {
-            expiry = expiry.most_restrictive(reply.expiry);
-            let mut detail = Select::parse(&reply)?;
-            if detail.results.bindings.len() > 1 {
-                return Err(bad("A row's graph returned more than one match."));
-            }
-            for var in detail.head.vars {
-                if !answer.head.vars.contains(&var) {
-                    answer.head.vars.push(var);
+        let own_result = format!("{NAME}{name}:focus:{resource}");
+        let requests = graphs.iter().map(|graph| {
+            let allowed = graph.as_ref().is_some_and(|graph| {
+                self.prefix.iter().any(|p| graph.starts_with(p))
+                    && graph != &own_result
+                    && !context
+                        .and_then(|c| c.corpus.as_ref())
+                        .is_some_and(|corpus| !corpus.contains(graph))
+            });
+            let query = request.clone().with_arg(
+                "graph",
+                ArgRef::Inline(graph.as_deref().unwrap_or("").as_bytes().to_vec()),
+            );
+            async move {
+                if !allowed {
+                    return None;
                 }
+                issue_query(inv, context, query)
+                    .await
+                    .ok()
+                    .and_then(|r| Select::parse(&r).ok().map(|s| (r.expiry, s)))
+            }
+        });
+        let replies = join_all(requests).await;
+        let mut expiry = source.expiry;
+        let mut unavailable = 0;
+        for ((row, graph), reply) in answer.results.bindings.iter_mut().zip(&graphs).zip(replies) {
+            let Some((row_expiry, mut detail)) = reply else {
+                unavailable += 1;
+                for var in &detail_vars {
+                    if !row.contains_key(var) {
+                        row.insert(
+                            var.clone(),
+                            json!({"type":"literal","value":"Not available"}),
+                        );
+                    }
+                }
+                continue;
+            };
+            expiry = expiry.most_restrictive(row_expiry);
+            if detail.results.bindings.len() > 1 {
+                return Err(bad(&format!(
+                    "{}: row graph `{}` returned more than one match.",
+                    echo(&lens.legend),
+                    echo(graph.as_deref().unwrap_or(""))
+                )));
             }
             if let Some(extra) = detail.results.bindings.pop() {
                 for (key, term) in extra {
                     if row.get(&key).is_some_and(|old| old != &term) {
-                        return Err(bad(
-                            "The two queries gave different values for the same column.",
-                        ));
+                        return Err(bad(&format!(
+                            "{}: row graph `{}` gave different values for the same column.",
+                            echo(&lens.legend),
+                            echo(graph.as_deref().unwrap_or(""))
+                        )));
                     }
                     row.insert(key, term);
                 }
             }
         }
+        if unavailable > 0 {
+            expiry = ikigai_core::Expiry::Always;
+        }
+        answer.unavailable = unavailable;
         Ok(data(
             serde_json::to_vec(&answer).expect("SELECT bindings"),
             RESULTS,
@@ -146,6 +237,8 @@ fn graph_iri<'a>(
 // the distinction between an IRI and a literal that looks like one.
 #[derive(Deserialize, Serialize)]
 struct Select {
+    #[serde(default, skip_serializing_if = "is_zero")]
+    unavailable: usize,
     head: Head,
     results: Results,
 }
@@ -158,6 +251,32 @@ struct Head {
 #[derive(Deserialize, Serialize)]
 struct Results {
     bindings: Vec<BTreeMap<String, Json>>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+fn projected(query: &str) -> Result<Vec<String>, Error> {
+    use spargebra::{algebra::GraphPattern, Query, SparqlParser};
+    let parsed = SparqlParser::new()
+        .parse_query(query)
+        .map_err(|e| bad(&format!("Invalid row query: {e}")))?;
+    let Query::Select { mut pattern, .. } = parsed else {
+        return Err(bad("A per-row query must be a SELECT."));
+    };
+    loop {
+        match pattern {
+            GraphPattern::Project { variables, .. } => {
+                return Ok(variables.iter().map(|v| v.as_str().to_owned()).collect())
+            }
+            GraphPattern::Distinct { inner }
+            | GraphPattern::Reduced { inner }
+            | GraphPattern::Slice { inner, .. }
+            | GraphPattern::OrderBy { inner, .. } => pattern = *inner,
+            _ => return Err(bad("Expected SELECT projection.")),
+        }
+    }
 }
 
 impl Select {

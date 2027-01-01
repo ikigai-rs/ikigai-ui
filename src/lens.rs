@@ -1691,7 +1691,14 @@ async fn result(
     }
     if let Some(per_row) = &lens.per_row {
         return per_row
-            .read(inv, lens, resource, chosen, context.as_ref(), request)
+            .read(
+                inv,
+                (name, lens),
+                resource,
+                chosen,
+                context.as_ref(),
+                request,
+            )
             .await;
     }
     // `{focus}` names the resource itself as a source, and inside an IRI a resource made
@@ -2234,9 +2241,15 @@ pub async fn lensed(
     // Each facet combination is its own request, so its own cached result.
     let request = result_request(name, resource, &chosen)?;
     let mut candidates = std::collections::BTreeSet::new();
-    let refused = context
+    let mut refused = context
         .as_ref()
         .and_then(|c| context_refusal(c, &lens, resource));
+    if refused.is_none() {
+        if let (Some(c), Some(per_row)) = (&context, &lens.per_row) {
+            let driver = read_lens(inv, &per_row.lens).await?;
+            refused = context_refusal(c, &driver, resource);
+        }
+    }
     let answer = match refused.clone() {
         // Refused in words before anything runs: never the present in place of the past.
         Some(words) => Err(words),
@@ -2246,6 +2259,7 @@ pub async fn lensed(
     // cached, so each would be one more denied request a render.
     let denied = matches!(answer, Ok(Err(Error::Denied(_))));
     let mut current_count = None;
+    let mut unavailable_words = None;
     let body = match answer {
         Err(words) => words_node(words),
         Ok(answer) => match answer {
@@ -2264,6 +2278,18 @@ pub async fn lensed(
             )),
             },
             Ok(r) => {
+                if lens.per_row.is_some() {
+                    if let Ok(doc) = serde_json::from_slice::<Json>(&r.bytes) {
+                        let n = doc["unavailable"].as_u64().unwrap_or(0);
+                        let total = doc["results"]["bindings"]
+                            .as_array()
+                            .map_or(0, |a| a.len().min(lens.bound));
+                        if n > 0 {
+                            unavailable_words =
+                                Some(format!("{n} of {total} rows could not be read."));
+                        }
+                    }
+                }
                 let (mut rows, edges) = if r.repr_type.media_type.as_str() == GRAPH {
                     graph_rows(&r.bytes, lens.bound)?
                 } else {
@@ -2388,6 +2414,9 @@ pub async fn lensed(
         }
         None => body,
     };
+    if let Some(words) = unavailable_words {
+        view.children.push(words_node(words));
+    }
     view.children.push(body);
     view.children.extend(
         actions::controls(inv, name, &lens, &home, &selection, resource, &candidates).await?,

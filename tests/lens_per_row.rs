@@ -14,7 +14,7 @@ const LIST: &str = r#"SELECT ?focus ?name ?graph WHERE {
     VALUES (?name ?graph) { ("A" <urn:probe:a>) ("B" <urn:probe:b>) ("C" <urn:probe:c>) }
 } ORDER BY ?name"#;
 const DETAIL: &str = r#"{"renderer":"table","bound":2,"legend":"Statuses",
-    "per-row":{"lens":"sources","graph":"graph"}}"#;
+    "per-row":{"lens":"sources","graph":"graph","prefix":"urn:probe:"}}"#;
 const QUERY: &str = "SELECT ?focus ?status WHERE { GRAPH ?g { ?s <urn:status> ?status } }";
 const RESULT: &str = "urn:iki:ui:lens:name:details:focus:urn:test:list";
 const VIEW: &str = "urn:iki:ui:view:lens:details:resource:urn:test:list";
@@ -36,10 +36,32 @@ fn fixed(id: &str, media: &'static str, bytes: &str) -> FnEndpoint {
 }
 
 fn host(driver: &str, list: &str, detail: &str, query: &str) -> (Kernel, Log) {
+    host_with_failure(
+        driver,
+        list,
+        detail,
+        query,
+        Arc::new(Mutex::new(String::new())),
+    )
+}
+
+fn host_with_failure(
+    driver: &str,
+    list: &str,
+    detail: &str,
+    query: &str,
+    failure: Arc<Mutex<String>>,
+) -> (Kernel, Log) {
+    let live_source = matches!(
+        failure.lock().unwrap().as_str(),
+        "unbound" | "missing" | "prefix"
+    );
+    let source_failure = failure.clone();
     let log = Log::default();
     let events = log.clone();
     let probe = AsyncFnEndpoint::new("probe", move |inv: &Invocation<'_>| -> InvokeFuture<'_> {
         let events = events.clone();
+        let failure = failure.clone();
         Box::pin(async move {
             let key = inv.bindings.get("key").unwrap().to_string();
             if !inv.capability.allows(READ) {
@@ -47,6 +69,19 @@ fn host(driver: &str, list: &str, detail: &str, query: &str) -> (Kernel, Log) {
                 return Err(Error::Denied(format!("needs {READ}").into()));
             }
             events.lock().unwrap().push(format!("start {key}"));
+            if key == "b" {
+                match failure.lock().unwrap().as_str() {
+                    "denied" => return Err(Error::Denied("denied".into())),
+                    "error" => return Err(Error::Endpoint("failed".into())),
+                    "non-rdf" => {
+                        return Ok(Representation::new(
+                            ReprType::new("text/plain"),
+                            b"not RDF".to_vec(),
+                        ))
+                    }
+                    _ => (),
+                }
+            }
             // Yield once so a sequential implementation is observable without a clock.
             if key == "a" {
                 let mut first = true;
@@ -92,12 +127,33 @@ fn host(driver: &str, list: &str, detail: &str, query: &str) -> (Kernel, Log) {
         .bind(UriTemplate::parse("urn:probe:{key}").unwrap(), probe);
     for (name, body, text) in [("sources", driver, list), ("details", detail, query)] {
         let at = format!("urn:iki:ui:lens:name:{name}");
+        let source = if name == "sources" && live_source {
+            let initial = text.to_owned();
+            let failure = source_failure.clone();
+            FnEndpoint::new("live-query", move |_: &Invocation<'_>| {
+                let query = if failure.lock().unwrap().is_empty() {
+                    LIST
+                } else {
+                    &initial
+                };
+                Ok(Representation::new(
+                    ReprType::new(lens::QUERY),
+                    query.as_bytes().to_vec(),
+                ))
+            })
+            .with_description(
+                Description::new("live-query")
+                    .title("Live query")
+                    .summary("Live query")
+                    .verb(Verb::Source)
+                    .output(lens::QUERY),
+            )
+        } else {
+            fixed(&format!("{name}-query"), lens::QUERY, text)
+        };
         space = space
             .bind(Exact::new(&at), fixed(name, "application/json", body))
-            .bind(
-                Exact::new(format!("{at}:query")),
-                fixed(&format!("{name}-query"), lens::QUERY, text),
-            );
+            .bind(Exact::new(format!("{at}:query")), source);
     }
     (common::host_with(None, vec![Arc::new(space)]), log)
 }
@@ -132,13 +188,12 @@ fn a_cached_answer_cannot_give_another_viewer_access() {
     let answer = issue(&k, RESULT, &holder).unwrap();
     assert_eq!(answer.expiry, ikigai_core::Expiry::Never);
     assert!(words(&holder).contains("a is up"));
-    assert!(matches!(
-        issue(&k, RESULT, &stranger),
-        Err(Error::Denied(_))
-    ));
+    let denied = issue(&k, RESULT, &stranger).unwrap();
+    let rows = lens::rows(&denied.bytes, 2).unwrap();
+    assert!(rows.rows.iter().all(|row| row["status"] == "Not available"));
     let withheld = words(&stranger);
     assert!(
-        withheld.contains("withheld") && !withheld.contains("is up"),
+        withheld.contains("Not available") && !withheld.contains("is up"),
         "{withheld}"
     );
 }
@@ -230,12 +285,6 @@ fn invalid_sources_or_queries_never_start_a_probe() {
         ),
         (
             DRIVER,
-            &LIST.replace("<urn:probe:b>", "UNDEF"),
-            QUERY,
-            "graph IRI",
-        ),
-        (
-            DRIVER,
             &LIST.replace("<urn:probe:b>", r#""urn:probe:b""#),
             QUERY,
             "graph IRI",
@@ -282,13 +331,16 @@ fn contexts_restrict_each_graph_and_the_viewers_grant() {
         let req = Request::new(Verb::Source, Iri::parse(RESULT).unwrap());
         block_on(context::issue(&k, req, &Capability::root(), &c))
     };
-    let e =
-        in_context(r#"{"label":"Limited","corpus":["urn:test:index","urn:probe:a"]}"#).unwrap_err();
-    assert!(e.to_string().contains("outside the context"), "{e}");
-    assert!(log.lock().unwrap().is_empty());
-    let e = in_context(r#"{"label":"Restricted","scopes":["urn:cap:test:other"]}"#).unwrap_err();
-    assert!(matches!(e, Error::Denied(_)), "{e}");
-    assert_eq!(*log.lock().unwrap(), ["denied a"]);
+    let answer =
+        in_context(r#"{"label":"Limited","corpus":["urn:test:index","urn:probe:a"]}"#).unwrap();
+    let rows = lens::rows(&answer.bytes, 2).unwrap();
+    assert_eq!(rows.rows[1]["status"], "Not available");
+    assert_eq!(*log.lock().unwrap(), ["start a", "end a"]);
+    log.lock().unwrap().clear();
+    let answer = in_context(r#"{"label":"Restricted","scopes":["urn:cap:test:other"]}"#).unwrap();
+    let rows = lens::rows(&answer.bytes, 2).unwrap();
+    assert!(rows.rows.iter().all(|r| r["status"] == "Not available"));
+    assert_eq!(*log.lock().unwrap(), ["denied a", "denied b"]);
     log.lock().unwrap().clear();
     in_context(r#"{"label":"Both","corpus":["urn:test:index","urn:probe:a","urn:probe:b"]}"#)
         .unwrap();
@@ -447,7 +499,8 @@ fn a_catalog_can_project_computed_graph_iris_and_keep_typed_bindings() {
     let list = r#"SELECT ?focus ?station (IRI(CONCAT("urn:iki:ui:lens:turtle:",STR(?reading))) AS ?graph) WHERE {
         GRAPH <urn:test:index> { ?station <urn:reading> ?reading }
     } ORDER BY ?station"#;
-    let (k, _) = host(&driver, list, DETAIL, QUERY);
+    let detail = DETAIL.replace("urn:probe:", "urn:iki:ui:lens:turtle:");
+    let (k, _) = host(&driver, list, &detail, QUERY);
     let answer = issue(&k, RESULT, &Capability::scoped([READ])).unwrap();
     let doc: serde_json::Value = serde_json::from_slice(&answer.bytes).unwrap();
     let first = &doc["results"]["bindings"][0];
@@ -457,4 +510,222 @@ fn a_catalog_can_project_computed_graph_iris_and_keep_typed_bindings() {
     );
     assert_eq!(first["status"]["type"], "literal");
     assert_eq!(first["status"]["value"], "a is up");
+}
+
+#[test]
+fn unavailable_row_keeps_other_rows_and_is_not_cached() {
+    use ikigai_ui::context::{self, Context};
+    let driver = DRIVER.replace("\"bound\"", r#""graphs":["urn:test:index"],"bound""#);
+    let (k, _) = host(&driver, LIST, DETAIL, QUERY);
+    let c = Context::parse(br#"{"label":"Limited","corpus":["urn:test:index","urn:probe:a"]}"#)
+        .unwrap();
+    let req = Request::new(Verb::Source, Iri::parse(RESULT).unwrap());
+    let answer = block_on(context::issue(&k, req, &Capability::root(), &c)).unwrap();
+    assert_eq!(answer.expiry, ikigai_core::Expiry::Always);
+    let rows = lens::rows(&answer.bytes, 2).unwrap();
+    assert_eq!(rows.rows[0]["status"], "a is up");
+    assert_eq!(rows.rows[1]["status"], "Not available");
+}
+
+#[test]
+fn per_row_requires_a_delimited_prefix() {
+    assert!(lens::Lens::parse(
+        DETAIL.replace(",\"prefix\":\"urn:probe:\"", "").as_bytes(),
+        "details"
+    )
+    .is_err());
+    let invalid = DETAIL.replace("urn:probe:", "urn:probe");
+    assert!(lens::Lens::parse(invalid.as_bytes(), "details").is_err());
+}
+
+#[test]
+fn source_context_refusal_is_shown_in_words() {
+    use ikigai_ui::context::{self, Context};
+    let driver = DRIVER.replace("\"bound\"", r#""graphs":["urn:test:index"],"bound""#);
+    let (k, _) = host(&driver, LIST, DETAIL, QUERY);
+    let c = Context::parse(br#"{"label":"Other","corpus":["urn:probe:a"]}"#).unwrap();
+    let req = Request::new(Verb::Source, Iri::parse(VIEW).unwrap());
+    let rep = block_on(context::issue(&k, req, &Capability::root(), &c)).unwrap();
+    assert!(String::from_utf8(rep.bytes)
+        .unwrap()
+        .contains("Sources: not shown"));
+}
+
+#[test]
+fn a_facet_missing_from_the_source_is_refused_only_when_chosen() {
+    let detail = DETAIL.replace(
+        "\"bound\"",
+        r#""facets":[{"name":"pick","label":"Pick","values":["A"]}],"bound""#,
+    );
+    let (k, _) = host(DRIVER, LIST, &detail, QUERY);
+    issue(&k, RESULT, &Capability::root()).unwrap();
+    let req = Request::new(Verb::Source, Iri::parse(RESULT).unwrap())
+        .with_arg("pick", ikigai_core::ArgRef::Inline(b"A".to_vec()));
+    let e = block_on(k.issue(req, &Capability::root()))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("details") && e.contains("sources"), "{e}");
+}
+
+#[test]
+fn refusal_identifies_lens_and_graph() {
+    let (k, _) = host(
+        DRIVER,
+        LIST,
+        DETAIL,
+        "SELECT ?focus ?v WHERE { VALUES ?v { 1 2 } }",
+    );
+    let e = issue(&k, RESULT, &Capability::root())
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("Statuses") && e.contains("urn:probe:a"), "{e}");
+    let (k, _) = host(
+        DRIVER,
+        LIST,
+        DETAIL,
+        "SELECT ?focus ?name WHERE { VALUES ?name { 1 } }",
+    );
+    let e = issue(&k, RESULT, &Capability::root())
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("Statuses") && e.contains("urn:probe:a"), "{e}");
+    let list = LIST.replace("<urn:probe:b>", "<urn:probe:b,urn:probe:c>");
+    let (k, _) = host(DRIVER, &list, DETAIL, QUERY);
+    let e = issue(&k, RESULT, &Capability::root())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("Statuses") && e.contains("urn:probe:b,urn:probe:c"),
+        "{e}"
+    );
+}
+
+#[test]
+fn each_unreadable_graph_keeps_its_row_and_recovers() {
+    for cause in ["denied", "error", "non-rdf", "unbound", "missing", "prefix"] {
+        let failure = Arc::new(Mutex::new(cause.to_owned()));
+        let list = match cause {
+            "unbound" => LIST.replace("<urn:probe:b>", "UNDEF"),
+            "missing" => LIST.replace("<urn:probe:b>", "<urn:missing:graph>"),
+            "prefix" => LIST.replace("<urn:probe:b>", "<urn:other:b>"),
+            _ => LIST.to_owned(),
+        };
+        let detail = DETAIL
+            .replace(":2,", ":3,")
+            .replace("\"urn:probe:\"", "[\"urn:probe:\",\"urn:missing:\"]");
+        let (k, log) = host_with_failure(DRIVER, &list, &detail, QUERY, failure.clone());
+        let result = issue(&k, RESULT, &Capability::root()).unwrap();
+        assert_eq!(result.expiry, ikigai_core::Expiry::Always, "{cause}");
+        let rows = lens::rows(&result.bytes, 3).unwrap();
+        assert_eq!(rows.rows[0]["status"], "a is up", "{cause}");
+        assert_eq!(rows.rows[1]["status"], "Not available", "{cause}");
+        assert_eq!(rows.rows[2]["status"], "c is up", "{cause}");
+        let html = String::from_utf8(issue(&k, VIEW, &Capability::root()).unwrap().bytes).unwrap();
+        assert!(
+            html.contains("1 of 3 rows could not be read."),
+            "{cause}: {html}"
+        );
+        if cause != "unbound" {
+            assert!(!html.contains("(none)"), "{cause}: {html}");
+        }
+        if cause == "prefix" {
+            assert!(!log.lock().unwrap().iter().any(|e| e.contains("other")));
+        }
+        *failure.lock().unwrap() = String::new();
+        let recovered = issue(&k, RESULT, &Capability::root()).unwrap();
+        assert_eq!(
+            lens::rows(&recovered.bytes, 3).unwrap().rows[1]["status"],
+            "b is up",
+            "{cause}"
+        );
+        let recovered_view =
+            String::from_utf8(issue(&k, VIEW, &Capability::root()).unwrap().bytes).unwrap();
+        assert!(
+            recovered_view.contains("b is up") && !recovered_view.contains("Not available"),
+            "{cause}: {recovered_view}"
+        );
+    }
+}
+
+#[test]
+fn source_instant_refusal_is_shown_in_words() {
+    use ikigai_ui::context::{self, Context};
+    let detail = DETAIL.replace("\"bound\"", r#""as-of":"at","bound""#);
+    let (k, _) = host(DRIVER, LIST, &detail, QUERY);
+    let c = Context::parse(br#"{"label":"Past","as-of":"2026-03-01T00:00:00Z"}"#).unwrap();
+    let req = Request::new(Verb::Source, Iri::parse(VIEW).unwrap());
+    let rep = block_on(context::issue(&k, req, &Capability::root(), &c)).unwrap();
+    assert!(String::from_utf8(rep.bytes)
+        .unwrap()
+        .contains("Sources: not shown as of"));
+}
+
+#[test]
+fn own_result_cannot_be_a_row_graph() {
+    let list = LIST.replace("urn:probe:b", RESULT);
+    let detail = DETAIL.replace(
+        "\"urn:probe:\"",
+        "[\"urn:probe:\",\"urn:iki:ui:lens:name:\"]",
+    );
+    let (k, _) = host(DRIVER, &list, &detail, QUERY);
+    let answer = issue(&k, RESULT, &Capability::root()).unwrap();
+    assert_eq!(
+        lens::rows(&answer.bytes, 2).unwrap().rows[1]["status"],
+        "Not available"
+    );
+}
+
+#[test]
+fn injected_context_scopes_also_narrow_row_reads() {
+    use ikigai_ui::context::{self, Context};
+    let (k, log) = host(DRIVER, LIST, DETAIL, QUERY);
+    let c = Context::parse(br#"{"label":"Restricted","scopes":["urn:cap:test:other"]}"#).unwrap();
+    let req = Request::new(Verb::Source, Iri::parse(RESULT).unwrap());
+    let rep = block_on(k.issue_in(req, &Capability::root(), context::scope(&c))).unwrap();
+    assert!(lens::rows(&rep.bytes, 2)
+        .unwrap()
+        .rows
+        .iter()
+        .all(|r| r["status"] == "Not available"));
+    assert_eq!(*log.lock().unwrap(), ["denied a", "denied b"]);
+}
+
+#[test]
+fn unavailable_fills_a_shared_but_unbound_source_column() {
+    let list = LIST.replace("?name ?graph WHERE", "?name ?graph ?status WHERE");
+    let failure = Arc::new(Mutex::new("denied".to_owned()));
+    let (k, _) = host_with_failure(DRIVER, &list, DETAIL, QUERY, failure);
+    let answer = issue(&k, RESULT, &Capability::root()).unwrap();
+    assert_eq!(
+        lens::rows(&answer.bytes, 2).unwrap().rows[1]["status"],
+        "Not available"
+    );
+}
+
+#[test]
+fn a_row_outside_the_corpus_is_unavailable_and_recovers_in_a_broader_context() {
+    use ikigai_ui::context::{self, Context};
+    let driver = DRIVER.replace("\"bound\"", r#""graphs":["urn:test:index"],"bound""#);
+    let (k, log) = host(&driver, LIST, &DETAIL.replace(":2,", ":3,"), QUERY);
+    let read = |corpus: &str| {
+        let c = Context::parse(corpus.as_bytes()).unwrap();
+        let req = Request::new(Verb::Source, Iri::parse(RESULT).unwrap());
+        block_on(context::issue(&k, req, &Capability::root(), &c)).unwrap()
+    };
+    let partial =
+        read(r#"{"label":"Limited","corpus":["urn:test:index","urn:probe:a","urn:probe:c"]}"#);
+    assert_eq!(partial.expiry, ikigai_core::Expiry::Always);
+    let rows = lens::rows(&partial.bytes, 3).unwrap().rows;
+    assert_eq!(
+        [&rows[0]["status"], &rows[1]["status"], &rows[2]["status"]],
+        ["a is up", "Not available", "c is up"]
+    );
+    assert!(!log.lock().unwrap().iter().any(|s| s.ends_with(" b")));
+    let recovered = read(
+        r#"{"label":"Broad","corpus":["urn:test:index","urn:probe:a","urn:probe:b","urn:probe:c"]}"#,
+    );
+    assert_eq!(
+        lens::rows(&recovered.bytes, 3).unwrap().rows[1]["status"],
+        "b is up"
+    );
 }

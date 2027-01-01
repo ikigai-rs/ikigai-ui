@@ -514,9 +514,12 @@ and `a_map_retains_every_place_in_its_linked_text_table`).
 The table says “(none)” for a missing match. The usual overflow sentence tells
 the viewer when more rows exist. An unselected facet says “Not counted: this
 lens reads only the rows shown.” The selected value uses the current count.
-A denied source or row graph gives the existing withheld sentence in place of
-the whole result. Invalid graph names, graphs outside the context, multiple
-matches and conflicting columns give a written refusal. None of these states
+A denied source gives the existing withheld sentence in place of the result.
+An unavailable row keeps its source cells, says “Not available” in its detail
+cells, and a sentence above the table says how many rows could not be read.
+This is distinct from “(none),” which means a successful read without a match.
+Invalid declarations, literal or comma-bearing graph names, multiple matches
+and conflicting columns give a written refusal. None of these states
 relies on color, timing or a new live announcement.
 
 ## Contributing
