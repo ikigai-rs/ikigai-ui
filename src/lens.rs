@@ -35,8 +35,10 @@
 //! **A lens query is read-only.** SELECT, CONSTRUCT or ASK, nothing else; an UPDATE keyword
 //! anywhere, or a SERVICE the lens does not list in `services`, is refused as
 //! `InvalidArgument` before anything runs. The store's time and answer budgets apply as for any
-//! caller. Graph/table/list ask for `bound + 1` rows. Structured renderers ask for a bounded
-//! answer window of [`MAX_BOUND`] + 1 rows; the extra row detects an incomplete window, said
+//! caller. A [`Large`] rule can switch templates on the authorized answer before expansion.
+//! A row or node limit raises the read window to at least that limit, leaving the display
+//! bound unchanged. Otherwise graph/table/list ask for `bound + 1` rows. Structured renderers
+//! ask for [`MAX_BOUND`] + 1 rows. The extra row detects an incomplete window, said
 //! in words. Counts and thread endpoints describe that window. A query's own LIMIT still holds.
 //!
 //! **A withheld result is said in words.** When the caller may not read what the lens reads, the
@@ -121,6 +123,8 @@
 //! small dashboard of counts over the contact graph.
 
 pub mod actions;
+mod large;
+pub use large::Large;
 
 use std::collections::BTreeMap;
 
@@ -354,6 +358,9 @@ pub struct Lens {
     pub query: Option<String>,
     /// The renderer's name, `urn:iki:ui:renderer:name:{renderer}`.
     pub renderer: String,
+    /// An optional second template for large answers. See [`Large`].
+    #[serde(default)]
+    pub large: Option<Large>,
     /// The variable the resource is bound to.
     #[serde(default = "focus")]
     pub focus: String,
@@ -500,7 +507,7 @@ impl Lens {
                 if !(1..=MAX_BOUND).contains(&page) {
                     return Err(refuse("page", "a page is in 1..=1000"));
                 }
-                if self.renderer == "board" && out.insert(name.into(), page.to_string()).is_some() {
+                if self.uses_board() && out.insert(name.into(), page.to_string()).is_some() {
                     return Err(refuse("page", "choose one page"));
                 }
                 continue;
@@ -576,6 +583,9 @@ impl Lens {
                 "lens",
                 format!("{lens}: its bound {} is not in 1..={MAX_BOUND}", l.bound),
             ));
+        }
+        if let Some(large) = &l.large {
+            large.check(lens, &l.renderer)?;
         }
         for (name, action) in &l.actions {
             if !matches!(name.as_str(), "extend" | "connect") {
@@ -874,6 +884,10 @@ pub struct Rows {
 pub fn rows(bytes: &[u8], bound: usize) -> Result<Rows, Error> {
     let doc: Json = serde_json::from_slice(bytes)
         .map_err(|e| refuse("result", format!("not SPARQL results JSON: {e}")))?;
+    Ok(result_rows(&doc, bound))
+}
+
+fn result_rows(doc: &Json, bound: usize) -> Rows {
     let vars = doc["head"]["vars"]
         .as_array()
         .map(|a| {
@@ -885,15 +899,15 @@ pub fn rows(bytes: &[u8], bound: usize) -> Result<Rows, Error> {
     if let Some(b) = doc.get("boolean").and_then(Json::as_bool) {
         let mut r = Row::new();
         r.insert("answer".into(), if b { "yes" } else { "no" }.into());
-        return Ok(Rows {
+        return Rows {
             vars: vec!["answer".into()],
             rows: vec![r],
             past: false,
-        });
+        };
     }
     let all = doc["results"]["bindings"]
         .as_array()
-        .cloned()
+        .map(Vec::as_slice)
         .unwrap_or_default();
     let past = all.len() > bound;
     let rows = all
@@ -909,7 +923,7 @@ pub fn rows(bytes: &[u8], bound: usize) -> Result<Rows, Error> {
                 .unwrap_or_default()
         })
         .collect();
-    Ok(Rows { vars, rows, past })
+    Rows { vars, rows, past }
 }
 
 /// The home mapping: (prefix, href), longest prefix first.
@@ -1631,11 +1645,7 @@ async fn result(
     // The store REFUSES an
     // answer past `max_rows=` rather than cutting it, so the bound is a LIMIT the lens appends to
     // its own query (a query with its own LIMIT keeps it, inside the store's answer budget).
-    let answer_bound = if structured(&lens.renderer) {
-        MAX_BOUND
-    } else {
-        lens.bound
-    };
+    let answer_bound = lens.answer_bound();
     let text = if form == Form::Select && !prepared.limit {
         format!("{}\nLIMIT {}", prepared.query, answer_bound + 1)
     } else {
@@ -1741,6 +1751,12 @@ fn as_of_refusal(legend: &str, at: &str) -> String {
     )
 }
 
+async fn read_template(inv: &Invocation<'_>, renderer: &str) -> Result<Json, Error> {
+    let at = format!("{RENDERER}{renderer}");
+    let rep = inv.issue(Request::new(Verb::Source, iri(&at)?)).await?;
+    serde_json::from_slice(&rep.bytes).map_err(|e| refuse("renderer", format!("{at}: {e}")))
+}
+
 async fn read_prepared(inv: &Invocation<'_>, name: &str) -> Result<Prepared, Error> {
     let at = format!("{NAME}{name}{PREPARED_SUFFIX}");
     let rep = inv.issue(Request::new(Verb::Source, iri(&at)?)).await?;
@@ -1751,7 +1767,10 @@ async fn read_prepared(inv: &Invocation<'_>, name: &str) -> Result<Prepared, Err
 /// A CONSTRUCT's result graph as rows: its nodes (`?node`, `?label`), by label, the first
 /// `bound` kept; and every edge (`?from`, `?edge`, `?to`, as labels), in the graph's order.
 pub fn graph_rows(bytes: &[u8], bound: usize) -> Result<(Rows, Rows), Error> {
-    let graph = crate::scene::read_graph(bytes)?;
+    Ok(graph_data(crate::scene::read_graph(bytes)?, bound))
+}
+
+fn graph_data(graph: crate::scene::Graph, bound: usize) -> (Rows, Rows) {
     let mut nodes: Vec<(&String, &String)> = graph
         .nodes
         .iter()
@@ -1765,8 +1784,10 @@ pub fn graph_rows(bytes: &[u8], bound: usize) -> Result<(Rows, Rows), Error> {
             .map(|(l, _)| l.clone())
             .unwrap_or_default()
     };
+    let past = nodes.len() > bound;
     let all: Vec<Row> = nodes
         .iter()
+        .take(bound)
         .map(|(label, id)| {
             Row::from([
                 ("node".to_string(), (*id).clone()),
@@ -1774,10 +1795,9 @@ pub fn graph_rows(bytes: &[u8], bound: usize) -> Result<(Rows, Rows), Error> {
             ])
         })
         .collect();
-    let past = all.len() > bound;
     let rows = Rows {
         vars: vec!["node".into(), "label".into()],
-        rows: all.into_iter().take(bound).collect(),
+        rows: all,
         past,
     };
     let edges = Rows {
@@ -1795,7 +1815,7 @@ pub fn graph_rows(bytes: &[u8], bound: usize) -> Result<(Rows, Rows), Error> {
             .collect(),
         past: false,
     };
-    Ok((rows, edges))
+    (rows, edges)
 }
 
 /// The renderer that is no template (ledger #3520): the lens's CONSTRUCT builds the model.
@@ -2173,9 +2193,7 @@ pub async fn lensed(
         None => Home::default(),
     };
     let construct = lens.renderer == CONSTRUCT;
-    let template: Json = if construct {
-        // No template: the lens's CONSTRUCT is the model, so it must be one, refused before
-        // anything runs.
+    let mut template = if construct {
         if read_prepared(inv, name).await?.form != Form::Construct {
             return Err(refuse(
                 "renderer",
@@ -2184,14 +2202,10 @@ pub async fn lensed(
         }
         Json::Null
     } else {
-        let renderer_at = format!("{RENDERER}{}", lens.renderer);
-        serde_json::from_slice(
-            &inv.issue(Request::new(Verb::Source, iri(&renderer_at)?))
-                .await?
-                .bytes,
-        )
-        .map_err(|e| refuse("renderer", format!("{renderer_at}: {e}")))?
+        read_template(inv, &lens.renderer).await?
     };
+    let mut renderer = lens.renderer.as_str();
+    let mut explanation = None;
     // Each facet combination is its own request, so its own cached result.
     let request = result_request(name, resource, &chosen)?;
     let mut candidates = std::collections::BTreeSet::new();
@@ -2224,21 +2238,16 @@ pub async fn lensed(
             )),
             },
             Ok(r) => {
-                let (mut rows, edges) = if r.repr_type.media_type.as_str() == GRAPH {
-                    graph_rows(&r.bytes, lens.bound)?
-                } else {
-                    (
-                        rows(
-                            &r.bytes,
-                            if structured(&lens.renderer) {
-                                MAX_BOUND
-                            } else {
-                                lens.bound
-                            },
-                        )?,
-                        Rows::default(),
-                    )
-                };
+                let large::Answer {
+                    mut rows,
+                    edges,
+                    choice,
+                } = lens.answer(&r)?;
+                if let Some((selected, words)) = choice {
+                    renderer = selected;
+                    template = read_template(inv, renderer).await?;
+                    explanation = Some(words_node(words));
+                }
                 for row in &rows.rows {
                     for (key, value) in row {
                         if key != &lens.focus
@@ -2299,7 +2308,7 @@ pub async fn lensed(
             controls.push(field);
         }
     }
-    if lens.renderer == "board" {
+    if renderer == "board" {
         controls.push(json!({"kind": "field", "properties": {"label": "Column page (1–1000)", "name": "page", "input": "number", "value": chosen.get("page").map(String::as_str).unwrap_or("1")}}));
     }
     controls.push(json!({"kind": "button", "properties": {"label": "Show"}}));
@@ -2347,6 +2356,7 @@ pub async fn lensed(
         }
         None => body,
     };
+    view.children.extend(explanation);
     view.children.push(body);
     view.children.extend(
         actions::controls(inv, name, &lens, &home, &selection, resource, &candidates).await?,
@@ -3016,6 +3026,7 @@ pub(crate) fn prepared_endpoint() -> AsyncFnEndpoint {
                     }
                     other => other,
                 })?;
+            lens.check_large(&name, &p)?;
             let mut rep = data(prepared.bytes, PREPARED);
             // No fresher than its source and its preparation.
             rep.expiry = rep

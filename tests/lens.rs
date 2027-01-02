@@ -2300,3 +2300,218 @@ fn a_render_counts_at_most_64_facet_values() {
         "{said:?}"
     );
 }
+
+#[test]
+fn a_large_answer_uses_the_declared_table_and_explains_why() {
+    let space = lens(EndpointSpace::new(), "adaptive",
+        r#"{"renderer":"graph","large":{"nodes":2,"edges":5,"renderer":"table"},"bound":4,"legend":"Nodes"}"#,
+        "SELECT ?focus ?node ?label WHERE { VALUES (?node ?label) { (<urn:a> 'A') (<urn:b> 'B') (<urn:c> 'C') } }");
+    let kernel = common::host_with(None, vec![Arc::new(space)]);
+    let n = view(&kernel, "adaptive", EXAMPLE_GRAPH, &Capability::root()).unwrap();
+    assert!(of(&n, "scene").is_empty());
+    assert_eq!(of(&n, "table").len(), 1);
+    assert!(said(&n)
+        .contains("This answer has 3 nodes, so it is shown as a table instead of a drawing."));
+}
+
+fn adaptive(definition: serde_json::Value, query: &str) -> ikigai_core::Kernel {
+    let space = lens(host_lenses(), "adaptive", &definition.to_string(), query);
+    common::host_with(None, vec![Arc::new(space)])
+}
+
+#[test]
+fn row_limits_and_display_bounds_are_independent() {
+    for (limit, bound) in [(3, 6), (6, 3), (3, 3)] {
+        for count in 0..=7 {
+            let values = (1..=count)
+                .map(|i| format!("(<urn:{i}> 'Row {i}' 'Group')"))
+                .collect::<String>();
+            let kernel = adaptive(serde_json::json!({
+                "renderer":"list", "bound":bound, "legend":"Results",
+                "large":{"rows":limit, "renderer":"table"}
+            }), &format!("SELECT ?focus ?item ?label ?group WHERE {{ VALUES (?item ?label ?group) {{ {values} }} }} ORDER BY ?item"));
+            let n = view(&kernel, "adaptive", EXAMPLE_GRAPH, &Capability::root()).unwrap();
+            let words = said(&n);
+            assert_eq!(of(&n, "table").len(), usize::from(count > limit), "{words}");
+            assert_eq!(words.contains("This answer has"), count > limit, "{words}");
+            assert_eq!(
+                words.contains("Showing the first"),
+                count > bound,
+                "{words}"
+            );
+            assert_eq!(words.contains("found nothing"), count == 0);
+            if count > limit {
+                let size = if count > bound.max(limit) {
+                    format!("more than {}", bound.max(limit))
+                } else {
+                    count.to_string()
+                };
+                assert!(
+                    words.contains(&format!(
+                        "This answer has {size} rows, so it is shown as a table instead of a list."
+                    )),
+                    "{words}"
+                );
+                assert_eq!(of(&n, "table")[0].children.len(), 1 + count.min(bound));
+            }
+        }
+    }
+}
+
+#[test]
+fn graph_limits_count_distinct_nodes_and_every_edge_before_display_truncation() {
+    for edges in 1..=3 {
+        let pairs = (1..=edges)
+            .map(|i| format!("<urn:{i}> "))
+            .collect::<String>();
+        for (node_limit, edge_limit, unit) in [(3, 10, "nodes"), (10, 2, "edges")] {
+            let kernel = adaptive(serde_json::json!({
+                "renderer":"graph", "bound":2, "legend":"Links",
+                "large":{"nodes":node_limit, "edges":edge_limit, "renderer":"table"}
+            }), &format!("CONSTRUCT {{ ?focus <urn:p> ?to }} WHERE {{ VALUES ?focus {{ <{EXAMPLE_GRAPH}> }} VALUES ?to {{ {pairs} }} }}"));
+            let n = view(&kernel, "adaptive", EXAMPLE_GRAPH, &Capability::root()).unwrap();
+            if edges == 3 {
+                let count = if unit == "nodes" { 4 } else { 3 };
+                assert!(
+                    said(&n).contains(&format!("This answer has {count} {unit},")),
+                    "{}",
+                    said(&n)
+                );
+                assert_eq!(of(&n, "table")[0].children.len(), 3);
+                assert!(said(&n).contains("Showing the first 2"));
+            } else {
+                assert!(!said(&n).contains("This answer has"));
+                let scene = of(&n, "scene")[0];
+                assert_eq!(
+                    of(scene.replacement.as_ref().unwrap(), "table")[0]
+                        .children
+                        .len(),
+                    edges + 1
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn select_graph_counts_only_drawn_nodes_and_respects_query_limit() {
+    for (limit, expected) in [(3, false), (4, true)] {
+        let kernel = adaptive(serde_json::json!({
+            "renderer":"graph", "bound":5, "legend":"Nodes",
+            "large":{"nodes":1, "renderer":"table"}
+        }), &format!("SELECT ?focus ?node ?label WHERE {{ VALUES (?node ?label) {{ (<urn:a> 'A') (<urn:a> 'B') ('literal' 'C') (<urn:b> 'D') }} }} ORDER BY ?label LIMIT {limit}"));
+        let n = view(&kernel, "adaptive", EXAMPLE_GRAPH, &Capability::root()).unwrap();
+        assert_eq!(said(&n).contains("This answer has 2 nodes,"), expected);
+        assert_eq!(of(&n, "scene").is_empty(), expected);
+    }
+}
+
+#[test]
+fn a_denied_answer_never_reveals_its_size_or_the_switch() {
+    let kernel = adaptive(
+        serde_json::json!({
+            "renderer":"graph", "bound":5, "legend":"Private", "graphs":["{focus}"],
+            "large":{"nodes":1, "renderer":"table"}
+        }),
+        "CONSTRUCT { ?s ?p ?o } WHERE { GRAPH ?focus { ?s ?p ?o } }",
+    );
+    let allowed = view(&kernel, "adaptive", SECRET, &Capability::root()).unwrap();
+    assert!(said(&allowed).contains("This answer has 2 nodes,"));
+    let denied = view(
+        &kernel,
+        "adaptive",
+        SECRET,
+        &Capability::scoped(["urn:cap:nothing"]),
+    )
+    .unwrap();
+    assert!(said(&denied).contains("withheld"));
+    assert!(!said(&denied).contains("This answer"));
+    assert!(of(&denied, "table").is_empty() && of(&denied, "scene").is_empty());
+}
+
+#[test]
+fn incompatible_renderers_are_refused_when_loading_the_prepared_lens() {
+    for (renderer, missing) in [
+        ("map", "?geo"),
+        ("graph", "?node"),
+        ("unknown", "unknown template"),
+    ] {
+        let kernel = adaptive(
+            serde_json::json!({
+                "renderer":"table", "bound":4, "legend":"Results",
+                "large":{"rows":4, "renderer":renderer}
+            }),
+            "SELECT ?focus ?item (STR(?geo) AS ?label) WHERE { ?node <urn:p> ?geo }",
+        );
+        let error = common::source(&kernel, "urn:iki:ui:lens:name:adaptive:prepared")
+            .unwrap_err()
+            .to_string();
+        for part in ["adaptive", renderer, missing] {
+            assert!(error.contains(part), "{error}");
+        }
+    }
+}
+
+#[test]
+fn a_compatible_second_template_accepts_aliases_and_all_targets_keep_the_choice() {
+    let kernel = adaptive(serde_json::json!({
+        "renderer":"table", "bound":4, "legend":"Items",
+        "large":{"rows":1, "renderer":"list"}
+    }), "SELECT ?focus ?item ('Names' AS ?group) (STR(?item) AS ?label) WHERE { VALUES ?item { <urn:a> <urn:b> } }");
+    let screen = format!("lens:adaptive:resource:{EXAMPLE_GRAPH}");
+    let why = "This answer has 2 rows, so it is shown as a list instead of a table.";
+    for target in ikigai_ui::target::NAMES {
+        let r = common::source(
+            &kernel,
+            &format!("urn:iki:ui:face:target:{target}:screen:{screen}"),
+        )
+        .unwrap();
+        let model = ikigai_ui::model::parse(&r.bytes).unwrap();
+        assert!(said(&model).contains(why), "{target}");
+        assert!(of(&model, "table").is_empty());
+        // A text target may project a list to a group. Both links survive.
+        for item in ["urn:a", "urn:b"] {
+            assert!(
+                of(&model, "link")
+                    .iter()
+                    .any(|link| text(&link.properties["label"]) == item),
+                "{target}"
+            );
+        }
+    }
+    let page = html(&kernel, &screen, &[]);
+    assert!(page.contains(why) && page.contains("<ul"));
+    assert!(!page.contains("aria-live") && !page.contains("data-ui-announce"));
+}
+
+#[test]
+fn a_board_chosen_by_size_keeps_its_own_paging_and_facets() {
+    let mut definition: serde_json::Value =
+        serde_json::from_str(include_str!("../assets/lens/demo-board.json")).unwrap();
+    definition["renderer"] = "table".into();
+    definition["large"] = serde_json::json!({"rows":3, "renderer":"board"});
+    let kernel = adaptive(definition, include_str!("../assets/lens/demo-board.rq"));
+    let result = |status| {
+        view_with(
+            &kernel,
+            "adaptive",
+            ikigai_ui::lens::DEMO_GRAPH,
+            &[("onlyStatus", status), ("page", "2")],
+        )
+        .unwrap()
+    };
+    let board = result("Todo");
+    assert!(said(&board)
+        .contains("This answer has 4 rows, so it is shown as a board instead of a table."));
+    assert!(said(labeled(&board, "Todo")).contains("Page 2 of 2; 4 cards"));
+    let has_page = |n| {
+        of(n, "field")
+            .iter()
+            .any(|field| text(&field.properties["name"]) == "page")
+    };
+    assert!(has_page(&board));
+    let table = result("Doing");
+    assert!(!has_page(&table));
+    assert_eq!(of(&table, "table").len(), 1);
+    assert!(!said(&table).contains("This answer has"));
+}
