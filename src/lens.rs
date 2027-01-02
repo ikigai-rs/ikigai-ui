@@ -46,6 +46,9 @@
 //! `bound` graphs (at most [`MAX_ROW_GRAPHS`], even for structured renderers). Each row keeps
 //! its place and gains the bindings from at most one match. The overflow row is never queried.
 //!
+//! **An empty answer** can have its own sentence ([`Lens::empty`]). The view fills it as
+//! plain text from the context of a successful query with no rows or constructed nodes.
+//!
 //! **A withheld result is said in words.** When the caller may not read what the lens reads, the
 //! lensed view says so in a `text`, never an empty renderer.
 //!
@@ -375,6 +378,11 @@ pub struct Lens {
     pub bound: usize,
     /// What it shows, in words.
     pub legend: String,
+    /// Plain text for a successful empty answer. Slots are `{lens}`, `{legend}`, `{focus}`,
+    /// `{context}` (the context label), `{as-of}` and `{facet:name}` (a chosen value).
+    /// If a value is absent, the view keeps its usual empty sentence.
+    #[serde(default)]
+    pub empty: Option<String>,
     /// The graphs it queries (`urn:sparql:*`'s `graph=`).
     #[serde(default)]
     pub graphs: Vec<String>,
@@ -649,8 +657,93 @@ impl Lens {
                 ));
             }
         }
+        if let Some(template) = &l.empty {
+            if template.trim().is_empty() {
+                return Err(refuse("lens", format!("{lens}: `empty` needs words")));
+            }
+            empty_text(template, |key| {
+                if matches!(key, "lens" | "legend" | "focus" | "context" | "as-of")
+                    || key
+                        .strip_prefix("facet:")
+                        .is_some_and(|name| l.facets.iter().any(|f| f.name == name))
+                {
+                    Ok(Some(""))
+                } else {
+                    Err(refuse(
+                        "lens",
+                        format!("{lens}: unknown slot `{}` in `empty`", echo(key)),
+                    ))
+                }
+            })?;
+        }
         Ok(l)
     }
+
+    /// Only data already in the view can fill the sentence. No reads or row bindings.
+    fn empty_node(
+        &self,
+        name: &str,
+        resource: &str,
+        context: Option<&context::Context>,
+        chosen: &Selection,
+    ) -> Result<Node, Error> {
+        if let Some(template) = &self.empty {
+            let words = empty_text(template, |key| {
+                Ok(match key {
+                    "lens" => Some(name),
+                    "legend" => Some(self.legend.as_str()),
+                    "focus" => Some(resource),
+                    "context" => context.map(|c| c.label.as_str()),
+                    "as-of" => context.and_then(|c| c.as_of.as_deref()),
+                    _ => key
+                        .strip_prefix("facet:")
+                        .and_then(|f| chosen.get(f))
+                        .map(String::as_str),
+                })
+            })?;
+            if let Some(words) = words.filter(|s| !s.trim().is_empty()) {
+                return Ok(words_node(words));
+            }
+        }
+        let verb = if self.renderer == CONSTRUCT {
+            "constructed"
+        } else {
+            "found"
+        };
+        Ok(words_node(format!(
+            "{}: the query {verb} nothing for {resource}.",
+            self.legend
+        )))
+    }
+}
+
+/// Walk the template once. A value is text, never another template. The same walk checks
+/// the slots at definition time and fills them only after a successful empty result.
+fn empty_text<'a>(
+    mut rest: &str,
+    mut lookup: impl FnMut(&str) -> Result<Option<&'a str>, Error>,
+) -> Result<Option<String>, Error> {
+    let mut out = String::new();
+    let unbalanced = || refuse("lens", "unmatched brace in `empty`");
+    let too_large = || refuse("lens", "the filled `empty` sentence is too large");
+    while let Some(at) = rest.find(['{', '}']) {
+        out.push_str(&rest[..at]);
+        let slot = rest[at..].strip_prefix('{').ok_or_else(unbalanced)?;
+        let (key, after) = slot.split_once('}').ok_or_else(unbalanced)?;
+        let Some(value) = lookup(key)? else {
+            return Ok(None);
+        };
+        if out.len() + value.len() > MAX_BYTES {
+            return Err(too_large());
+        }
+        out.push_str(value);
+        rest = after;
+    }
+    out.push_str(rest);
+    if out.len() > MAX_BYTES {
+        return Err(too_large());
+    }
+    Ok(Some(out))
 }
 
 /// A read-only query's form.
@@ -900,10 +993,10 @@ pub struct Rows {
 pub fn rows(bytes: &[u8], bound: usize) -> Result<Rows, Error> {
     let doc: Json = serde_json::from_slice(bytes)
         .map_err(|e| refuse("result", format!("not SPARQL results JSON: {e}")))?;
-    Ok(result_rows(&doc, bound))
+    result_rows(&doc, bound)
 }
 
-fn result_rows(doc: &Json, bound: usize) -> Rows {
+fn result_rows(doc: &Json, bound: usize) -> Result<Rows, Error> {
     let vars = doc["head"]["vars"]
         .as_array()
         .map(|a| {
@@ -915,16 +1008,16 @@ fn result_rows(doc: &Json, bound: usize) -> Rows {
     if let Some(b) = doc.get("boolean").and_then(Json::as_bool) {
         let mut r = Row::new();
         r.insert("answer".into(), if b { "yes" } else { "no" }.into());
-        return Rows {
+        return Ok(Rows {
             vars: vec!["answer".into()],
             rows: vec![r],
             past: false,
-        };
+        });
     }
     let all = doc["results"]["bindings"]
         .as_array()
         .map(Vec::as_slice)
-        .unwrap_or_default();
+        .ok_or_else(|| refuse("result", "expected SPARQL result bindings or a boolean"))?;
     let past = all.len() > bound;
     let rows = all
         .iter()
@@ -939,7 +1032,7 @@ fn result_rows(doc: &Json, bound: usize) -> Rows {
                 .unwrap_or_default()
         })
         .collect();
-    Rows { vars, rows, past }
+    Ok(Rows { vars, rows, past })
 }
 
 /// The home mapping: (prefix, href), longest prefix first.
@@ -2272,15 +2365,13 @@ pub async fn lensed(
     let denied = matches!(answer, Ok(Err(Error::Denied(_))));
     let mut current_count = None;
     let mut unavailable_words = None;
+    let empty = || lens.empty_node(name, resource, context.as_ref(), &chosen);
     let body = match answer {
         Err(words) => words_node(words),
         Ok(answer) => match answer {
             Ok(r) if construct => match frame_marked(&r.bytes, lens.bound, &home, &marks)? {
                 Framed::Model(n) => n,
-                Framed::Empty => words_node(format!(
-                    "{}: the query constructed nothing for {resource}.",
-                    lens.legend
-                )),
+                Framed::Empty => empty()?,
                 // A constructed model is shown whole or not at all: a cut tree is not the model
                 // the lens meant.
                 Framed::Past(n) => words_node(format!(
@@ -2340,10 +2431,7 @@ pub async fn lensed(
                     home: &home,
                 };
                 if rows.rows.is_empty() {
-                    words_node(format!(
-                        "{}: the query found nothing for {resource}.",
-                        lens.legend
-                    ))
+                    empty()?
                 } else {
                     expand_marked(&template, &fill, &marks)?
                 }
