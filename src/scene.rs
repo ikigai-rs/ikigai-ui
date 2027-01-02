@@ -220,18 +220,22 @@ fn ids(v: &Json) -> Vec<String> {
     }
 }
 
+/// A result row's `?node`, when it is an IRI.
+pub(crate) fn result_node(row: &Json) -> Option<&str> {
+    if row["node"]["type"] == "uri" {
+        row["node"]["value"].as_str()
+    } else {
+        None
+    }
+}
+
 /// A SPARQL results document's nodes: each row's `?node` that is an IRI, labeled by its
 /// `?label` (a SELECT lens drawn by the `graph` renderer, [`crate::lens`]). No edges: a result
 /// set names none.
 fn result_nodes(doc: &Json) -> Result<Graph, Error> {
     let mut graph = Graph::default();
     for row in doc["results"]["bindings"].as_array().into_iter().flatten() {
-        if row["node"]["type"] != "uri" {
-            continue;
-        }
-        let Some(id) = row["node"]["value"].as_str() else {
-            continue;
-        };
+        let Some(id) = result_node(row) else { continue };
         let label = row["label"]["value"]
             .as_str()
             .filter(|l| !l.is_empty())
@@ -247,6 +251,14 @@ fn result_nodes(doc: &Json) -> Result<Graph, Error> {
 /// A graph from JSON-LD node objects, bounded. A SPARQL results document (a lens's SELECT
 /// result) is its rows' `?node`s.
 pub fn read_graph(bytes: &[u8]) -> Result<Graph, Error> {
+    let graph = answer_graph(bytes)?;
+    graph.check_scene_bounds()?;
+    Ok(graph)
+}
+
+// A lens can choose a table before layout. The input byte and depth bounds
+// always apply, even when no scene will be built.
+pub(crate) fn answer_graph(bytes: &[u8]) -> Result<Graph, Error> {
     crate::model::bound(bytes)?;
     let doc: Json =
         serde_json::from_slice(bytes).map_err(|e| refuse(format!("not JSON-LD: {e}")))?;
@@ -291,17 +303,20 @@ pub fn read_graph(bytes: &[u8]) -> Result<Graph, Error> {
         if !graph.nodes.contains_key(to) {
             graph.nodes.insert(to.clone(), (short(to), None));
         }
-        if graph.nodes.len() > MAX_NODES {
-            break;
-        }
-    }
-    if graph.nodes.len() > MAX_NODES {
-        return Err(refuse(format!("more than {MAX_NODES} nodes")));
-    }
-    if graph.edges.len() > MAX_EDGES {
-        return Err(refuse(format!("more than {MAX_EDGES} edges")));
     }
     Ok(graph)
+}
+
+impl Graph {
+    pub(crate) fn check_scene_bounds(&self) -> Result<(), Error> {
+        if self.nodes.len() > MAX_NODES {
+            return Err(refuse(format!("more than {MAX_NODES} nodes")));
+        }
+        if self.edges.len() > MAX_EDGES {
+            return Err(refuse(format!("more than {MAX_EDGES} edges")));
+        }
+        Ok(())
+    }
 }
 
 /// FNV-1a, so a node's starting place depends on its IRI and the seed only: adding a node

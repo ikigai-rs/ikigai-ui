@@ -502,6 +502,41 @@ adds that people read:
 Each name in those sentences is escaped as every echoed name is (`echo`), so a crafted IRI
 cannot insert markup or control characters.
 
+## A lens's sentence for an empty answer (ledger #5657)
+
+With no rows or constructed nodes, a lens can explain the result in its own words, such
+as "No alerts since the shift started at 08:00." The sentence is one ordinary `text`
+node after the lens controls and any filter and context descriptions. HTML renders it
+as a paragraph. There is no new focus stop, live region or drawing. A withheld answer
+keeps the refusal and a nonempty answer keeps its renderer and text equivalent.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Text and escaping | Pass | `empty_sentence_fills_only_chosen_facets_once_as_text` checks the model, escaped HTML and native GET form. |
+| Keyboard with JavaScript disabled | Pass | Playwright 1.64.0, Chromium 156.0.8078.4, rendered Alerts fixture from `tests/lens.rs`. Tab to "Since: 08:00", Space to check, Tab to Show, Enter to submit. The accessibility tree included the checked box and the paragraph "Alerts (alerts): nothing since 08:00." |
+| Automated WCAG A and AA checks | Pass | axe-core 4.13.0 in the same Chromium version on the rendered empty Alerts page, zero violations for WCAG 2.0, 2.1 and 2.2 A and AA rules available in axe. |
+| Screen reader | Blocked | No live screen reader session was available. The Chromium accessibility tree was checked separately. |
+
+## One graph per row (ledger #5648)
+
+A `per-row` lens keeps the source order even if a later graph answers first.
+The initial page contains the results and the ordinary GET form. Tab reaches
+the lens chooser, Show and the table links. Arrow keys change the lens within
+the radio group. These controls work with script off. A map retains the same
+places in its linked table (`tests/lens_per_row.rs`, `the_table_and_get_form_are_in_the_initial_html`
+and `a_map_retains_every_place_in_its_linked_text_table`).
+
+The table says “(none)” for a missing match. The usual overflow sentence tells
+the viewer when more rows exist. An unselected facet says “Not counted: this
+lens reads only the rows shown.” The selected value uses the current count.
+A denied source gives the existing withheld sentence in place of the result.
+An unavailable row keeps its source cells, says “Not available” in its detail
+cells, and a sentence above the table says how many rows could not be read.
+This is distinct from “(none),” which means a successful read without a match.
+Invalid declarations, literal or comma-bearing graph names, multiple matches
+and conflicting columns give a written refusal. None of these states
+relies on color, timing or a new live announcement.
+
 ## Contributing
 
 Read this file before changing anything listed above, and keep the rules above. A page composed
@@ -520,3 +555,17 @@ technology, if you are comfortable sharing them. You never need to disclose a di
 repository has no private reporting channel yet; for anything security-sensitive, open an issue
 that says only that you have something to report privately, with no details.
 **We acknowledge a report within 7 days**, and promise nothing further.
+
+## A renderer chosen by answer size (ledger #5649)
+
+The reason precedes the result as ordinary model text on every target. For example,
+“This answer has 8 nodes, so it is shown as a table instead of a drawing.”
+A partial answer says “more than” followed by the known lower bound. A withheld
+answer gives no count. A drawing keeps its text replacement and selection links.
+
+The table and its links work with script off. On a live redraw the shell keeps
+focus on the same control if it survives by ID, or on the refreshed region if the
+control disappears (D13). The change writes nothing to the live region (D9).
+`axe/shell-smoke.mjs` checks both keyboard access without script and a live
+drawing replaced by a table. `tests/lens.rs` checks the wording on HTML, GPUI
+and the text target, including a denial after a privileged read.

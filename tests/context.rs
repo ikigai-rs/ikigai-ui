@@ -66,7 +66,7 @@ fn host() -> Kernel {
     let space = lens(
         space,
         "history",
-        format!(r#"{{"renderer": "table", "bound": 10, "legend": "Events", "graphs": ["{EVENTS}"], "as-of": "asOf"}}"#),
+        format!(r#"{{"renderer": "table", "bound": 10, "legend": "Events", "empty": "No events for {{focus}} in {{context}} as of {{as-of}}.", "graphs": ["{EVENTS}"], "as-of": "asOf"}}"#),
         format!("{PREFIX}SELECT ?focus ?asOf ?label WHERE {{ GRAPH <{EVENTS}> {{ ?e rdfs:label ?label ; <urn:host:at> ?at }} FILTER (COALESCE(?at <= ?asOf, true)) }} ORDER BY ?label"),
     );
     let space = lens(
@@ -588,4 +588,30 @@ fn a_diff_refuses_a_blank_node_key() {
     let march = ctx(r#"{"label":"March","as-of":"2026-03-01T00:00:00Z"}"#);
     let july = ctx(r#"{"label":"July","as-of":"2026-07-01T00:00:00Z"}"#);
     refused_by_diff(diff_of("blank", &march, &july, "b"), "never a blank node");
+}
+
+#[test]
+fn empty_sentence_uses_the_answers_context() {
+    let kernel = host();
+    let before = ctx(r#"{"label":"Winter","as-of":"2025-12-01T01:00:00+01:00"}"#);
+    let n = in_context(&kernel, "history", &viewer(), &before).unwrap();
+    assert!(!has_table(&n));
+    assert!(
+        words(&n)
+            .contains("No events for urn:host:graph:events in Winter as of 2025-12-01T00:00:00Z."),
+        "{n:?}"
+    );
+
+    let later = ctx(r#"{"label":"Spring","as-of":"2026-03-01T00:00:00Z"}"#);
+    let n = in_context(&kernel, "history", &viewer(), &later).unwrap();
+    assert!(has_table(&n) && !words(&n).contains("No events"));
+
+    let denied = in_context(&kernel, "history", &Capability::scoped([ELSE]), &before).unwrap();
+    assert!(words(&denied).contains("withheld") && !words(&denied).contains("No events"));
+
+    let outside = ctx(
+        r#"{"label":"Other","as-of":"2025-12-01T00:00:00Z","corpus":["urn:host:graph:other"]}"#,
+    );
+    let refused = in_context(&kernel, "history", &viewer(), &outside).unwrap();
+    assert!(words(&refused).contains("context's corpus") && !words(&refused).contains("No events"));
 }

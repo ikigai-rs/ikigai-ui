@@ -694,6 +694,40 @@ await check("focus inside a live view is kept across its refetch", async (page) 
   if (where !== "count-focus") return `focus is on ${where}`;
 });
 
+const largeSentence = "This answer has 8 nodes, so it is shown as a table instead of a drawing.";
+
+await check("a large lens has its reason and keyboard links without script", async (page) => {
+  await page.goto(site.base + "/lens-large.html");
+  if (!(await page.textContent("main")).includes(largeSentence)) return "missing reason";
+  await page.locator("main button").last().focus();
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press("Tab");
+    if (await page.locator("main table a:focus").count()) return;
+  }
+  return "Tab did not reach a result link";
+}, noScript);
+
+await check("a live drawing replaced by a table quietly keeps focus in its region", async (page) => {
+  await page.goto(site.base + "/lens-contact-graph-light.html");
+  const drawing = await page.innerHTML("main");
+  await page.goto(site.base + "/lens-large.html");
+  const table = await page.innerHTML("main");
+  await page.goto(live);
+  if (!(await subscribed(["/_live/count"]))) return "no stream";
+  await page.locator("#count").evaluate((region, html) => { region.innerHTML = html; }, drawing);
+  await page.locator("#count .ui-list a").first().focus();
+  await page.route("**/_live/count", (route) => route.fulfill({
+    contentType: "text/html",
+    body: '<div id="count" data-ui-push="">' + table + '</div>',
+  }));
+  site.push.cut(["/_live/count"]);
+  await page.waitForSelector("#count:focus table");
+  if (!(await page.textContent("#count")).includes(largeSentence)) return "missing reason";
+  if (await page.textContent("#status")) return "a live redraw wrote to #status";
+  if (await page.locator('#count [aria-live], #count [role="status"], #count [role="alert"]').count())
+    return "the reason became a live announcement";
+});
+
 await check("a resync refetches every live view", async (page) => {
   await page.goto(live);
   if (!(await subscribed(["/_live/count"]))) return "no stream";

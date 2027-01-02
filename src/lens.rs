@@ -35,9 +35,19 @@
 //! **A lens query is read-only.** SELECT, CONSTRUCT or ASK, nothing else; an UPDATE keyword
 //! anywhere, or a SERVICE the lens does not list in `services`, is refused as
 //! `InvalidArgument` before anything runs. The store's time and answer budgets apply as for any
-//! caller. Graph/table/list ask for `bound + 1` rows. Structured renderers ask for a bounded
-//! answer window of [`MAX_BOUND`] + 1 rows; the extra row detects an incomplete window, said
+//! caller. A [`Large`] rule can switch templates on the authorized answer before expansion.
+//! A row or node limit raises the read window to at least that limit, leaving the display
+//! bound unchanged. Otherwise graph/table/list ask for `bound + 1` rows. Structured renderers
+//! ask for [`MAX_BOUND`] + 1 rows. The extra row detects an incomplete window, said
 //! in words. Counts and thread endpoints describe that window. A query's own LIMIT still holds.
+//!
+//! **One graph per row** ([`PerRow`]): an ordinary SELECT lens supplies an ordered set of
+//! rows including a graph IRI column. The per-row SELECT runs concurrently over the first
+//! `bound` graphs (at most [`MAX_ROW_GRAPHS`], even for structured renderers). Each row keeps
+//! its place and gains the bindings from at most one match. The overflow row is never queried.
+//!
+//! **An empty answer** can have its own sentence ([`Lens::empty`]). The view fills it as
+//! plain text from the context of a successful query with no rows or constructed nodes.
 //!
 //! **A withheld result is said in words.** When the caller may not read what the lens reads, the
 //! lensed view says so in a `text`, never an empty renderer.
@@ -121,6 +131,10 @@
 //! small dashboard of counts over the contact graph.
 
 pub mod actions;
+mod large;
+pub use large::Large;
+mod per_row;
+pub use per_row::{PerRow, MAX_ROW_GRAPHS};
 
 use std::collections::BTreeMap;
 
@@ -354,6 +368,9 @@ pub struct Lens {
     pub query: Option<String>,
     /// The renderer's name, `urn:iki:ui:renderer:name:{renderer}`.
     pub renderer: String,
+    /// An optional second template for large answers. See [`Large`].
+    #[serde(default)]
+    pub large: Option<Large>,
     /// The variable the resource is bound to.
     #[serde(default = "focus")]
     pub focus: String,
@@ -361,9 +378,17 @@ pub struct Lens {
     pub bound: usize,
     /// What it shows, in words.
     pub legend: String,
+    /// Plain text for a successful empty answer. Slots are `{lens}`, `{legend}`, `{focus}`,
+    /// `{context}` (the context label), `{as-of}` and `{facet:name}` (a chosen value).
+    /// If a value is absent, the view keeps its usual empty sentence.
+    #[serde(default)]
+    pub empty: Option<String>,
     /// The graphs it queries (`urn:sparql:*`'s `graph=`).
     #[serde(default)]
     pub graphs: Vec<String>,
+    /// One graph per displayed row of another SELECT lens, in place of static graphs.
+    #[serde(default, rename = "per-row")]
+    pub per_row: Option<PerRow>,
     /// The SERVICE IRIs it may name.
     #[serde(default)]
     pub services: Vec<String>,
@@ -500,7 +525,7 @@ impl Lens {
                 if !(1..=MAX_BOUND).contains(&page) {
                     return Err(refuse("page", "a page is in 1..=1000"));
                 }
-                if self.renderer == "board" && out.insert(name.into(), page.to_string()).is_some() {
+                if self.uses_board() && out.insert(name.into(), page.to_string()).is_some() {
                     return Err(refuse("page", "choose one page"));
                 }
                 continue;
@@ -577,6 +602,15 @@ impl Lens {
                 format!("{lens}: its bound {} is not in 1..={MAX_BOUND}", l.bound),
             ));
         }
+        if let Some(per_row) = &l.per_row {
+            per_row.check(&l)?;
+        }
+        if let Some(large) = &l.large {
+            large.check(lens, &l.renderer)?;
+        }
+        if let (Some(_), Some(large)) = (&l.per_row, &l.large) {
+            large.check_per_row(lens, l.bound)?;
+        }
         for (name, action) in &l.actions {
             if !matches!(name.as_str(), "extend" | "connect") {
                 return Err(refuse("action", format!("{lens}: unknown gesture {name}")));
@@ -623,8 +657,93 @@ impl Lens {
                 ));
             }
         }
+        if let Some(template) = &l.empty {
+            if template.trim().is_empty() {
+                return Err(refuse("lens", format!("{lens}: `empty` needs words")));
+            }
+            empty_text(template, |key| {
+                if matches!(key, "lens" | "legend" | "focus" | "context" | "as-of")
+                    || key
+                        .strip_prefix("facet:")
+                        .is_some_and(|name| l.facets.iter().any(|f| f.name == name))
+                {
+                    Ok(Some(""))
+                } else {
+                    Err(refuse(
+                        "lens",
+                        format!("{lens}: unknown slot `{}` in `empty`", echo(key)),
+                    ))
+                }
+            })?;
+        }
         Ok(l)
     }
+
+    /// Only data already in the view can fill the sentence. No reads or row bindings.
+    fn empty_node(
+        &self,
+        name: &str,
+        resource: &str,
+        context: Option<&context::Context>,
+        chosen: &Selection,
+    ) -> Result<Node, Error> {
+        if let Some(template) = &self.empty {
+            let words = empty_text(template, |key| {
+                Ok(match key {
+                    "lens" => Some(name),
+                    "legend" => Some(self.legend.as_str()),
+                    "focus" => Some(resource),
+                    "context" => context.map(|c| c.label.as_str()),
+                    "as-of" => context.and_then(|c| c.as_of.as_deref()),
+                    _ => key
+                        .strip_prefix("facet:")
+                        .and_then(|f| chosen.get(f))
+                        .map(String::as_str),
+                })
+            })?;
+            if let Some(words) = words.filter(|s| !s.trim().is_empty()) {
+                return Ok(words_node(words));
+            }
+        }
+        let verb = if self.renderer == CONSTRUCT {
+            "constructed"
+        } else {
+            "found"
+        };
+        Ok(words_node(format!(
+            "{}: the query {verb} nothing for {resource}.",
+            self.legend
+        )))
+    }
+}
+
+/// Walk the template once. A value is text, never another template. The same walk checks
+/// the slots at definition time and fills them only after a successful empty result.
+fn empty_text<'a>(
+    mut rest: &str,
+    mut lookup: impl FnMut(&str) -> Result<Option<&'a str>, Error>,
+) -> Result<Option<String>, Error> {
+    let mut out = String::new();
+    let unbalanced = || refuse("lens", "unmatched brace in `empty`");
+    let too_large = || refuse("lens", "the filled `empty` sentence is too large");
+    while let Some(at) = rest.find(['{', '}']) {
+        out.push_str(&rest[..at]);
+        let slot = rest[at..].strip_prefix('{').ok_or_else(unbalanced)?;
+        let (key, after) = slot.split_once('}').ok_or_else(unbalanced)?;
+        let Some(value) = lookup(key)? else {
+            return Ok(None);
+        };
+        if out.len() + value.len() > MAX_BYTES {
+            return Err(too_large());
+        }
+        out.push_str(value);
+        rest = after;
+    }
+    out.push_str(rest);
+    if out.len() > MAX_BYTES {
+        return Err(too_large());
+    }
+    Ok(Some(out))
 }
 
 /// A read-only query's form.
@@ -874,6 +993,10 @@ pub struct Rows {
 pub fn rows(bytes: &[u8], bound: usize) -> Result<Rows, Error> {
     let doc: Json = serde_json::from_slice(bytes)
         .map_err(|e| refuse("result", format!("not SPARQL results JSON: {e}")))?;
+    result_rows(&doc, bound)
+}
+
+fn result_rows(doc: &Json, bound: usize) -> Result<Rows, Error> {
     let vars = doc["head"]["vars"]
         .as_array()
         .map(|a| {
@@ -893,8 +1016,8 @@ pub fn rows(bytes: &[u8], bound: usize) -> Result<Rows, Error> {
     }
     let all = doc["results"]["bindings"]
         .as_array()
-        .cloned()
-        .unwrap_or_default();
+        .map(Vec::as_slice)
+        .ok_or_else(|| refuse("result", "expected SPARQL result bindings or a boolean"))?;
     let past = all.len() > bound;
     let rows = all
         .iter()
@@ -1631,10 +1754,14 @@ async fn result(
     // The store REFUSES an
     // answer past `max_rows=` rather than cutting it, so the bound is a LIMIT the lens appends to
     // its own query (a query with its own LIMIT keeps it, inside the store's answer budget).
-    let answer_bound = if structured(&lens.renderer) {
-        MAX_BOUND
+    let answer_bound = if lens.per_row.is_some() {
+        if form != Form::Select {
+            return Err(refuse("per-row", "A per-row query must be a SELECT."));
+        }
+        // A second match is ambiguous.
+        1
     } else {
-        lens.bound
+        lens.answer_bound()
     };
     let text = if form == Form::Select && !prepared.limit {
         format!("{}\nLIMIT {}", prepared.query, answer_bound + 1)
@@ -1663,6 +1790,18 @@ async fn result(
         // The result graph as node objects: what the `graph` renderer's scene reads.
         request = request.with_arg("as", ArgRef::Inline(GRAPH.into()));
     }
+    if let Some(per_row) = &lens.per_row {
+        return per_row
+            .read(
+                inv,
+                (name, lens),
+                resource,
+                chosen,
+                context.as_ref(),
+                request,
+            )
+            .await;
+    }
     // `{focus}` names the resource itself as a source, and inside an IRI a resource made
     // from it (`urn:iki:ui:lens:report:{focus}`, its validation report): a graph argument,
     // resolved through the kernel under the caller's capability, never text in the query. A
@@ -1681,8 +1820,16 @@ async fn result(
         }
         request = request.with_arg("graph", ArgRef::Inline(graphs.join(" ").into_bytes()));
     }
+    issue_query(inv, context.as_ref(), request).await
+}
+
+async fn issue_query(
+    inv: &Invocation<'_>,
+    context: Option<&context::Context>,
+    request: Request,
+) -> Result<Representation, Error> {
     // A context's narrowed principal: the caller's own grant attenuated, never a wider one.
-    match context.as_ref().and_then(|c| c.scopes.clone()) {
+    match context.and_then(|c| c.scopes.clone()) {
         Some(scopes) => inv.issue_attenuated(request, scopes).await,
         None => inv.issue(request).await,
     }
@@ -1741,6 +1888,12 @@ fn as_of_refusal(legend: &str, at: &str) -> String {
     )
 }
 
+async fn read_template(inv: &Invocation<'_>, renderer: &str) -> Result<Json, Error> {
+    let at = format!("{RENDERER}{renderer}");
+    let rep = inv.issue(Request::new(Verb::Source, iri(&at)?)).await?;
+    serde_json::from_slice(&rep.bytes).map_err(|e| refuse("renderer", format!("{at}: {e}")))
+}
+
 async fn read_prepared(inv: &Invocation<'_>, name: &str) -> Result<Prepared, Error> {
     let at = format!("{NAME}{name}{PREPARED_SUFFIX}");
     let rep = inv.issue(Request::new(Verb::Source, iri(&at)?)).await?;
@@ -1751,7 +1904,10 @@ async fn read_prepared(inv: &Invocation<'_>, name: &str) -> Result<Prepared, Err
 /// A CONSTRUCT's result graph as rows: its nodes (`?node`, `?label`), by label, the first
 /// `bound` kept; and every edge (`?from`, `?edge`, `?to`, as labels), in the graph's order.
 pub fn graph_rows(bytes: &[u8], bound: usize) -> Result<(Rows, Rows), Error> {
-    let graph = crate::scene::read_graph(bytes)?;
+    Ok(graph_data(crate::scene::read_graph(bytes)?, bound))
+}
+
+fn graph_data(graph: crate::scene::Graph, bound: usize) -> (Rows, Rows) {
     let mut nodes: Vec<(&String, &String)> = graph
         .nodes
         .iter()
@@ -1765,8 +1921,10 @@ pub fn graph_rows(bytes: &[u8], bound: usize) -> Result<(Rows, Rows), Error> {
             .map(|(l, _)| l.clone())
             .unwrap_or_default()
     };
+    let past = nodes.len() > bound;
     let all: Vec<Row> = nodes
         .iter()
+        .take(bound)
         .map(|(label, id)| {
             Row::from([
                 ("node".to_string(), (*id).clone()),
@@ -1774,10 +1932,9 @@ pub fn graph_rows(bytes: &[u8], bound: usize) -> Result<(Rows, Rows), Error> {
             ])
         })
         .collect();
-    let past = all.len() > bound;
     let rows = Rows {
         vars: vec!["node".into(), "label".into()],
-        rows: all.into_iter().take(bound).collect(),
+        rows: all,
         past,
     };
     let edges = Rows {
@@ -1795,7 +1952,7 @@ pub fn graph_rows(bytes: &[u8], bound: usize) -> Result<(Rows, Rows), Error> {
             .collect(),
         past: false,
     };
-    Ok((rows, edges))
+    (rows, edges)
 }
 
 /// The renderer that is no template (ledger #3520): the lens's CONSTRUCT builds the model.
@@ -2173,9 +2330,7 @@ pub async fn lensed(
         None => Home::default(),
     };
     let construct = lens.renderer == CONSTRUCT;
-    let template: Json = if construct {
-        // No template: the lens's CONSTRUCT is the model, so it must be one, refused before
-        // anything runs.
+    let mut template = if construct {
         if read_prepared(inv, name).await?.form != Form::Construct {
             return Err(refuse(
                 "renderer",
@@ -2184,20 +2339,22 @@ pub async fn lensed(
         }
         Json::Null
     } else {
-        let renderer_at = format!("{RENDERER}{}", lens.renderer);
-        serde_json::from_slice(
-            &inv.issue(Request::new(Verb::Source, iri(&renderer_at)?))
-                .await?
-                .bytes,
-        )
-        .map_err(|e| refuse("renderer", format!("{renderer_at}: {e}")))?
+        read_template(inv, &lens.renderer).await?
     };
+    let mut renderer = lens.renderer.as_str();
+    let mut explanation = None;
     // Each facet combination is its own request, so its own cached result.
     let request = result_request(name, resource, &chosen)?;
     let mut candidates = std::collections::BTreeSet::new();
-    let refused = context
+    let mut refused = context
         .as_ref()
         .and_then(|c| context_refusal(c, &lens, resource));
+    if refused.is_none() {
+        if let (Some(c), Some(per_row)) = (&context, &lens.per_row) {
+            let driver = read_lens(inv, &per_row.lens).await?;
+            refused = context_refusal(c, &driver, resource);
+        }
+    }
     let answer = match refused.clone() {
         // Refused in words before anything runs: never the present in place of the past.
         Some(words) => Err(words),
@@ -2206,15 +2363,15 @@ pub async fn lensed(
     // A denied result is never counted, and its counts are never asked for: a denial is not
     // cached, so each would be one more denied request a render.
     let denied = matches!(answer, Ok(Err(Error::Denied(_))));
+    let mut current_count = None;
+    let mut unavailable_words = None;
+    let empty = || lens.empty_node(name, resource, context.as_ref(), &chosen);
     let body = match answer {
         Err(words) => words_node(words),
         Ok(answer) => match answer {
             Ok(r) if construct => match frame_marked(&r.bytes, lens.bound, &home, &marks)? {
                 Framed::Model(n) => n,
-                Framed::Empty => words_node(format!(
-                    "{}: the query constructed nothing for {resource}.",
-                    lens.legend
-                )),
+                Framed::Empty => empty()?,
                 // A constructed model is shown whole or not at all: a cut tree is not the model
                 // the lens meant.
                 Framed::Past(n) => words_node(format!(
@@ -2224,21 +2381,31 @@ pub async fn lensed(
             )),
             },
             Ok(r) => {
-                let (mut rows, edges) = if r.repr_type.media_type.as_str() == GRAPH {
-                    graph_rows(&r.bytes, lens.bound)?
-                } else {
-                    (
-                        rows(
-                            &r.bytes,
-                            if structured(&lens.renderer) {
-                                MAX_BOUND
-                            } else {
-                                lens.bound
-                            },
-                        )?,
-                        Rows::default(),
-                    )
-                };
+                if lens.per_row.is_some() {
+                    if let Ok(doc) = serde_json::from_slice::<Json>(&r.bytes) {
+                        let n = doc["unavailable"].as_u64().unwrap_or(0);
+                        let total = doc["results"]["bindings"]
+                            .as_array()
+                            .map_or(0, |a| a.len().min(lens.bound));
+                        if n > 0 {
+                            unavailable_words =
+                                Some(format!("{n} of {total} rows could not be read."));
+                        }
+                    }
+                }
+                let large::Answer {
+                    mut rows,
+                    edges,
+                    choice,
+                } = lens.answer(&r)?;
+                if lens.per_row.is_some() {
+                    current_count = Some(count_words(&rows));
+                }
+                if let Some((selected, words)) = choice {
+                    renderer = selected;
+                    template = read_template(inv, renderer).await?;
+                    explanation = Some(words_node(words));
+                }
                 for row in &rows.rows {
                     for (key, value) in row {
                         if key != &lens.focus
@@ -2264,10 +2431,7 @@ pub async fn lensed(
                     home: &home,
                 };
                 if rows.rows.is_empty() {
-                    words_node(format!(
-                        "{}: the query found nothing for {resource}.",
-                        lens.legend
-                    ))
+                    empty()?
                 } else {
                     expand_marked(&template, &fill, &marks)?
                 }
@@ -2285,6 +2449,14 @@ pub async fn lensed(
             if !construct && refused.is_none() {
                 let said = if denied {
                     NOT_READABLE.to_string()
+                } else if let Some(current) = &current_count {
+                    // An alternative's count would probe hidden rows. Counting just
+                    // the driver could disclose a count for a withheld answer.
+                    if chosen.get(&f.name) == Some(v) {
+                        current.clone()
+                    } else {
+                        "Not counted: this lens reads only the rows shown.".into()
+                    }
                 } else if counted >= MAX_COUNTS {
                     "Not counted: too many facet values to count.".to_string()
                 } else {
@@ -2299,7 +2471,7 @@ pub async fn lensed(
             controls.push(field);
         }
     }
-    if lens.renderer == "board" {
+    if renderer == "board" {
         controls.push(json!({"kind": "field", "properties": {"label": "Column page (1–1000)", "name": "page", "input": "number", "value": chosen.get("page").map(String::as_str).unwrap_or("1")}}));
     }
     controls.push(json!({"kind": "button", "properties": {"label": "Show"}}));
@@ -2347,6 +2519,10 @@ pub async fn lensed(
         }
         None => body,
     };
+    view.children.extend(explanation);
+    if let Some(words) = unavailable_words {
+        view.children.push(words_node(words));
+    }
     view.children.push(body);
     view.children.extend(
         actions::controls(inv, name, &lens, &home, &selection, resource, &candidates).await?,
@@ -2496,22 +2672,16 @@ async fn count(
         Err(Error::Denied(_)) => return NOT_READABLE.into(),
         Err(_) => return UNREAD.into(),
     };
-    // The bound the view reads the same result with.
-    let (bound, rows) = if r.repr_type.media_type.as_str() == GRAPH {
-        (lens.bound, graph_rows(&r.bytes, lens.bound).map(|(r, _)| r))
-    } else {
-        let bound = if structured(&lens.renderer) {
-            MAX_BOUND
-        } else {
-            lens.bound
-        };
-        (bound, rows(&r.bytes, bound))
-    };
-    let Ok(rows) = rows else {
+    // What the view would show of the same result, past a `large` limit too.
+    let Ok(large::Answer { rows, .. }) = lens.answer(&r) else {
         return UNREAD.into();
     };
+    count_words(&rows)
+}
+
+fn count_words(rows: &Rows) -> String {
     match (rows.rows.len(), rows.past) {
-        (_, true) => format!("Selects more than {bound} rows."),
+        (n, true) => format!("Selects more than {n} rows."),
         (0, _) => "Selects no rows.".into(),
         (1, _) => "Selects 1 row.".into(),
         (n, _) => format!("Selects {n} rows."),
@@ -3016,6 +3186,16 @@ pub(crate) fn prepared_endpoint() -> AsyncFnEndpoint {
                     }
                     other => other,
                 })?;
+            // A per-row lens's rows also hold its source's columns. A source that is itself
+            // per-row is refused when the lens is read, so it is never followed here.
+            let mut columns = large::projection(&p);
+            if let (Some(per_row), Some(_)) = (&lens.per_row, &lens.large) {
+                let source = read_lens(inv, &per_row.lens).await?;
+                if source.per_row.is_none() {
+                    columns.extend(large::projection(&read_prepared(inv, &per_row.lens).await?));
+                }
+            }
+            lens.check_large_over(&name, &columns)?;
             let mut rep = data(prepared.bytes, PREPARED);
             // No fresher than its source and its preparation.
             rep.expiry = rep
