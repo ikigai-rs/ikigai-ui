@@ -52,6 +52,21 @@ impl Large {
         }
         Ok(())
     }
+
+    // A per-row lens reads no row past its bound, so a limit over the bound could never be
+    // compared with a real count.
+    pub(super) fn check_per_row(&self, name: &str, bound: usize) -> Result<(), Error> {
+        match self.rows.or(self.nodes) {
+            Some(n) if n > bound => Err(refuse(
+                "large",
+                format!(
+                    "{name}: a per-row lens reads at most its bound of {bound} rows, so its row \
+                     or node limit of {n} can never be passed"
+                ),
+            )),
+            _ => Ok(()),
+        }
+    }
 }
 
 // Input columns, excluding values supplied by expansion (e.g. ?day, ?count,
@@ -83,7 +98,7 @@ fn columns(renderer: &str) -> &'static str {
 
 // Use the query preparer's lexer. Only top-level variables and AS aliases
 // are projected. Inputs to expressions, comments and the WHERE body do not count.
-fn projection(p: &Prepared) -> BTreeSet<String> {
+pub(super) fn projection(p: &Prepared) -> BTreeSet<String> {
     match p.form {
         Form::Construct => return ["node".into(), "label".into()].into(),
         Form::Ask => return ["answer".into()].into(),
@@ -121,15 +136,30 @@ fn projection(p: &Prepared) -> BTreeSet<String> {
 
 impl Lens {
     /// Check the second template at query load, before issuing SPARQL.
-    /// Hosts loading both files directly can call this after [`super::prepare`].
+    /// Hosts loading both files directly can call this after [`super::prepare`]. A per-row
+    /// lens's rows also hold its source lens's columns, which this cannot see, so only its
+    /// `:prepared` resource checks the columns.
     pub fn check_large(&self, name: &str, prepared: &Prepared) -> Result<(), Error> {
+        if self.per_row.is_some() {
+            return match &self.large {
+                Some(large) => large.check(name, &self.renderer),
+                None => Ok(()),
+            };
+        }
+        self.check_large_over(name, &projection(prepared))
+    }
+
+    pub(super) fn check_large_over(
+        &self,
+        name: &str,
+        projected: &BTreeSet<String>,
+    ) -> Result<(), Error> {
         let Some(large) = &self.large else {
             return Ok(());
         };
         large.check(name, &self.renderer)?;
         let required = columns(&large.renderer);
         if !required.is_empty() {
-            let projected = projection(prepared);
             for var in required.split_whitespace() {
                 if !projected.contains(var) {
                     return Err(refuse(
@@ -152,7 +182,10 @@ impl Lens {
     // Read enough for either template and the comparison, plus the usual
     // sentinel. Never use the larger read window as a display bound.
     pub(super) fn answer_bound(&self) -> usize {
-        if structured(&self.renderer)
+        if self.per_row.is_some() {
+            // Each row costs a read of its own graph: never more of them than the bound.
+            self.bound
+        } else if structured(&self.renderer)
             || self.large.as_ref().is_some_and(|l| structured(&l.renderer))
         {
             MAX_BOUND
@@ -188,7 +221,7 @@ impl Lens {
         let doc: Json = serde_json::from_slice(&r.bytes)
             .map_err(|e| refuse("result", format!("not SPARQL results JSON: {e}")))?;
         let window = self.answer_bound();
-        let mut rows = result_rows(&doc, window);
+        let mut rows = result_rows(&doc, window)?;
         let nodes = if self.large.as_ref().is_some_and(|l| l.nodes.is_some()) {
             doc["results"]["bindings"]
                 .as_array()
