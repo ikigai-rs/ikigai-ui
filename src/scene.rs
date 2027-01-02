@@ -220,9 +220,7 @@ fn ids(v: &Json) -> Vec<String> {
     }
 }
 
-/// A SPARQL results document's nodes: each row's `?node` that is an IRI, labeled by its
-/// `?label` (a SELECT lens drawn by the `graph` renderer, [`crate::lens`]). No edges: a result
-/// set names none.
+/// A result row's `?node`, when it is an IRI.
 pub(crate) fn result_node(row: &Json) -> Option<&str> {
     if row["node"]["type"] == "uri" {
         row["node"]["value"].as_str()
@@ -231,6 +229,9 @@ pub(crate) fn result_node(row: &Json) -> Option<&str> {
     }
 }
 
+/// A SPARQL results document's nodes: each row's `?node` that is an IRI, labeled by its
+/// `?label` (a SELECT lens drawn by the `graph` renderer, [`crate::lens`]). No edges: a result
+/// set names none.
 fn result_nodes(doc: &Json) -> Result<Graph, Error> {
     let mut graph = Graph::default();
     for row in doc["results"]["bindings"].as_array().into_iter().flatten() {

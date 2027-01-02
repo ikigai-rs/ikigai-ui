@@ -2515,3 +2515,30 @@ fn a_board_chosen_by_size_keeps_its_own_paging_and_facets() {
     assert_eq!(of(&table, "table").len(), 1);
     assert!(!said(&table).contains("This answer has"));
 }
+
+/// A facet's count is of the answer the view would show: one too large for a drawing is still
+/// counted when the lens shows it as a table.
+#[test]
+fn a_facet_counts_an_answer_too_large_to_draw() {
+    let nodes = (0..600).map(|i| format!("<urn:{i}> ")).collect::<String>();
+    let kernel = adaptive(
+        serde_json::json!({
+            "renderer":"graph", "bound":5, "legend":"Links",
+            "large":{"nodes":50, "renderer":"table"},
+            "facets":[{"name":"kind", "label":"Kind", "variable":"kind", "type":"uri",
+                       "values":["urn:k"]}]
+        }),
+        &format!(
+            "CONSTRUCT {{ ?focus <urn:p> ?to }} WHERE {{ VALUES ?focus {{ <{EXAMPLE_GRAPH}> }} \
+             VALUES ?kind {{ <urn:k> }} VALUES ?to {{ {nodes} }} }}"
+        ),
+    );
+    let n = view(&kernel, "adaptive", EXAMPLE_GRAPH, &Capability::root()).unwrap();
+    assert!(
+        said(&n).contains("This answer has 601 nodes,"),
+        "{}",
+        said(&n)
+    );
+    let said: Vec<_> = counts(&n).into_iter().map(|(_, d)| d.unwrap()).collect();
+    assert_eq!(said, ["Selects more than 5 rows."]);
+}

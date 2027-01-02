@@ -2506,22 +2506,12 @@ async fn count(
         Err(Error::Denied(_)) => return NOT_READABLE.into(),
         Err(_) => return UNREAD.into(),
     };
-    // The bound the view reads the same result with.
-    let (bound, rows) = if r.repr_type.media_type.as_str() == GRAPH {
-        (lens.bound, graph_rows(&r.bytes, lens.bound).map(|(r, _)| r))
-    } else {
-        let bound = if structured(&lens.renderer) {
-            MAX_BOUND
-        } else {
-            lens.bound
-        };
-        (bound, rows(&r.bytes, bound))
-    };
-    let Ok(rows) = rows else {
+    // What the view would show of the same result, past a `large` limit too.
+    let Ok(large::Answer { rows, .. }) = lens.answer(&r) else {
         return UNREAD.into();
     };
     match (rows.rows.len(), rows.past) {
-        (_, true) => format!("Selects more than {bound} rows."),
+        (n, true) => format!("Selects more than {n} rows."),
         (0, _) => "Selects no rows.".into(),
         (1, _) => "Selects 1 row.".into(),
         (n, _) => format!("Selects {n} rows."),
