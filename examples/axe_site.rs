@@ -84,10 +84,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .output(ikigai_ui::model::MEDIA_TYPE),
         ),
     );
+    // A per-row result with one readable graph and one unavailable graph.
+    fn fixture(
+        id: &'static str,
+        media: &'static str,
+        text: &'static str,
+    ) -> ikigai_core::FnEndpoint {
+        use ikigai_core::{Description, FnEndpoint, Invocation, ReprType, Representation, Verb};
+        FnEndpoint::new(id, move |_: &Invocation<'_>| {
+            Ok(Representation::new(ReprType::new(media), text.as_bytes().to_vec()).cacheable())
+        })
+        .with_description(
+            Description::new(id)
+                .title(id)
+                .summary(id)
+                .verb(Verb::Source)
+                .output(media),
+        )
+    }
+    let per_row = ikigai_core::EndpointSpace::new()
+        .bind(ikigai_core::Exact::new("urn:iki:ui:lens:name:axe-sources"), fixture("axe-sources", "application/json", r#"{"renderer":"table","bound":2,"legend":"Sources"}"#))
+        .bind(ikigai_core::Exact::new("urn:iki:ui:lens:name:axe-sources:query"), fixture("axe-sources-query", ikigai_ui::lens::QUERY, r#"SELECT ?focus ?name ?graph WHERE { VALUES (?name ?graph) { ("Available" <urn:axe:graph:good>) ("Unavailable" <urn:axe:graph:missing>) } } ORDER BY ?name"#))
+        .bind(ikigai_core::Exact::new("urn:iki:ui:lens:name:axe-details"), fixture("axe-details", "application/json", r#"{"renderer":"table","bound":2,"legend":"Readings","per-row":{"lens":"axe-sources","graph":"graph","prefix":"urn:axe:graph:"}}"#))
+        .bind(ikigai_core::Exact::new("urn:iki:ui:lens:name:axe-details:query"), fixture("axe-details-query", ikigai_ui::lens::QUERY, "SELECT ?focus ?status WHERE { GRAPH ?g { ?s <urn:status> ?status } }"))
+        .bind(ikigai_core::Exact::new("urn:axe:graph:good"), fixture("axe-good", "text/turtle", "<urn:axe:good> <urn:status> \"Ready\" ."));
     let spaces: Vec<std::sync::Arc<dyn ikigai_core::Space>> = vec![
         std::sync::Arc::new(atoms),
         std::sync::Arc::new(debugger),
         std::sync::Arc::new(preferences),
+        std::sync::Arc::new(per_row),
     ];
     let kernel = common::host_with(None, spaces.clone());
     // The debugger's pages are written from a kernel of their own over the same spaces (ledger
@@ -158,6 +183,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             page.into_bytes(),
         ));
     }
+    let per_row_body = ikigai_ui::testkit::render::source(
+        &kernel,
+        "urn:iki:ui:html:screen:lens:axe-details:resource:urn:axe:resource",
+        &[],
+    )?;
+    assert!(
+        per_row_body.contains("1 of 2 rows could not be read.")
+            && per_row_body.contains("Not available")
+    );
+    let page = format!("{head}<main id=\"main\" tabindex=\"-1\"><h1>Per-row readings</h1>{per_row_body}</main>{tail}");
+    files.push((
+        "/per-row.html".into(),
+        common::HTML.into(),
+        page.into_bytes(),
+    ));
     // Each of the demo host's four ui-configs' entry screens (ledger #5204), so axe checks the
     // arrangements a person may switch to, `simplified` (its step counter, its own element) and
     // `focus` among them. The configs are the demo's own files, their contact form pointed at

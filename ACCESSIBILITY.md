@@ -502,6 +502,26 @@ adds that people read:
 Each name in those sentences is escaped as every echoed name is (`echo`), so a crafted IRI
 cannot insert markup or control characters.
 
+## One graph per row (ledger #5648)
+
+A `per-row` lens keeps the source order even if a later graph answers first.
+The initial page contains the results and the ordinary GET form. Tab reaches
+the lens chooser, Show and the table links. Arrow keys change the lens within
+the radio group. These controls work with script off. A map retains the same
+places in its linked table (`tests/lens_per_row.rs`, `the_table_and_get_form_are_in_the_initial_html`
+and `a_map_retains_every_place_in_its_linked_text_table`).
+
+The table says “(none)” for a missing match. The usual overflow sentence tells
+the viewer when more rows exist. An unselected facet says “Not counted: this
+lens reads only the rows shown.” The selected value uses the current count.
+A denied source gives the existing withheld sentence in place of the result.
+An unavailable row keeps its source cells, says “Not available” in its detail
+cells, and a sentence above the table says how many rows could not be read.
+This is distinct from “(none),” which means a successful read without a match.
+Invalid declarations, literal or comma-bearing graph names, multiple matches
+and conflicting columns give a written refusal. None of these states
+relies on color, timing or a new live announcement.
+
 ## Contributing
 
 Read this file before changing anything listed above, and keep the rules above. A page composed

@@ -71,7 +71,7 @@
       ]
     },
     {
-      "past": "Showing the first 1000 result rows; more rows exist beyond this answer window. Counts and thread endpoints describe this window only. Narrow the query or use facets for the rest."
+      "past": "Showing the first {shown} result rows; more rows exist beyond this answer window. Counts and thread endpoints describe this window only. Narrow the query or use facets for the rest."
     }
   ]
 }
