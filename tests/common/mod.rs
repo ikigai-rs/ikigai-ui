@@ -401,3 +401,42 @@ pub fn debug_site(extra: Vec<Arc<dyn Space>>) -> Result<Kernel> {
     source(&kernel, ikigai_ui::scene::EXAMPLE_GRAPH)?;
     Ok(kernel)
 }
+
+/// Serve a comparison through the demo page shell and all three screen faces.
+pub fn comparison_host(comparison: ikigai_ui::text_diff::Comparison) -> Kernel {
+    use ikigai_ui::model::{Node, Value, MEDIA_TYPE};
+    let screen = FnEndpoint::new("test-comparison", move |_: &Invocation<'_>| {
+        let model = Node {
+            kind: "group".into(),
+            properties: [("label".into(), Value::Text("Comparison".into()))].into(),
+            children: comparison.nodes(),
+            hint: Default::default(),
+            replacement: None,
+        };
+        Ok(Representation::new(
+            ReprType::new(MEDIA_TYPE),
+            serde_json::to_vec(&model).unwrap(),
+        )
+        .cacheable())
+    })
+    .with_description(
+        Description::new("test-comparison")
+            .title("Comparison")
+            .summary("Compare two documents.")
+            .verb(Verb::Source)
+            .output(MEDIA_TYPE),
+    );
+    let fragment = ikigai_core::AsyncFnEndpoint::new(
+        "test-comparison-fragment",
+        |inv: &Invocation<'_>| -> ikigai_core::InvokeFuture<'_> {
+            Box::pin(async move {
+                let iri = Iri::parse("urn:iki:ui:html:screen:comparison").unwrap();
+                inv.issue(Request::new(Verb::Source, iri)).await
+            })
+        },
+    );
+    let space = EndpointSpace::new()
+        .bind(Exact::new("urn:iki:ui:screen:name:comparison"), screen)
+        .bind(Exact::new("urn:demo:fragment:home"), fragment);
+    host_with(None, vec![Arc::new(space)])
+}

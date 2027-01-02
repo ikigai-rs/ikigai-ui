@@ -34,6 +34,7 @@
 
 #![forbid(unsafe_code)]
 
+mod comparison;
 pub mod people;
 
 use std::sync::{Arc, Mutex};
@@ -1144,7 +1145,13 @@ fn page_name(inv: &Invocation<'_>) -> Result<(&'static str, &'static str), Error
     PAGES
         .iter()
         .copied()
-        .chain([PREFERENCES_PAGE, HOME_PAGE, GOTO_PAGE, INVENTORY_PAGE])
+        .chain([
+            PREFERENCES_PAGE,
+            HOME_PAGE,
+            GOTO_PAGE,
+            INVENTORY_PAGE,
+            comparison::PAGE,
+        ])
         .find(|(n, _)| *n == name)
         .ok_or_else(|| Error::NotFound(format!("no demo page `{name}`")))
 }
@@ -1205,6 +1212,7 @@ fn gallery_links(viewer: &str) -> String {
     let debug = own_debug_workspace(viewer);
     format!(
         "<section aria-labelledby=\"explore-demo\">\n<h2 id=\"explore-demo\">Explore the demo</h2>\n<ul>\n\
+         <li><a href=\"/page/text-diff\">Document comparison</a> — Read two versions line by line.</li>\n\
          <li><a href=\"{workspace}\">Workspace</a> — Arrange contact views with tabs and panes you can resize, collapse, maximize or add.</li>\n\
          <li><a href=\"{}\">Lenses</a> — See the same contact data as a graph, table, list, dashboard or validation report.</li>\n\
          <li><a href=\"/workspace/{debug}\">Kernel debugger</a> — See what this host's kernel binds, what it caches and what you may do, and how a name resolves, in six linked panes.</li>\n\
@@ -1349,6 +1357,7 @@ fn fragment_parts(name: &str) -> (&'static str, &'static str, Option<&'static st
             "urn:iki:ui:html:screen:elements",
             None,
         ),
+        "text-diff" => ("<h1>Document comparison</h1>", "urn:iki:ui:html:screen:text-diff", None),
         "contact" => ("<h1>Contact</h1>", "urn:iki:ui:html:screen:contact", None),
         "home" => ("<h1>Home</h1>", "urn:iki:ui:html:screen:home", None),
         "preferences" => (
@@ -1571,6 +1580,7 @@ fn site_space(header: bool, switching: bool, people: Option<people::People>) -> 
         String::new()
     };
     EndpointSpace::new()
+        .bind(Exact::new(comparison::SCREEN), comparison::endpoint())
         .bind(
             Exact::new(format!("{BASE}header")),
             FnEndpoint::new("uidemo-header", move |inv: &Invocation<'_>| {

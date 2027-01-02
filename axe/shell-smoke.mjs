@@ -1451,6 +1451,44 @@ for (const mode of [
   });
 }
 
+await check("axe passes the expanded document comparison", async (page) => {
+  await page.goto(site.base + "/text-diff.html");
+  await page.locator("main summary").click();
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    if (result.violations.length) return `${colorScheme}: ${result.violations.map((v) => v.id).join(", ")}`;
+  }
+});
+
+// The comparison's native disclosure works with no page script, and long lines reflow.
+{
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 800 } });
+  const page = await context.newPage();
+  try {
+    await page.goto(site.base + "/text-diff.html");
+    const summary = page.locator("main summary");
+    if ((await summary.innerText()).trim() !== "10 unchanged lines") throw new Error("wrong folded count");
+    for (let i = 0; i < 100 && !(await summary.evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press("Tab");
+    if (!(await summary.evaluate((e) => e === document.activeElement))) throw new Error("summary is not keyboard reachable");
+    await page.keyboard.press("Enter");
+    if (!(await page.locator("main details").evaluate((e) => e.open))) throw new Error("Enter did not open the disclosure");
+    if ((await page.locator("main details th[scope=row]").count()) !== 10) throw new Error("folded lines missing");
+    const captions = await page.locator("main table caption").allTextContents();
+    if (captions.length !== 3 || new Set(captions).size !== 3 || await page.locator("table table").count()) throw new Error("expected separate, distinctly captioned tables");
+    const line = page.locator("main details pre").first();
+    if (!(await line.textContent()).startsWith("  \t") || await line.evaluate(e => getComputedStyle(e).whiteSpace !== "pre-wrap")) throw new Error("indentation lost");
+    if (await page.locator("main pre").last().textContent() !== "\t<approved>") throw new Error("markup or tab changed");
+    if (await page.locator("main pre").evaluateAll(lines => lines.some(e => e.scrollWidth > e.clientWidth))) throw new Error("a line scrolls sideways");
+    if (await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)) throw new Error("page scrolls sideways at 320px");
+    console.log("ok   text diff: keyboard without script, folded lines and 320px reflow");
+  } catch (e) {
+    failures += 1;
+    console.log(`FAIL text diff: ${e.message}`);
+  }
+  await context.close();
+}
+
 await browser.close();
 await site.close();
 console.log(`${failures} failure(s)`);

@@ -52,6 +52,11 @@ p { margin: 0 0 0.75rem; max-width: 70ch; }
 a { text-underline-offset: 0.15em; }
 code, pre, kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
 pre { overflow-x: auto; padding: 0.75rem; background: var(--surface); border-radius: var(--radius); }
+/* Document lines preserve spaces while wrapping without a separate scrolling region. */
+pre.ui-preformatted { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 0; }
+@media (max-width: 32rem) {
+  main table:has(.ui-preformatted) :is(th, td) { padding-inline: 0.125rem; }
+}
 
 /* --- groups: a group inside a group is a card ------------------------------------------- */
 

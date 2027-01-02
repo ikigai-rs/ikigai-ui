@@ -502,6 +502,43 @@ adds that people read:
 Each name in those sentences is escaped as every echoed name is (`echo`), so a crafted IRI
 cannot insert markup or control characters.
 
+## Document comparison (ledger #5656)
+
+The demo gallery links to **Document comparison** at `/page/text-diff`. The result comes
+first. It counts additions and removals or says the documents are the same. It identifies
+empty documents, missing final newlines and a change between LF and CRLF. When only the
+final newline differs, the message names the side that lacks it and there are no tables.
+
+Each table caption gives the line range in each document. The row header says Same, Added
+or Removed. Before line and After line count from one. None means the line is absent on
+that side. An empty line reads “Blank line.” Runs of 6 to 100 unchanged lines appear in a
+disclosure labeled with their count. Its table sits between the surrounding tables.
+In HTML, Tab reaches the summary and Enter or Space toggles it without script.
+
+One screen shows up to 500 data rows, including rows inside disclosures. Added and
+removed lines take priority. Longer unchanged runs and those that do not fit are
+replaced by their count and the line range in each document. If changes exceed the
+row limit or the 512 KiB available for JSON-escaped line text, a warning immediately
+after the result says how much is shown. Hosts must withhold approval when
+`Comparison::all_changes_shown()` is false. Hosts need not split the comparison
+across screens.
+
+The HTML `preformatted` text hint preserves indentation. The base stylesheet wraps long
+lines. GPUI presents tables as lists and uses its own disclosure. Emacs keeps tables and
+expands the disclosure. Both ignore the hint and keep the text, including tabs. Plain
+text consumers can read all `Comparison::rows`, even when a disclosure is closed.
+Carriage returns, other controls except tabs, invisible format characters including
+bidirectional overrides, and line and paragraph separators appear as `\u{…}`. Markup
+is text. Refusals give the actual size and limit. Both reads require the viewer's access.
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Text, labels, projection, folding and limits | Pass | `cargo test --test text_diff` checks the model, HTML, GPUI and Emacs projections and refusal sentences. |
+| Keyboard without script | Pass | `axe/shell-smoke.mjs` tabs to the summary in Chromium, presses Enter and finds ten rows. |
+| Reflow | Pass | The same check at 320 CSS pixels tests the open disclosure and long lines. |
+| Automated accessibility | Pass | `axe/check.mjs` scans light, dark and more contrast. `axe/shell-smoke.mjs` scans the expanded comparison in light and dark. |
+| Human keyboard and screen reader | Blocked | No human keyboard or screen reader pass has been run on this screen. |
+
 ## A lens's sentence for an empty answer (ledger #5657)
 
 With no rows or constructed nodes, a lens can explain the result in its own words, such

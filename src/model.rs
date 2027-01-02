@@ -294,6 +294,11 @@ pub fn is_radio(node: &Node) -> bool {
     node.kind == "choice" && node.hint.get(RADIO) == Some(&Hint::Plain(Value::Text("radio".into())))
 }
 
+/// Presentation hints for text nodes.
+pub const TEXT_HINTS: &str = "urn:iki:ui:hint:text:";
+/// Preserve indentation and wrap long lines in HTML. Other faces keep ordinary text.
+pub const PREFORMATTED: &str = "urn:iki:ui:hint:text:preformatted";
+
 /// Presentation hints for ordinary groups. Faces which do not claim them keep
 /// the usual stacked group, preserving its children and reading order.
 pub const GROUP_HINTS: &str = "urn:iki:ui:hint:group:";

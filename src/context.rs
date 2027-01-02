@@ -286,7 +286,7 @@ pub async fn in_force(inv: &Invocation<'_>) -> Result<Option<Context>, Error> {
     }
 }
 
-/// The columns [`diff`] adds to a lens result's own, which its query may not project.
+/// The columns [`diff()`] adds to a lens result's own, which its query may not project.
 pub const DIFF_COLUMNS: [&str; 7] = [
     "key",
     "change",

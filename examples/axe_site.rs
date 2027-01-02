@@ -4,6 +4,8 @@
 
 #[path = "../tests/common/mod.rs"]
 mod common;
+#[path = "../demo/src/comparison.rs"]
+mod comparison;
 
 use std::path::PathBuf;
 
@@ -109,6 +111,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .bind(ikigai_core::Exact::new("urn:iki:ui:lens:name:axe-details:query"), fixture("axe-details-query", ikigai_ui::lens::QUERY, "SELECT ?focus ?status WHERE { GRAPH ?g { ?s <urn:status> ?status } }"))
         .bind(ikigai_core::Exact::new("urn:axe:graph:good"), fixture("axe-good", "text/turtle", "<urn:axe:good> <urn:status> \"Ready\" ."));
     let spaces: Vec<std::sync::Arc<dyn ikigai_core::Space>> = vec![
+        std::sync::Arc::new(ikigai_core::EndpointSpace::new().bind(
+            ikigai_core::Exact::new(comparison::SCREEN),
+            comparison::endpoint(),
+        )),
         std::sync::Arc::new(atoms),
         std::sync::Arc::new(debugger),
         std::sync::Arc::new(preferences),
@@ -168,12 +174,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("gallery", "Gallery"),
         ("elements", "Elements"),
         ("preferences", "Preferences"),
+        comparison::PAGE,
     ] {
         let body = ikigai_ui::testkit::render::source(
             &kernel,
             &format!("urn:iki:ui:html:screen:{screen}"),
             &[],
         )?;
+        let styled = head.replace(
+            "</head>",
+            "<link rel=\"stylesheet\" href=\"/ui/base.css\"></head>",
+        );
+        let head = if screen == comparison::PAGE.0 {
+            &styled
+        } else {
+            head
+        };
         let page = format!(
             "{head}<main id=\"main\" tabindex=\"-1\">\n<h1>{title}</h1>\n{body}\n</main>{tail}"
         );
