@@ -74,6 +74,8 @@ ikigai-sexpr = { version = "0.6.0", default-features = false }
 # configuration with a TOML reader (ledger #5204). 0.8.23 is the version ikigai-a11y 0.8.0
 # already brings into the graph, so this adds no crate; wasm-clean.
 toml = "0.8.23"
+# Join a bounded set of graph reads without a runtime or worker threads.
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 # The test kit's `render`, which drives a kernel from a synchronous test.
 futures-executor = { version = "0.3", optional = true }
 
