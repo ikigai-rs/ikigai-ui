@@ -14,7 +14,7 @@ fn pages() -> Vec<(String, String)> {
     let mut pages: Vec<(String, String)> = ikigai_ui_demo::PAGES
         .iter()
         .map(|(n, _)| *n)
-        .chain([ikigai_ui_demo::PREFERENCES_PAGE.0])
+        .chain([ikigai_ui_demo::PREFERENCES_PAGE.0, "text-diff"])
         .map(|n| (n.to_string(), format!("{}page:{n}", ikigai_ui_demo::BASE)))
         .collect();
     pages.push((
