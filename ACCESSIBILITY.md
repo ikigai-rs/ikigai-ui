@@ -511,9 +511,17 @@ final newline differs, the message names the side that lacks it and there are no
 
 Each table caption gives the line range in each document. The row header says Same, Added
 or Removed. Before line and After line count from one. None means the line is absent on
-that side. An empty line reads “Blank line.” Six or more consecutive unchanged lines go
-in a disclosure labeled with their count. Its tables sit between the surrounding tables.
+that side. An empty line reads “Blank line.” Runs of 6 to 100 unchanged lines appear in a
+disclosure labeled with their count. Its table sits between the surrounding tables.
 In HTML, Tab reaches the summary and Enter or Space toggles it without script.
+
+One screen shows up to 500 data rows, including rows inside disclosures. Added and
+removed lines take priority. Longer unchanged runs and those that do not fit are
+replaced by their count and the line range in each document. If changes exceed the
+row limit or the 512 KiB available for JSON-escaped line text, a warning immediately
+after the result says how much is shown. Hosts must withhold approval when
+`Comparison::all_changes_shown()` is false. Hosts need not split the comparison
+across screens.
 
 The HTML `preformatted` text hint preserves indentation. The base stylesheet wraps long
 lines. GPUI presents tables as lists and uses its own disclosure. Emacs keeps tables and

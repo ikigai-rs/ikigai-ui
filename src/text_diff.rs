@@ -3,7 +3,7 @@
 //! A host may use [`compare_sources`] to read both under the viewer's capability. When using
 //! [`compare`] directly, the host must obtain both documents under that capability. This module
 //! stores no documents and grants no access. It returns text rows usable by any face,
-//! and model nodes for a screen, with disclosures for long unchanged runs.
+//! and model nodes for a screen, with disclosures or counts for unchanged runs.
 
 use crate::model::{self, Hint, Node, Value};
 use std::fmt;
@@ -15,6 +15,8 @@ pub const MAX_LINES: usize = 2_000;
 /// Maximum LCS cells, excluding the extra boundary row and column.
 pub const MAX_WORK: usize = MAX_LINES * MAX_LINES;
 const FOLD_AT: usize = 6;
+const MAX_DISCLOSURE: usize = 100;
+const MAX_ROWS: usize = 500;
 
 /// The relationship of a line to the two documents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,64 +181,144 @@ fn text(s: &str) -> Node {
     node("text", &[("content", s)], vec![])
 }
 
-fn range(name: &str, mut numbers: impl DoubleEndedIterator<Item = usize>) -> String {
-    match (numbers.next(), numbers.next_back()) {
-        (Some(first), Some(last)) => format!("{name} lines {first} to {last}"),
-        (Some(first), None) => format!("{name} line {first}"),
-        _ => format!("No {name} lines"),
+// At most 4,000 comparison rows.
+fn count(n: usize) -> String {
+    if n < 1000 {
+        n.to_string()
+    } else {
+        format!("{},{:03}", n / 1000, n % 1000)
     }
 }
 
-fn tables(rows: &[Row]) -> impl Iterator<Item = Node> + '_ {
-    // The HTML descriptor accepts 1,000 rows including the column headers.
-    rows.chunks(999).map(|chunk| {
-        let caption = format!(
-            "{}, {}",
-            range("Before", chunk.iter().filter_map(|r| r.before)),
-            range("After", chunk.iter().filter_map(|r| r.after))
-        );
-        let mut children = vec![node(
-            "group",
-            &[("label", "Headers"), ("header", "column")],
-            vec![
-                text("Change"),
-                text("Before line"),
-                text("After line"),
-                text("Text"),
-            ],
-        )];
-        for row in chunk {
-            let word = match row.change {
-                Change::Same => "Same",
-                Change::Removed => "Removed",
-                Change::Added => "Added",
-            };
-            let number =
-                |n: Option<usize>| n.map_or_else(|| text("None"), |n| text(&n.to_string()));
-            // Text nodes require nonempty content. Keep the original blank in Row.
-            let mut line = text(if row.text.is_empty() {
-                "Blank line"
-            } else {
-                &row.text
-            });
-            line.hint.insert(
-                model::PREFORMATTED.into(),
-                Hint::Plain(Value::Text("preformatted".into())),
-            );
-            children.push(node(
-                "group",
-                &[("label", word), ("header", "row")],
-                vec![text(word), number(row.before), number(row.after), line],
-            ));
+fn ranges(rows: &[Row]) -> String {
+    fn range(name: &str, mut numbers: impl DoubleEndedIterator<Item = usize>) -> String {
+        match (numbers.next(), numbers.next_back()) {
+            (Some(first), Some(last)) => {
+                format!("{name} lines {} to {}", count(first), count(last))
+            }
+            (Some(first), None) => format!("{name} line {}", count(first)),
+            _ => format!("No {name} lines"),
         }
-        node("table", &[("caption", &caption)], children)
-    })
+    }
+    format!(
+        "{}, {}",
+        range("Before", rows.iter().filter_map(|r| r.before)),
+        range("After", rows.iter().filter_map(|r| r.after))
+    )
+}
+
+fn table(chunk: &[Row]) -> Node {
+    let caption = ranges(chunk);
+    let mut children = vec![node(
+        "group",
+        &[("label", "Headers"), ("header", "column")],
+        vec![
+            text("Change"),
+            text("Before line"),
+            text("After line"),
+            text("Text"),
+        ],
+    )];
+    for row in chunk {
+        let word = match row.change {
+            Change::Same => "Same",
+            Change::Removed => "Removed",
+            Change::Added => "Added",
+        };
+        let number = |n: Option<usize>| n.map_or_else(|| text("None"), |n| text(&n.to_string()));
+        // Text nodes require nonempty content. Keep the original blank in Row.
+        let mut line = text(if row.text.is_empty() {
+            "Blank line"
+        } else {
+            &row.text
+        });
+        line.hint.insert(
+            model::PREFORMATTED.into(),
+            Hint::Plain(Value::Text("preformatted".into())),
+        );
+        children.push(node(
+            "group",
+            &[("label", word), ("header", "row")],
+            vec![text(word), number(row.before), number(row.after), line],
+        ));
+    }
+    node("table", &[("caption", &caption)], children)
+}
+
+// Tabs, backslashes and quotes need one extra byte each in JSON. Other controls
+// have already been made visible by document_line.
+fn line_bytes(row: &Row) -> usize {
+    row.text.len() + row.text.matches(['\t', '\\', '"']).count()
+}
+
+// Reserve changed rows before spending space on context. Leave half the model
+// budget for row and table structure, omission messages and the enclosing screen.
+struct Page<'a> {
+    rows: &'a [Row],
+    changes: usize,
+    context_rows: usize,
+    context_bytes: usize,
+}
+
+impl Page<'_> {
+    // None keeps a short run inline in the surrounding table.
+    fn context(&mut self, run: &[Row]) -> Option<Node> {
+        let size = run.iter().map(line_bytes).sum::<usize>();
+        if run.len() > MAX_DISCLOSURE || run.len() > self.context_rows || size > self.context_bytes
+        {
+            let message = if run.len() == 1 {
+                "1 unchanged line is not shown".to_string()
+            } else {
+                format!("{} unchanged lines are not shown", count(run.len()))
+            };
+            return Some(text(&format!("{message}. {}.", ranges(run))));
+        }
+        self.context_rows -= run.len();
+        self.context_bytes -= size;
+        (run.len() >= FOLD_AT).then(|| disclosure(run))
+    }
 }
 
 impl Comparison {
-    /// Append these nodes to a screen's children. The result precedes the tables.
-    /// A host serving large comparisons can distribute the nodes over screens to stay
-    /// within the model reader's separate [byte bound](model::MAX_BYTES).
+    fn page(&self) -> Page<'_> {
+        let mut changes = 0;
+        let mut bytes = model::MAX_BYTES / 2;
+        for (index, row) in self.rows.iter().enumerate() {
+            if row.change != Change::Same {
+                let size = line_bytes(row);
+                if changes == MAX_ROWS || size > bytes {
+                    return Page {
+                        rows: &self.rows[..index],
+                        changes,
+                        context_rows: 0,
+                        context_bytes: 0,
+                    };
+                }
+                changes += 1;
+                bytes -= size;
+            }
+        }
+        Page {
+            rows: &self.rows,
+            changes,
+            context_rows: MAX_ROWS - changes,
+            context_bytes: bytes,
+        }
+    }
+
+    /// Whether [`Self::nodes`] shows every added and removed line. A page asking
+    /// someone to approve the change must withhold approval when this is false.
+    /// Counted or collapsed unchanged runs do not affect this answer.
+    pub fn all_changes_shown(&self) -> bool {
+        self.page().rows.len() == self.rows.len()
+    }
+
+    /// Append these children to one screen. The result and any partial-change
+    /// warning precede the tables. At most 500 data rows are drawn, including
+    /// disclosures for 6–100 unchanged lines. Longer runs and context that
+    /// does not fit are counted with both line ranges. Changed lines take
+    /// priority, in order, within 512 KiB of JSON-escaped line text.
+    /// [`Self::rows`] always retains the full comparison.
     pub fn nodes(&self) -> Vec<Node> {
         let added = self
             .rows
@@ -262,6 +344,30 @@ impl Comparison {
             let noun = if added == 1 { "line" } else { "lines" };
             out.push(text(&format!("{added} {noun} added, {removed} removed.")));
         }
+        let mut page = self.page();
+        let rows = page.rows;
+        let shown = page.changes;
+        let changes = added + removed;
+        if shown < changes {
+            if shown == 0 {
+                out.push(text("The first changed line is too large to display. No lines of this comparison are shown."));
+            } else {
+                let total = count(changes);
+                let kind = if changes == self.rows.len() {
+                    "lines"
+                } else {
+                    "changed lines"
+                };
+                let warning = if shown == 1 {
+                    format!("Only the first of {total} {kind} of this comparison is shown.")
+                } else {
+                    format!(
+                        "Only the first {shown} of {total} {kind} of this comparison are shown."
+                    )
+                };
+                out.push(text(&warning));
+            }
+        }
         if self.rows.is_empty() {
             out.push(text("Both documents are empty."));
         } else if added == self.rows.len() {
@@ -281,28 +387,45 @@ impl Comparison {
 
         let mut start = 0;
         let mut offset = 0;
-        for run in self.rows.chunk_by(|a, b| a.change == b.change) {
-            if run[0].change == Change::Same && run.len() >= FOLD_AT {
-                out.extend(tables(&self.rows[start..offset]));
-                let summary = format!("{} unchanged lines", run.len());
-                let mut disclosure = node(
-                    crate::html::DISCLOSURE,
-                    &[
-                        ("summary", &summary),
-                        ("fallback", &summary),
-                        ("body", "These lines are the same in both documents."),
-                    ],
-                    tables(run).collect(),
-                );
-                disclosure
-                    .properties
-                    .insert("level".into(), Value::Number(2));
-                out.push(disclosure);
-                start = offset + run.len();
+        for run in rows.chunk_by(|a, b| a.change == b.change) {
+            if run[0].change == Change::Same {
+                if let Some(context) = page.context(run) {
+                    if start < offset {
+                        out.push(table(&rows[start..offset]));
+                    }
+                    out.push(context);
+                    start = offset + run.len();
+                }
             }
             offset += run.len();
         }
-        out.extend(tables(&self.rows[start..]));
+        if start < rows.len() {
+            out.push(table(&rows[start..]));
+        }
+        let tail = &self.rows[rows.len()..];
+        if tail.iter().any(|r| r.change == Change::Same) {
+            out.push(text(&format!(
+                "The rest of the comparison is not shown. {}.",
+                ranges(tail)
+            )));
+        }
         out
     }
+}
+
+fn disclosure(run: &[Row]) -> Node {
+    let summary = format!("{} unchanged lines", run.len());
+    let mut disclosure = node(
+        crate::html::DISCLOSURE,
+        &[
+            ("summary", &summary),
+            ("fallback", &summary),
+            ("body", "These lines are the same in both documents."),
+        ],
+        vec![table(run)],
+    );
+    disclosure
+        .properties
+        .insert("level".into(), Value::Number(2));
+    disclosure
 }

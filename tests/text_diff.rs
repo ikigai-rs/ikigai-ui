@@ -92,7 +92,7 @@ fn demo_screen_renders_through_the_targets() {
 
 #[test]
 fn folds_six_or_more_lines_between_sibling_tables() {
-    for count in [5, 6, 10] {
+    for count in [5, 6, 7, 10, 99, 100] {
         let same = "line\n".repeat(count);
         let result = nodes(&format!("old\n{same}last\n"), &format!("new\n{same}end\n"));
         if count == 5 {
@@ -185,15 +185,121 @@ fn bounds_name_both_actual_and_allowed_sizes() {
 }
 
 #[test]
-fn large_tables_fit_the_html_descriptor() {
-    let result = nodes(&"x\n".repeat(MAX_LINES), "");
-    let tables = &result[2..];
-    assert!(tables
-        .iter()
-        .all(|t| t.kind == "table" && t.children.len() <= 1000));
+fn counts_long_runs_with_both_document_ranges() {
+    let same = "line\n".repeat(1990);
+    let result = nodes(&format!("old\n{same}"), &format!("new\n{same}"));
+    assert_eq!(result.len(), 3);
     assert_eq!(
-        tables.iter().map(|t| t.children.len() - 1).sum::<usize>(),
-        MAX_LINES
+        property(&result[2], "content"),
+        "1,990 unchanged lines are not shown. Before lines 2 to 1,991, After lines 2 to 1,991."
+    );
+    let same = "line\n".repeat(101);
+    let result = nodes(&same, &format!("new\n{same}"));
+    assert_eq!(
+        property(&result[2], "content"),
+        "101 unchanged lines are not shown. Before lines 1 to 101, After lines 2 to 102."
+    );
+}
+
+#[test]
+fn change_limit_warns_before_the_table_and_retains_every_row() {
+    for n in [499, 500, 501] {
+        let diff = compare(&"x\n".repeat(n), "").unwrap();
+        assert_eq!(diff.all_changes_shown(), n <= 500);
+        let result = diff.nodes();
+        assert_eq!(diff.rows.len(), n);
+        assert_eq!(
+            property(&result[0], "content"),
+            format!("0 lines added, {n} removed.")
+        );
+        if n > 500 {
+            assert_eq!(
+                property(&result[1], "content"),
+                "Only the first 500 of 501 lines of this comparison are shown."
+            );
+        }
+        let table = result.last().unwrap();
+        assert_eq!(table.kind, "table");
+        assert_eq!(table.children.len(), 1 + n.min(500));
+        assert_eq!(
+            property(&table.children.last().unwrap().children[1], "content"),
+            n.min(500).to_string()
+        );
+    }
+}
+
+#[test]
+fn disclosures_share_the_budget_and_later_changes_take_priority() {
+    let same = "same\n".repeat(100);
+    for n in [400, 401, 500, 501] {
+        let diff = compare(&format!("{same}{}", "removed\n".repeat(n)), &same).unwrap();
+        assert_eq!(diff.all_changes_shown(), n <= 500);
+        let result = diff.nodes();
+        let context = &result[result.len() - 2];
+        if n == 400 {
+            assert_eq!(context.kind, ikigai_ui::html::DISCLOSURE);
+            assert_eq!(context.children[0].children.len(), 101);
+        } else {
+            assert_eq!(
+                property(context, "content"),
+                "100 unchanged lines are not shown. Before lines 1 to 100, After lines 1 to 100."
+            );
+        }
+        let table = result.last().unwrap();
+        assert_eq!(table.children.len(), n.min(500) + 1);
+        assert!(table.children[1..]
+            .iter()
+            .all(|r| property(r, "label") == "Removed"));
+    }
+}
+
+#[test]
+fn single_unchanged_lines_yield_to_changes_too() {
+    let before = "removed\nsame\n".repeat(501);
+    let after = "same\n".repeat(501);
+    let diff = compare(&before, &after).unwrap();
+    assert!(!diff.all_changes_shown());
+    let result = diff.nodes();
+    assert_eq!(
+        property(&result[1], "content"),
+        "Only the first 500 of 501 changed lines of this comparison are shown."
+    );
+    assert_eq!(
+        property(&result[3], "content"),
+        "1 unchanged line is not shown. Before line 2, After line 1."
+    );
+    assert_eq!(result.iter().filter(|n| n.kind == "table").count(), 500);
+    assert!(serde_json::to_vec(&result).unwrap().len() < model::MAX_BYTES / 2);
+}
+
+#[test]
+fn escaped_text_can_exceed_the_screen_even_in_one_row() {
+    let diff = compare(&"\0".repeat(MAX_BYTES), "").unwrap();
+    assert!(!diff.all_changes_shown());
+    assert_eq!(diff.rows.len(), 1);
+    let kernel = common::comparison_host(diff);
+    let page = common::text(&kernel, "urn:demo:page:home", &[]);
+    assert!(page.contains("The first changed line is too large to display."));
+    assert!(!page.contains("<table "));
+}
+
+#[test]
+fn escaped_text_budget_reserves_changes_before_context() {
+    let large = "\0".repeat(90_000);
+    let diff = compare(&format!("{large}\nold\n"), &format!("{large}\nnew\n")).unwrap();
+    assert!(diff.all_changes_shown());
+    let result = diff.nodes();
+    assert_eq!(
+        property(&result[1], "content"),
+        "1 unchanged line is not shown. Before line 1, After line 1."
+    );
+    assert_eq!(result[2].children.len(), 3);
+
+    let partial = compare("old\n", &format!("{large}\n")).unwrap();
+    assert!(!partial.all_changes_shown());
+    assert_eq!(
+        property(&partial.nodes()[1], "content"),
+        "Only the first of 2 lines of this comparison is shown."
     );
 }
 
@@ -325,4 +431,58 @@ fn source_reader_refuses_non_source_and_invalid_utf8() {
         .unwrap_err()
         .to_string()
         .contains("Source"));
+}
+
+#[test]
+fn large_comparisons_render_on_every_face() {
+    for (lines, every, drawn) in [
+        (300, 50, 306),
+        (1000, 100, 416), // Four disclosures of 99 lines fit beside 20 changes.
+        (2000, 200, 20),
+        (1000, 1, 500),
+        (2000, 1, 500),
+    ] {
+        let document = |side: &str| {
+            (1..=lines)
+                .map(|i| {
+                    let prefix = if i % every == 0 { side } else { "same" };
+                    format!("{prefix} {i}\n")
+                })
+                .collect::<String>()
+        };
+        let diff = compare(&document("before"), &document("after")).unwrap();
+        assert_eq!(diff.all_changes_shown(), every != 1);
+        let kernel = common::comparison_host(diff);
+        for iri in [
+            "urn:demo:page:home",
+            "urn:iki:ui:face:target:gpui:screen:comparison",
+            "urn:iki:ui:face:target:emacs:screen:comparison",
+        ] {
+            let rep = common::source(&kernel, iri)
+                .unwrap_or_else(|e| panic!("{lines} every {every} on {iri}: {e}"));
+            let output = String::from_utf8(rep.bytes).unwrap();
+            if iri == "urn:demo:page:home" {
+                assert_eq!(output.matches("<th scope=\"row\"").count(), drawn);
+            }
+            if every >= 100 {
+                assert!(output.contains(&format!("{} unchanged lines are not shown.", every - 1)));
+            }
+            assert!(output.contains(&format!("before {every}")));
+            if every == 1 {
+                assert!(output.contains("Only the first 500 of"));
+                assert!(output.contains("before 500"));
+                assert!(!output.contains("before 501"));
+            } else {
+                assert!(output.contains(&format!("after {lines}")));
+            }
+            assert!(
+                output.contains(&format!(
+                    "{} lines added, {} removed.",
+                    lines / every,
+                    lines / every
+                )),
+                "{lines} every {every} on {iri}"
+            );
+        }
+    }
 }
