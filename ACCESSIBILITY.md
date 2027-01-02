@@ -55,16 +55,23 @@ is the host's to keep accessible.
   note, and the shell blocks its activation (a click, Enter, Space, a form submit it would make,
   any request htmx would send for it). Markup in a refusal is text. Quiet elements never announce.
 - **A form's 412, kept** (ledger #5655, `conflict::kept`, shell rule 2b). A ui form answered
-  412 with the form of its own id is swapped for it, not said as a refusal. The person's values
-  stay in the fields. Each field whose stored value differs says so as text in its own
+  412 with the form of its own id is swapped for it, not said as a refusal; nothing else in the
+  answer is taken. The person's values stay in the fields (fields of one name in the order sent, a
+  checkbox by its value). Each field whose stored value differs says so as text in its own
   description (`aria-describedby`), "Stored now: {value}." ("empty", "checked" or "not checked"
-  in words; a choice by its option's label). A password is never sent back: its description is
-  "Enter this again: a password is never sent back to the page." The form's description, said
-  once, politely, in `#status`, is "This was changed by someone else after you opened it. Your
-  values are kept. What is stored now is shown under each field that differs. Use mine saves
-  your values over it; Start again shows what is stored now." Focus goes to the form's first
-  field. "Use mine" is the form's native submit button; "Start again" is a plain link to the
-  page, so both work by keyboard and with no script (the host then answers the whole page).
+  in words; a choice by its option's label, or "{value}, no longer offered"; control characters
+  and direction overrides as `\u{…}`; a long value cut at 200 characters, then "… ({n} more
+  characters not shown)"). A choice whose sent value is gone says "Your choice, {value}, is no
+  longer offered." A password or write-only field is never sent back: its description is "Enter
+  this again: it is never sent back to the page." A file field's is "Choose the file again: a
+  chosen file is never sent back to the page." The form's description, on screen and said once,
+  politely, in `#status` (visually hidden there, so it is on screen once), is "This changed after
+  you opened the page. Your changes are not saved. They are still in this form, and each field
+  that differs shows what is stored now." A host may replace the first sentence with its own; it
+  never says who changed it. Focus goes to the form's first field. "Use my version" is the form's
+  native submit button (carrying the pressed button's name and value); "Start again" is a plain
+  link to the page, so both work by keyboard and with no script (the host then answers the whole
+  page).
 - **Reconnecting** (ledger #3810). While a GET is retried through a `502`, `503`, `504` or no
   answer, `#status` says "Reconnecting…" once, politely (no `role="alert"`), not once per
   attempt, and focus does not move. On success it is cleared; after the limit it is replaced by

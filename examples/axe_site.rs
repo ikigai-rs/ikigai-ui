@@ -85,7 +85,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
     );
     // A form kept after a 412 (ledger #5655): the person's values, what is stored now under
-    // each field that differs, "Use mine" and "Start again".
+    // each field that differs, "Use my version" and "Start again". Three checkboxes share a
+    // name, a PIN is never sent back, and "Use my version" is the button that was pressed.
     let settings: ikigai_ui::model::Node = serde_json::from_value(serde_json::json!({
         "kind": "form",
         "properties": {"label": "Settings", "action": "/settings", "method": "post",
@@ -96,9 +97,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
              "children": [
                 {"kind": "option", "properties": {"label": "Small", "value": "s"}},
                 {"kind": "option", "properties": {"label": "Large", "value": "l"}}]},
-            {"kind": "field", "properties": {"label": "Version", "name": "if-match",
-                                             "input": "hidden", "value": "\"v1\""}},
-            {"kind": "button", "properties": {"label": "Save"}}
+            {"kind": "field", "properties": {"label": "Red", "name": "tag",
+                                             "input": "checkbox", "value": "red"}},
+            {"kind": "field", "properties": {"label": "Green", "name": "tag",
+                                             "input": "checkbox", "value": "green"}},
+            {"kind": "field", "properties": {"label": "Blue", "name": "tag",
+                                             "input": "checkbox", "value": "blue"}},
+            {"kind": "field", "properties": {"label": "PIN", "name": "pin",
+                                             "input": "password"}},
+            {"kind": "field", "properties": {"label": "Version", "name": "version",
+                                             "input": "hidden", "value": "v1"}},
+            {"kind": "button", "properties": {"label": "Publish", "name": "op",
+                                              "value": "publish"}},
+            {"kind": "button", "properties": {"label": "Draft", "name": "op", "value": "draft"}}
         ]
     }))?;
     let pair = |n: &str, v: &str| (n.to_string(), v.to_string());
@@ -107,14 +118,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &[
             pair("name", "Mine"),
             pair("size", "l"),
-            pair("if-match", "\"v1\""),
+            pair("tag", "green"),
+            pair("pin", "1234"),
+            pair("version", "v1"),
+            pair("op", "draft"),
         ],
         &[
             pair("name", "Theirs"),
             pair("size", "s"),
-            pair("if-match", "\"v2\""),
+            pair("tag", "red"),
+            pair("tag", "green"),
+            pair("pin", "9999"),
+            pair("version", "v2"),
         ],
+        ikigai_ui::conflict::Version::Field("version"),
         "/kept.html",
+        None,
     )?)?;
     let kept = ikigai_core::EndpointSpace::new().bind(
         ikigai_core::Exact::new("urn:iki:ui:screen:name:kept"),
