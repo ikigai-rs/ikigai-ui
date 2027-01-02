@@ -520,3 +520,17 @@ technology, if you are comfortable sharing them. You never need to disclose a di
 repository has no private reporting channel yet; for anything security-sensitive, open an issue
 that says only that you have something to report privately, with no details.
 **We acknowledge a report within 7 days**, and promise nothing further.
+
+## A renderer chosen by answer size (ledger #5649)
+
+The reason precedes the result as ordinary model text on every target. For example,
+“This answer has 8 nodes, so it is shown as a table instead of a drawing.”
+A partial answer says “more than” followed by the known lower bound. A withheld
+answer gives no count. A drawing keeps its text replacement and selection links.
+
+The table and its links work with script off. On a live redraw the shell keeps
+focus on the same control if it survives by ID, or on the refreshed region if the
+control disappears (D13). The change writes nothing to the live region (D9).
+`axe/shell-smoke.mjs` checks both keyboard access without script and a live
+drawing replaced by a table. `tests/lens.rs` checks the wording on HTML, GPUI
+and the text target, including a denial after a privileged read.
