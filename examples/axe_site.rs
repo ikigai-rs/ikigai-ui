@@ -418,6 +418,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ));
         }
     }
+    // The same graph with a smaller drawing limit. Keep both real responses for
+    // the live redraw and script-off keyboard checks in shell-smoke.mjs.
+    let adaptive = ikigai_core::EndpointSpace::new().bind(
+        ikigai_core::Exact::new("urn:iki:ui:lens:name:contact-graph"),
+        ikigai_core::FnEndpoint::new("axe-large-graph", |_: &ikigai_core::Invocation<'_>| {
+            Ok(ikigai_core::Representation::new(
+                ikigai_core::ReprType::new("application/json"),
+                serde_json::json!({
+                    "renderer": "graph", "legend": "The contact service as a graph",
+                    "bound": 20, "graphs": [ikigai_ui::scene::EXAMPLE_GRAPH],
+                    "large": {"nodes": 2, "renderer": "table"}
+                })
+                .to_string()
+                .into_bytes(),
+            ))
+        })
+        .with_description(
+            ikigai_core::Description::new("axe-large-graph")
+                .title("A graph with a drawing limit")
+                .summary("The contact graph as a table past two nodes.")
+                .verb(ikigai_core::Verb::Source)
+                .output("application/json"),
+        ),
+    );
+    let page = ikigai_ui::testkit::render::source(
+        &common::host_with(None, vec![std::sync::Arc::new(adaptive)]),
+        &format!(
+            "urn:demo:page:lens:contact-graph:resource:{}",
+            ikigai_ui::scene::EXAMPLE_GRAPH
+        ),
+        &[("theme", "light")],
+    )?;
+    files.push((
+        "/lens-large.html".into(),
+        common::HTML.into(),
+        page.into_bytes(),
+    ));
     // Linked selection (ledger #3942): the list and the table over the example graph with a
     // `selected=` set, in every theme, so axe covers the selected rows' and items' marks (words,
     // a dotted outline and weight, never color) and the view's count of what it holds; the
