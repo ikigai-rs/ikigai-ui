@@ -1,55 +1,55 @@
 {
   "lens-board-page-2-light.webp": {
-    "inputs": "3283c3cc3a71d7019024dfa4d88974bab334bb69a799f360a12cd753c0c0a5e5"
+    "inputs": "1a2666772b3224db1d677b8dce0bc134a081464418d303fc56169e4afcd07638"
   },
   "lens-board-page-2-dark.webp": {
-    "inputs": "3283c3cc3a71d7019024dfa4d88974bab334bb69a799f360a12cd753c0c0a5e5"
+    "inputs": "1a2666772b3224db1d677b8dce0bc134a081464418d303fc56169e4afcd07638"
   },
   "lens-map-light.webp": {
-    "inputs": "7a5c599fab1ace46b2637a927cb8fae7d794087f87aa122c14f0509edf72b494"
+    "inputs": "3e2448409afc1e56724c5e21538a729ea8706217626092a945c1fb9e55a5ef21"
   },
   "lens-map-dark.webp": {
-    "inputs": "7a5c599fab1ace46b2637a927cb8fae7d794087f87aa122c14f0509edf72b494"
+    "inputs": "3e2448409afc1e56724c5e21538a729ea8706217626092a945c1fb9e55a5ef21"
   },
   "gallery-light.webp": {
-    "inputs": "9261d22b30cf90f6a9817dc82588379dd803113e3cb2a87827fc06095aa91f1b"
+    "inputs": "98d60394810f917ab61933f4c10c8b2be6aae7048045f8f57ad20df21223e6c2"
   },
   "gallery-dark.webp": {
-    "inputs": "9261d22b30cf90f6a9817dc82588379dd803113e3cb2a87827fc06095aa91f1b"
+    "inputs": "98d60394810f917ab61933f4c10c8b2be6aae7048045f8f57ad20df21223e6c2"
   },
   "elements-light.webp": {
-    "inputs": "d35b3f68540c1f963bc60b1a2fa8b775f04a553366065bf5e54539aa90adaf07"
+    "inputs": "038becafc67566a24c083be9fbdbda9ae7989cab97b9db44ecc7c09ed4834381"
   },
   "elements-dark.webp": {
-    "inputs": "d35b3f68540c1f963bc60b1a2fa8b775f04a553366065bf5e54539aa90adaf07"
+    "inputs": "038becafc67566a24c083be9fbdbda9ae7989cab97b9db44ecc7c09ed4834381"
   },
   "contact-refusal-light.webp": {
-    "inputs": "f1511d61ce0f845eb800e9d2ce0da930d8c008fd95236268463dda372b1a982b"
+    "inputs": "4fd40f60d365f128de6ce4fbb63d78360d9c49aa56df000775a51138031b153a"
   },
   "contact-refusal-dark.webp": {
-    "inputs": "f1511d61ce0f845eb800e9d2ce0da930d8c008fd95236268463dda372b1a982b"
+    "inputs": "4fd40f60d365f128de6ce4fbb63d78360d9c49aa56df000775a51138031b153a"
   },
   "support-light.webp": {
-    "inputs": "de097eed671e906b25e7ee90cdaa7454c057df8fbc7e7b35b5c7f99d933a6723"
+    "inputs": "ed670aa13b4ebb79f8ad24dcb8ab26bb5c5710c56ff51acb259423aa83d9bc29"
   },
   "support-dark.webp": {
-    "inputs": "de097eed671e906b25e7ee90cdaa7454c057df8fbc7e7b35b5c7f99d933a6723"
+    "inputs": "ed670aa13b4ebb79f8ad24dcb8ab26bb5c5710c56ff51acb259423aa83d9bc29"
   },
   "workspace-light.webp": {
-    "inputs": "66c371d13c2cba6877bdccbb7e2cd8eeb77693f0248822d5f5454536f5022d4a"
+    "inputs": "25ca4b179b8c400217df262c14383594eaec906fd571e09ec21d89656c6d0a22"
   },
   "workspace-dark.webp": {
-    "inputs": "66c371d13c2cba6877bdccbb7e2cd8eeb77693f0248822d5f5454536f5022d4a"
+    "inputs": "25ca4b179b8c400217df262c14383594eaec906fd571e09ec21d89656c6d0a22"
   },
   "workspace-more-contrast.webp": {
-    "inputs": "66c371d13c2cba6877bdccbb7e2cd8eeb77693f0248822d5f5454536f5022d4a"
+    "inputs": "25ca4b179b8c400217df262c14383594eaec906fd571e09ec21d89656c6d0a22"
   },
   "scene-light.webp": {
-    "inputs": "9261d22b30cf90f6a9817dc82588379dd803113e3cb2a87827fc06095aa91f1b",
+    "inputs": "98d60394810f917ab61933f4c10c8b2be6aae7048045f8f57ad20df21223e6c2",
     "webgpu": false
   },
   "scene-dark.webp": {
-    "inputs": "9261d22b30cf90f6a9817dc82588379dd803113e3cb2a87827fc06095aa91f1b",
+    "inputs": "98d60394810f917ab61933f4c10c8b2be6aae7048045f8f57ad20df21223e6c2",
     "webgpu": false
   }
 }

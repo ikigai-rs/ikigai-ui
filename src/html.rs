@@ -115,7 +115,14 @@ pub const HINT_TEMPLATE_PREFIX: &str = "urn:iki:ui:template:hint:";
 /// the viewer may write neither nor copy, marked `data-ui-write-note` (ledger #3954); a
 /// view's count of the selection it holds (ledger #3942); and a selection link with the home
 /// link kept beside it as "Open" (ledger #3955).
-pub const HINT_TEMPLATES: [crate::Artifact; 17] = [
+pub const HINT_TEMPLATES: [crate::Artifact; 18] = [
+    crate::Artifact {
+        iri: "urn:iki:ui:template:hint:text-preformatted",
+        id: "ui-template-hint",
+        file: "template/hint/text-preformatted.html",
+        media_type: crate::HTML,
+        bytes: include_bytes!("../assets/template/hint/text-preformatted.html"),
+    },
     crate::Artifact {
         iri: "urn:iki:ui:template:hint:link-select",
         id: "ui-template-hint",
@@ -413,6 +420,11 @@ async fn screen(inv: &Invocation<'_>) -> Result<Node, Error> {
         node
     } else {
         without_hint_namespace(node, model::GROUP_HINTS)
+    };
+    let node = if descriptor.hints.iter().any(|ns| ns == model::TEXT_HINTS) {
+        node
+    } else {
+        without_hint_namespace(node, model::TEXT_HINTS)
     };
     // A descriptor that does not claim the map hints (ledger #3887) keeps the map's table alone,
     // which is the same places with the same links.
@@ -955,6 +967,9 @@ async fn view(
         "option" if in_choice.is_some_and(|p| model::is_radio(p)) => "option-radio",
         "option" if in_choice.is_none() => "text",
         "choice" if model::is_radio(node) => "choice-radio",
+        "text" if hint_text(node, model::PREFORMATTED) == Some("preformatted") => {
+            "text-preformatted"
+        }
         "text" if model::role(node) == Some("cited") => "text-cited",
         "group" if model::is_columns(node) => "group-columns",
         "group" if layout(node, crate::workspace::SPLIT).is_some() => "group-split",

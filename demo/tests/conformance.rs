@@ -117,6 +117,8 @@ fn conforms() {
         .pure("test-workspace-atom")
         // The header chooser with the layout link (ledger #5204): fixed markup per theme.
         .pure("uidemo-chooser")
+        // Two fixed public sample documents, with no backing store.
+        .pure("uidemo-comparison-screen")
         // The host's declared navigation (ledger #5313): fixed host data, filtered by the
         // caller's capability, which the kernel's cache keys on.
         .pure("ui-navigation")

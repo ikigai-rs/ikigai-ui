@@ -502,6 +502,35 @@ adds that people read:
 Each name in those sentences is escaped as every echoed name is (`echo`), so a crafted IRI
 cannot insert markup or control characters.
 
+## Document comparison (ledger #5656)
+
+The demo gallery links to **Document comparison** at `/page/text-diff`. The result comes
+first. It counts additions and removals or says the documents are the same. It identifies
+empty documents, missing final newlines and a change between LF and CRLF. When only the
+final newline differs, the message names the side that lacks it and there are no tables.
+
+Each table caption gives the line range in each document. The row header says Same, Added
+or Removed. Before line and After line count from one. None means the line is absent on
+that side. An empty line reads “Blank line.” Six or more consecutive unchanged lines go
+in a disclosure labeled with their count. Its tables sit between the surrounding tables.
+In HTML, Tab reaches the summary and Enter or Space toggles it without script.
+
+The HTML `preformatted` text hint preserves indentation. The base stylesheet wraps long
+lines. GPUI presents tables as lists and uses its own disclosure. Emacs keeps tables and
+expands the disclosure. Both ignore the hint and keep the text, including tabs. Plain
+text consumers can read all `Comparison::rows`, even when a disclosure is closed.
+Carriage returns, other controls except tabs, invisible format characters including
+bidirectional overrides, and line and paragraph separators appear as `\u{…}`. Markup
+is text. Refusals give the actual size and limit. Both reads require the viewer's access.
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Text, labels, projection, folding and limits | Pass | `cargo test --test text_diff` checks the model, HTML, GPUI and Emacs projections and refusal sentences. |
+| Keyboard without script | Pass | `axe/shell-smoke.mjs` tabs to the summary in Chromium, presses Enter and finds ten rows. |
+| Reflow | Pass | The same check at 320 CSS pixels tests the open disclosure and long lines. |
+| Automated accessibility | Pass | `axe/check.mjs` scans light, dark and more contrast. `axe/shell-smoke.mjs` scans the expanded comparison in light and dark. |
+| Human keyboard and screen reader | Blocked | No human keyboard or screen reader pass has been run on this screen. |
+
 ## Contributing
 
 Read this file before changing anything listed above, and keep the rules above. A page composed
@@ -520,23 +549,3 @@ technology, if you are comfortable sharing them. You never need to disclose a di
 repository has no private reporting channel yet; for anything security-sensitive, open an issue
 that says only that you have something to report privately, with no details.
 **We acknowledge a report within 7 days**, and promise nothing further.
-
-
-## Document comparison (ledger #5656)
-
-`text_diff::Comparison` retains every line as text for any host renderer. Its HTML face is a
-captioned table whose Change column says Same, Added or Removed. Six or more consecutive Same
-lines are folded into a native `details`/`summary` that says their count and contains a second
-captioned table with all the lines; a keyboard can operate the disclosure without script. The
-base stylesheet preserves spaces and wraps long lines. Controls, invisible format characters
-(including bidirectional overrides), and line/paragraph separators are shown as `\u{…}`;
-markup is escaped. A nonempty document without a final LF is named in a sentence. Each
-per-document limit is named in its refusal. The host must read both documents under the viewer's
-capability; `compare_sources` does so through the kernel.
-
-| Check | Result | Evidence |
-| --- | --- | --- |
-| Text alternatives, change words, escaping, folding and limits | Pass | `cargo test --test text_diff`; tests inspect the complete rows and HTML, including the folded text and refusal sentences. |
-| Keyboard and script-off browser pass | Pass (scripted) | `axe/shell-smoke.mjs`: Chromium tabs to and opens the disclosure with script disabled and finds all ten lines. A person has not run this check. |
-| Screen reader | Blocked | No screen reader pass has been run. |
-| Automated browser accessibility scan and reflow | Pass (scripted) | `axe/check.mjs`: the generated comparison in light, dark and more contrast; `axe/shell-smoke.mjs`: 320px reflow with the disclosure open. |

@@ -1439,7 +1439,13 @@ await check("axe passes the expanded document comparison", async (page) => {
     if (!(await summary.evaluate((e) => e === document.activeElement))) throw new Error("summary is not keyboard reachable");
     await page.keyboard.press("Enter");
     if (!(await page.locator("main details").evaluate((e) => e.open))) throw new Error("Enter did not open the disclosure");
-    if ((await page.locator("main details tbody tr").count()) !== 10) throw new Error("folded lines missing");
+    if ((await page.locator("main details th[scope=row]").count()) !== 10) throw new Error("folded lines missing");
+    const captions = await page.locator("main table caption").allTextContents();
+    if (captions.length !== 3 || new Set(captions).size !== 3 || await page.locator("table table").count()) throw new Error("expected separate, distinctly captioned tables");
+    const line = page.locator("main details pre").first();
+    if (!(await line.textContent()).startsWith("  \t") || await line.evaluate(e => getComputedStyle(e).whiteSpace !== "pre-wrap")) throw new Error("indentation lost");
+    if (await page.locator("main pre").last().textContent() !== "\t<approved>") throw new Error("markup or tab changed");
+    if (await page.locator("main pre").evaluateAll(lines => lines.some(e => e.scrollWidth > e.clientWidth))) throw new Error("a line scrolls sideways");
     if (await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)) throw new Error("page scrolls sideways at 320px");
     console.log("ok   text diff: keyboard without script, folded lines and 320px reflow");
   } catch (e) {

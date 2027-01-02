@@ -3,14 +3,15 @@
 //! A host may use [`compare_sources`] to read both under the viewer's capability. When using
 //! [`compare`] directly, the host must obtain both documents under that capability. This module
 //! stores no documents and grants no access. It returns text rows usable by any face,
-//! and a script-free HTML table with native disclosures for long unchanged runs.
+//! and model nodes for a screen, with disclosures for long unchanged runs.
 
+use crate::model::{self, Hint, Node, Value};
 use std::fmt;
 
 /// Maximum UTF-8 bytes in each document.
-pub const MAX_BYTES: usize = 65_536;
+pub const MAX_BYTES: usize = 262_144;
 /// Maximum lines in each document (a final newline does not add a line).
-pub const MAX_LINES: usize = 256;
+pub const MAX_LINES: usize = 2_000;
 /// Maximum LCS cells, excluding the extra boundary row and column.
 pub const MAX_WORK: usize = MAX_LINES * MAX_LINES;
 const FOLD_AT: usize = 6;
@@ -29,9 +30,13 @@ pub enum Change {
 /// A line and its relationship; text is escaped for controls and invisible format characters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
-    /// The relationship, also given in words in HTML.
+    /// The relationship, also given in words in the model.
     pub change: Change,
-    /// The line without its newline, escaped as a refusal is escaped.
+    /// One-based position in the original document, absent for additions.
+    pub before: Option<usize>,
+    /// One-based position in the revised document, absent for removals.
+    pub after: Option<usize>,
+    /// The line without its newline. Tabs remain literal. Other controls are escaped.
     pub text: String,
 }
 
@@ -44,6 +49,8 @@ pub struct Comparison {
     pub before_missing_newline: bool,
     /// Whether a nonempty after document lacks a final newline.
     pub after_missing_newline: bool,
+    /// One document has a trailing CR on every line and the other has none.
+    pub different_endings: bool,
 }
 
 /// A document exceeds a comparison limit.
@@ -56,26 +63,47 @@ impl fmt::Display for Limit {
 }
 impl std::error::Error for Limit {}
 
+// Keep tabs only here. Splitting before escaping distinguishes literal backslash escapes
+// in a document from actual control characters.
+fn document_line(line: &str) -> String {
+    let mut parts = line.split('\t');
+    let mut shown = crate::echo::escape(parts.next().unwrap_or_default());
+    for part in parts {
+        shown.push('\t');
+        shown.push_str(&crate::echo::escape(part));
+    }
+    shown
+}
+
 /// Compare documents supplied by the host. Inputs over either per-document bound are refused.
 /// The LCS uses at most [`MAX_WORK`] cells and at most [`MAX_BYTES`] bytes per document.
-/// A newline is the ASCII LF; CR and other controls remain visible in escaped form.
+/// LF separates lines. Tabs are literal. CR and other controls remain visible in escaped form.
 pub fn compare(before: &str, after: &str) -> Result<Comparison, Limit> {
     fn lines<'a>(text: &'a str, name: &str) -> Result<Vec<&'a str>, Limit> {
         if text.len() > MAX_BYTES {
             return Err(Limit(format!(
-                "{name} exceeds the limit of {MAX_BYTES} bytes per document."
+                "{name} has {} bytes, exceeding the limit of {MAX_BYTES} bytes per document.",
+                text.len()
             )));
         }
-        let lines: Vec<_> = text.split_terminator('\n').collect();
-        if lines.len() > MAX_LINES {
+        let lines = text.split_terminator('\n');
+        let count = lines.clone().count();
+        if count > MAX_LINES {
             return Err(Limit(format!(
-                "{name} exceeds the limit of {MAX_LINES} lines per document."
+                "{name} has {count} lines, exceeding the limit of {MAX_LINES} lines per document."
             )));
         }
-        Ok(lines)
+        Ok(lines.collect())
     }
     let left = lines(before, "Before")?;
     let right = lines(after, "After")?;
+    let different_endings = !left.is_empty()
+        && !right.is_empty()
+        && ((left.iter().all(|s| s.ends_with('\r')) && right.iter().all(|s| !s.ends_with('\r')))
+            || (right.iter().all(|s| s.ends_with('\r'))
+                && left.iter().all(|s| !s.ends_with('\r'))));
+    let mut before_line = 1..;
+    let mut after_line = 1..;
     let rows = diff::slice(&left, &right)
         .into_iter()
         .map(|part| {
@@ -86,12 +114,23 @@ pub fn compare(before: &str, after: &str) -> Result<Comparison, Limit> {
             };
             Row {
                 change,
-                text: crate::echo::escape(text),
+                before: if change == Change::Added {
+                    None
+                } else {
+                    before_line.next()
+                },
+                after: if change == Change::Removed {
+                    None
+                } else {
+                    after_line.next()
+                },
+                text: document_line(text),
             }
         })
         .collect();
     Ok(Comparison {
         rows,
+        different_endings,
         before_missing_newline: !before.is_empty() && !before.ends_with('\n'),
         after_missing_newline: !after.is_empty() && !after.ends_with('\n'),
     })
@@ -123,52 +162,147 @@ pub async fn compare_sources(
     compare(left, right).map_err(|e| bad(e.to_string()))
 }
 
-impl Comparison {
-    /// Render an HTML fragment (the base stylesheet wraps long lines). Native details works with a keyboard and no script;
-    /// every folded line remains in the nested table and the plain rows remain available above.
-    pub fn html(&self) -> String {
-        fn row(out: &mut String, row: &Row) {
+fn node(kind: &str, properties: &[(&str, &str)], children: Vec<Node>) -> Node {
+    Node {
+        kind: kind.into(),
+        properties: properties
+            .iter()
+            .map(|(k, v)| (k.to_string(), Value::Text(v.to_string())))
+            .collect(),
+        children,
+        hint: Default::default(),
+        replacement: None,
+    }
+}
+
+fn text(s: &str) -> Node {
+    node("text", &[("content", s)], vec![])
+}
+
+fn range(name: &str, mut numbers: impl DoubleEndedIterator<Item = usize>) -> String {
+    match (numbers.next(), numbers.next_back()) {
+        (Some(first), Some(last)) => format!("{name} lines {first} to {last}"),
+        (Some(first), None) => format!("{name} line {first}"),
+        _ => format!("No {name} lines"),
+    }
+}
+
+fn tables(rows: &[Row]) -> impl Iterator<Item = Node> + '_ {
+    // The HTML descriptor accepts 1,000 rows including the column headers.
+    rows.chunks(999).map(|chunk| {
+        let caption = format!(
+            "{}, {}",
+            range("Before", chunk.iter().filter_map(|r| r.before)),
+            range("After", chunk.iter().filter_map(|r| r.after))
+        );
+        let mut children = vec![node(
+            "group",
+            &[("label", "Headers"), ("header", "column")],
+            vec![
+                text("Change"),
+                text("Before line"),
+                text("After line"),
+                text("Text"),
+            ],
+        )];
+        for row in chunk {
             let word = match row.change {
                 Change::Same => "Same",
                 Change::Removed => "Removed",
                 Change::Added => "Added",
             };
-            out.push_str(&format!(
-                "<tr><th scope=\"row\">{word}</th><td><pre class=\"ui-diff-line\">{}</pre></td></tr>",
-                ikigai_fn::html::html_text(&row.text)
+            let number =
+                |n: Option<usize>| n.map_or_else(|| text("None"), |n| text(&n.to_string()));
+            // Text nodes require nonempty content. Keep the original blank in Row.
+            let mut line = text(if row.text.is_empty() {
+                "Blank line"
+            } else {
+                &row.text
+            });
+            line.hint.insert(
+                model::PREFORMATTED.into(),
+                Hint::Plain(Value::Text("preformatted".into())),
+            );
+            children.push(node(
+                "group",
+                &[("label", word), ("header", "row")],
+                vec![text(word), number(row.before), number(row.after), line],
             ));
         }
-        let mut out = String::from("<table class=\"ui-table\"><caption>Document comparison</caption><thead><tr><th scope=\"col\">Change</th><th scope=\"col\">Line</th></tr></thead><tbody>");
-        let mut i = 0;
-        while i < self.rows.len() {
-            if self.rows[i].change == Change::Same {
-                let start = i;
-                while i < self.rows.len() && self.rows[i].change == Change::Same {
-                    i += 1;
-                }
-                if i - start >= FOLD_AT {
-                    out.push_str(&format!("<tr><td colspan=\"2\"><details><summary>{} unchanged lines</summary><table class=\"ui-table\"><caption>Unchanged lines</caption><thead><tr><th scope=\"col\">Change</th><th scope=\"col\">Line</th></tr></thead><tbody>", i-start));
-                    for item in &self.rows[start..i] {
-                        row(&mut out, item);
-                    }
-                    out.push_str("</tbody></table></details></td></tr>");
+        node("table", &[("caption", &caption)], children)
+    })
+}
+
+impl Comparison {
+    /// Append these nodes to a screen's children. The result precedes the tables.
+    /// A host serving large comparisons can distribute the nodes over screens to stay
+    /// within the model reader's separate [byte bound](model::MAX_BYTES).
+    pub fn nodes(&self) -> Vec<Node> {
+        let added = self
+            .rows
+            .iter()
+            .filter(|r| r.change == Change::Added)
+            .count();
+        let removed = self
+            .rows
+            .iter()
+            .filter(|r| r.change == Change::Removed)
+            .count();
+        let mut out = Vec::new();
+        if added == 0 && removed == 0 {
+            if self.before_missing_newline != self.after_missing_newline {
+                return vec![text(if self.before_missing_newline {
+                    "The only difference is that Before has no final newline."
                 } else {
-                    for item in &self.rows[start..i] {
-                        row(&mut out, item);
-                    }
-                }
-            } else {
-                row(&mut out, &self.rows[i]);
-                i += 1;
+                    "The only difference is that After has no final newline."
+                })];
             }
+            out.push(text("The two documents are the same."));
+        } else {
+            let noun = if added == 1 { "line" } else { "lines" };
+            out.push(text(&format!("{added} {noun} added, {removed} removed.")));
         }
-        out.push_str("</tbody></table>");
+        if self.rows.is_empty() {
+            out.push(text("Both documents are empty."));
+        } else if added == self.rows.len() {
+            out.push(text("Before is empty."));
+        } else if removed == self.rows.len() {
+            out.push(text("After is empty."));
+        }
+        if self.different_endings {
+            out.push(text("The two documents use different line endings."));
+        }
         if self.before_missing_newline {
-            out.push_str("<p>Before has no final newline.</p>");
+            out.push(text("Before has no final newline."));
         }
         if self.after_missing_newline {
-            out.push_str("<p>After has no final newline.</p>");
+            out.push(text("After has no final newline."));
         }
+
+        let mut start = 0;
+        let mut offset = 0;
+        for run in self.rows.chunk_by(|a, b| a.change == b.change) {
+            if run[0].change == Change::Same && run.len() >= FOLD_AT {
+                out.extend(tables(&self.rows[start..offset]));
+                let summary = format!("{} unchanged lines", run.len());
+                let mut disclosure = node(
+                    crate::html::DISCLOSURE,
+                    &[
+                        ("summary", &summary),
+                        ("fallback", &summary),
+                        ("body", "These lines are the same in both documents."),
+                    ],
+                    tables(run).collect(),
+                );
+                disclosure
+                    .properties
+                    .insert("level".into(), Value::Number(2));
+                out.push(disclosure);
+                start = offset + run.len();
+            }
+            offset += run.len();
+        }
+        out.extend(tables(&self.rows[start..]));
         out
     }
 }

@@ -4,6 +4,8 @@
 
 #[path = "../tests/common/mod.rs"]
 mod common;
+#[path = "../demo/src/comparison.rs"]
+mod comparison;
 
 use std::path::PathBuf;
 
@@ -85,6 +87,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
     );
     let spaces: Vec<std::sync::Arc<dyn ikigai_core::Space>> = vec![
+        std::sync::Arc::new(ikigai_core::EndpointSpace::new().bind(
+            ikigai_core::Exact::new(comparison::SCREEN),
+            comparison::endpoint(),
+        )),
         std::sync::Arc::new(atoms),
         std::sync::Arc::new(debugger),
         std::sync::Arc::new(preferences),
@@ -143,12 +149,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("gallery", "Gallery"),
         ("elements", "Elements"),
         ("preferences", "Preferences"),
+        comparison::PAGE,
     ] {
         let body = ikigai_ui::testkit::render::source(
             &kernel,
             &format!("urn:iki:ui:html:screen:{screen}"),
             &[],
         )?;
+        let styled = head.replace(
+            "</head>",
+            "<link rel=\"stylesheet\" href=\"/ui/base.css\"></head>",
+        );
+        let head = if screen == comparison::PAGE.0 {
+            &styled
+        } else {
+            head
+        };
         let page = format!(
             "{head}<main id=\"main\" tabindex=\"-1\">\n<h1>{title}</h1>\n{body}\n</main>{tail}"
         );
@@ -590,20 +606,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "/img/lighthouse.jpg".to_string(),
         "image/jpeg".to_string(),
         include_bytes!("../demo/assets/lighthouse.jpg").to_vec(),
-    ));
-    // A real document comparison in the shell for axe and keyboard checks.
-    let same = format!("{}\n", "unchanged ".repeat(30)).repeat(10);
-    let before = format!("{same}old\n");
-    let after = format!("{same}new");
-    let comparison = ikigai_ui::text_diff::compare(&before, &after)?.html();
-    let diff_head = head.replace(
-        "</head>",
-        "<link rel=\"stylesheet\" href=\"/ui/base.css\"></head>",
-    );
-    files.push((
-        "/text-diff.html".to_string(),
-        common::HTML.to_string(),
-        format!("{diff_head}<main id=\"main\" tabindex=\"-1\"><h1>Document comparison</h1>{comparison}</main>{tail}").into_bytes(),
     ));
     let borrowed: Vec<(&str, &str, &[u8])> = files
         .iter()
