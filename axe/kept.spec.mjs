@@ -70,6 +70,7 @@ test("Tab reaches Use my version, and Enter posts with the version stored now; a
   const posts = await open(page, (kept, n) => (n < 3 ? kept : null));
   await send(page, "First");
   await expect(page.locator('[name="version"]')).toHaveValue("v3");
+  await expect(said(page)).toHaveText(KEPT);
   await name(page).fill("Second");
   for (let i = 0; i < 10 && !(await useMine(page).evaluate((b) => b === document.activeElement)); i += 1) await page.keyboard.press("Tab");
   await expect(useMine(page)).toBeFocused();
@@ -107,13 +108,13 @@ for (const [what, answer] of [
   });
 }
 
-// What is outside the one form changes nothing. On a775e1d the last three of these FAIL (report
-// r5655, finding 2); they pass once rule 2b hands htmx the one form instead of the whole answer.
+// What is outside the one form changes nothing. Rule 2b hands htmx the one form, not the answer.
 // HX-Retarget is the same: the kept form goes where the sent one was.
 for (const [what, answer] of [
   ["markup", (kept) => `<p id="injected">x</p>${kept}<p id="injected">y</p>`],
   ["a script", (kept) => `<script src="/injected.js"></script>${kept.replace("</form>", "<script>window.injected = 1</script></form>")}`],
   ["an out-of-band swap", (kept) => `${kept}<p id="beside" hx-swap-oob="true">changed</p>`],
+  ["an out-of-band swap in a template inside", (kept) => kept.replace("</form>", '<template><p id="beside" hx-swap-oob="true">changed</p></template></form>')],
   ["a title", (kept) => `<title>changed</title>${kept}`],
   ["a second form of the same id", (kept) => kept + kept],
 ]) {

@@ -721,3 +721,150 @@ fn start_again_is_the_same_path_rule_as_a_confirmed_form() {
         );
     }
 }
+
+#[test]
+fn a_checkbox_naming_no_value_keeps_its_tick() {
+    // The html face draws it `value=""`, so a browser sends it empty.
+    let f = post(serde_json::json!([
+        {"kind": "field", "properties": {"label": "Public", "name": "public", "input": "checkbox"}}
+    ]));
+    assert!(draw(&f).contains("type=\"checkbox\" value=\"\""));
+    for sent in ["", "on"] {
+        let k = kept(
+            &f,
+            &pairs(&[("public", sent)]),
+            &pairs(&[("public", "false")]),
+            Version::Header,
+            "/post",
+            None,
+        )
+        .unwrap();
+        assert!(checked(child(&k, "public")), "{sent:?}");
+        assert_eq!(
+            text(child(&k, "public"), "description"),
+            Some("Stored now: not checked.")
+        );
+    }
+}
+
+#[test]
+fn a_hidden_field_beside_its_checkbox_is_not_refused() {
+    let f = post(serde_json::json!([
+        {"kind": "field", "properties": {"label": "No", "name": "public", "input": "hidden", "value": "false"}},
+        {"kind": "field", "properties": {"label": "Public", "name": "public", "input": "checkbox", "value": "true"}}
+    ]));
+    let k = kept(
+        &f,
+        &pairs(&[("public", "false")]),
+        &pairs(&[("public", "true")]),
+        Version::Header,
+        "/post",
+        None,
+    )
+    .unwrap();
+    assert!(!checked(nth(&k, "public", 1)));
+    assert_eq!(
+        text(nth(&k, "public", 1), "description"),
+        Some("Stored now: checked.")
+    );
+}
+
+#[test]
+fn a_password_never_moves_to_the_next_field_of_its_name() {
+    let f = post(serde_json::json!([
+        {"kind": "field", "properties": {"label": "Key", "name": "key", "input": "password"}},
+        {"kind": "field", "properties": {"label": "Note", "name": "key"}}
+    ]));
+    let k = kept(
+        &f,
+        &pairs(&[("key", "TYPED"), ("key", "note")]),
+        &pairs(&[("key", "STORED"), ("key", "old")]),
+        Version::Header,
+        "/post",
+        None,
+    )
+    .unwrap();
+    let drawn = draw(&k);
+    assert!(
+        !drawn.contains("TYPED") && !drawn.contains("STORED"),
+        "{drawn}"
+    );
+    assert_eq!(text(nth(&k, "key", 1), "value"), Some("note"));
+}
+
+#[test]
+fn the_button_pressed_wins_over_a_hidden_default_of_its_name() {
+    let f = post(serde_json::json!([
+        {"kind": "field", "properties": {"label": "Op", "name": "op", "input": "hidden", "value": "publish"}},
+        {"kind": "button", "properties": {"label": "Publish", "name": "op", "value": "publish"}},
+        {"kind": "button", "properties": {"label": "Draft", "name": "op", "value": "draft"}}
+    ]));
+    let k = kept(
+        &f,
+        &pairs(&[("op", "publish"), ("op", "draft")]),
+        &pairs(&[]),
+        Version::Header,
+        "/post",
+        None,
+    )
+    .unwrap();
+    let button = k.children.iter().find(|c| c.kind == "button").unwrap();
+    assert_eq!(text(button, "value"), Some("draft"));
+}
+
+#[test]
+fn a_choice_never_made_is_not_said_to_be_gone() {
+    let f = post(serde_json::json!([
+        {"kind": "choice", "properties": {"label": "Size", "name": "size"}, "children": [
+            {"kind": "option", "properties": {"label": "Small", "value": "s"}}]}
+    ]));
+    let k = kept(
+        &f,
+        &pairs(&[]),
+        &pairs(&[("size", "s")]),
+        Version::Header,
+        "/post",
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        text(child(&k, "size"), "description"),
+        Some("Stored now: Small.")
+    );
+}
+
+#[test]
+fn a_version_field_the_page_cannot_send_back_is_refused() {
+    let hidden = serde_json::json!({"kind": "field", "properties": {"label": "V", "name": "v", "input": "hidden", "value": "1"}});
+    for (what, fields) in [
+        (
+            "password",
+            serde_json::json!([{"kind": "field", "properties": {"label": "V", "name": "v", "input": "Password"}}]),
+        ),
+        (
+            "checkbox",
+            serde_json::json!([{"kind": "field", "properties": {"label": "V", "name": "v", "input": "checkbox"}}]),
+        ),
+        (
+            "write-only",
+            serde_json::json!([{"kind": "field", "properties": {"label": "V", "name": "v", "resource": "urn:x:v"}}]),
+        ),
+        (
+            "choice",
+            serde_json::json!([{"kind": "choice", "properties": {"label": "V", "name": "v"}, "children": [
+                {"kind": "option", "properties": {"label": "One", "value": "1"}}]}]),
+        ),
+        ("twice", serde_json::json!([hidden, hidden])),
+    ] {
+        let refused = kept(
+            &post(fields),
+            &pairs(&[("v", "1")]),
+            &pairs(&[("v", "2")]),
+            Version::Field("v"),
+            "/post",
+            None,
+        );
+        let said = refused.expect_err(what).to_string();
+        assert!(said.contains("version field `v`"), "{what}: {said}");
+    }
+}

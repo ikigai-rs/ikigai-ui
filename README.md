@@ -252,7 +252,7 @@ link to `again`, a path on the page's own origin that shows what is stored now).
   value differs is refused, naming it, since the person can neither see nor settle it.
 - Fields that share a name are matched in the order they were sent, and `stored` in the same
   order; a checkbox by its name and value. A checkbox's stored value is `true`, `false` or the
-  checkbox's own value (`on` when it names none); anything else is refused.
+  checkbox's own value (`on` or empty when it names none); anything else is refused.
 - A password and a write-only field are never sent back, and nothing stored is shown for them; a
   file field says the file must be chosen again. Stored text is escaped as the library escapes
   what it repeats and shortened to `conflict::SHOWN` characters, saying how many were left out.
@@ -263,7 +263,8 @@ link to `again`, a path on the page's own origin that shows what is stored now).
 Read `stored` under the viewer's own capability, as you would to draw the form; a stored name the
 form does not hold is never shown. Draw the node in the page's own screen, in the form's place, so
 it keeps the form's id: the shell's script swaps a 412 answer holding the ui form of the same id in
-place of the sent one, takes nothing else from the answer, and says its description once in
+place of the sent one, takes no other markup from the answer (an `HX-` response header acts as on
+any answer), and says its description once in
 `#status`; with no script, answer the whole page with it. A 412 with no such form is a refusal
 like any other.
 

@@ -182,9 +182,18 @@ fn option_label(choice: &Node, value: &str) -> Option<String> {
 }
 
 /// Which stored values mean a checkbox is checked: `true`, or the checkbox's own value (`on`
-/// when it names none). `false`, or another checkbox's of the same name, means not checked.
-fn stored_checked(value: &str, own: &str) -> bool {
-    value == "true" || value == own
+/// or empty when it names none). `false`, or another checkbox's of the same name, means not checked.
+fn stored_checked(value: &str, own: Option<&str>) -> bool {
+    value == "true" || is_own(value, own)
+}
+
+/// Whether `value` is the checkbox's own. One that names none is sent empty by the html face
+/// (`value=""`) and `on` by a browser given no `value` at all, so either is its own.
+fn is_own(value: &str, own: Option<&str>) -> bool {
+    match own {
+        Some(own) => value == own,
+        None => value.is_empty() || value == "on",
+    }
 }
 
 struct Keep<'a> {
@@ -200,9 +209,11 @@ struct Keep<'a> {
 fn boxes(node: &Node, out: &mut HashMap<String, Vec<String>>) {
     if node.kind == "field" && input(node) == "checkbox" {
         if let Some(name) = text(node, "name") {
-            out.entry(name.into())
-                .or_default()
-                .push(text(node, "value").unwrap_or("on").into());
+            let own = out.entry(name.into()).or_default();
+            match text(node, "value") {
+                Some(v) => own.push(v.into()),
+                None => own.extend(["on".into(), String::new()]),
+            }
         }
     }
     if node.kind != "form" {
@@ -226,6 +237,13 @@ impl Keep<'_> {
         };
         out.properties.remove("error");
         let kind = input(node);
+        // Counted for every field but a checkbox, a write-only one too: what was sent for it must
+        // never be taken for the next field of its name.
+        let at = if kind == "checkbox" {
+            0
+        } else {
+            self.nth(&name)
+        };
         if node.properties.contains_key("resource") || kind == "password" {
             // Written, never read back: nothing typed or stored goes to the page.
             out.properties.remove("value");
@@ -238,8 +256,8 @@ impl Keep<'_> {
             return Ok(());
         }
         if kind == "checkbox" {
-            let own = text(node, "value").unwrap_or("on");
-            let checked = self.mine.iter().any(|(n, v)| *n == name && v == own);
+            let own = text(node, "value");
+            let checked = self.mine.iter().any(|(n, v)| *n == name && is_own(v, own));
             for h in [crate::lens::CHECKED, crate::lens::GPUI_CHECKED] {
                 if checked {
                     out.hint
@@ -269,7 +287,6 @@ impl Keep<'_> {
             }
             return Ok(());
         }
-        let at = self.nth(&name);
         let stored = all(self.stored, &name).get(at).copied();
         if self.version == Version::Field(&name) {
             // The version: the stored one, so the next save is checked against it.
@@ -281,7 +298,9 @@ impl Keep<'_> {
             // The person cannot see or settle a hidden field: it keeps what was sent, and one
             // whose stored value differs is refused.
             let value = sent.or_else(|| text(node, "value")).unwrap_or("");
-            if stored.is_some_and(|s| !same(s, value)) {
+            // A hidden field beside a checkbox of its name is the value sent when it is not
+            // ticked: the checkbox says what is stored.
+            if !self.boxes.contains_key(&name) && stored.is_some_and(|s| !same(s, value)) {
                 return Err(refuse(format!(
                     "the hidden field `{}` is stored differently now; the person can neither \
                      see nor settle it",
@@ -305,7 +324,8 @@ impl Keep<'_> {
         };
         out.properties.remove("error");
         let at = self.nth(&name);
-        let value = all(self.mine, &name).get(at).copied().unwrap_or("");
+        let sent = all(self.mine, &name).get(at).copied();
+        let value = sent.unwrap_or("");
         set(out, "value", value);
         let stored = all(self.stored, &name).get(at).copied();
         if let Some(s) = stored.filter(|s| *s != value) {
@@ -314,7 +334,7 @@ impl Keep<'_> {
                 None => describe(out, &format!("{}, {NOT_OFFERED}", shown(s))),
             }
         }
-        if option_label(node, value).is_none() {
+        if sent.is_some() && option_label(node, value).is_none() {
             prefix(
                 out,
                 &format!("Your choice, {}, is {NOT_OFFERED}.", shown(value)),
@@ -356,12 +376,23 @@ fn buttons<'a>(node: &'a Node, out: &mut Vec<&'a Node>) {
     }
 }
 
-/// Whether `form` holds a field or choice named `name` (not inside a nested form).
-fn holds(node: &Node, name: &str) -> bool {
-    node.children.iter().any(|c| {
-        (matches!(c.kind.as_str(), "field" | "choice") && text(c, "name") == Some(name))
-            || (c.kind != "form" && holds(c, name))
-    })
+/// The fields and choices of `form` named `name`, in order (not those of a nested form).
+fn named<'a>(node: &'a Node, name: &str, out: &mut Vec<&'a Node>) {
+    for c in &node.children {
+        if matches!(c.kind.as_str(), "field" | "choice") && text(c, "name") == Some(name) {
+            out.push(c);
+        }
+        if c.kind != "form" {
+            named(c, name, out);
+        }
+    }
+}
+
+/// Whether `node` can carry the version: a field whose value is sent back as it is stored.
+fn carries_version(node: &Node) -> bool {
+    node.kind == "field"
+        && !node.properties.contains_key("resource")
+        && !matches!(input(node).as_str(), "password" | "checkbox" | "file")
 }
 
 /// The form to answer a 412 with: `form` holding `mine` (the names and values the person sent,
@@ -370,7 +401,8 @@ fn holds(node: &Node, name: &str) -> bool {
 /// shows what is stored now).
 ///
 /// - Fields that share a name are matched in the order they were sent, and so is `stored`; a
-///   checkbox by its name and its own value (`on` when it names none).
+///   checkbox by its name and its own value (`on` or empty when it names none). More values of
+///   one name than the form has fields for are left out.
 /// - A checkbox's stored value means checked when it is `true` or the checkbox's own value, and
 ///   not checked when it is `false` or another checkbox's of the same name; anything else is
 ///   refused.
@@ -385,12 +417,16 @@ fn holds(node: &Node, name: &str) -> bool {
 ///   holds one of the form's named buttons.
 /// - `changed` replaces the description's first sentence ([`CHANGED`]); it never says who.
 ///
+/// `form` is the host's own form as it draws it for a first visit, never one this function
+/// answered earlier: that one's descriptions and its "Start again" would be repeated.
+///
 /// `stored` is what the host read under the viewer's own capability; a name in it that the form
 /// does not hold is never shown.
 ///
 /// Refused as `InvalidArgument`: a node that is not a form, a form that does not post, an
 /// `again` that is not a path on the page's own origin, a version field missing from the form
-/// or from `stored`, a hidden field stored differently, a checkbox stored as anything but
+/// or from `stored`, one that appears twice or cannot carry a version (a password, a write-only
+/// field, a file, a checkbox or a choice), a hidden field stored differently, a checkbox stored as anything but
 /// `true`, `false` or a value of its own, and an empty `changed`.
 pub fn kept(
     form: &Node,
@@ -415,9 +451,18 @@ pub fn kept(
         )));
     }
     if let Version::Field(v) = version {
-        if !holds(form, v) {
+        let mut fields = Vec::new();
+        named(form, v, &mut fields);
+        if fields.is_empty() {
             return Err(refuse(format!(
                 "the version field `{}` is not in the form; each save would be refused again",
+                echo(v)
+            )));
+        }
+        if fields.len() > 1 || !carries_version(fields[0]) {
+            return Err(refuse(format!(
+                "the version field `{}` must be one field that the page can send back; a \
+                 password, a write-only field, a file, a checkbox or a choice cannot carry it",
                 echo(v)
             )));
         }
@@ -437,12 +482,16 @@ pub fn kept(
     };
     let mut pressed = Vec::new();
     buttons(form, &mut pressed);
-    let pressed = pressed.into_iter().find_map(|b| {
-        let (n, v) = (text(b, "name")?, text(b, "value").unwrap_or(""));
-        mine.iter()
-            .any(|(m, w)| m == n && w == v)
-            .then(|| (n.to_string(), v.to_string()))
-    });
+    // The last one sent: a hidden field of the button's name comes before it.
+    let pressed = mine
+        .iter()
+        .rev()
+        .find(|(n, v)| {
+            pressed
+                .iter()
+                .any(|b| text(b, "name") == Some(n) && text(b, "value").unwrap_or("") == v)
+        })
+        .cloned();
     let mut keep = Keep {
         mine,
         stored,

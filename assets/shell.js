@@ -541,7 +541,7 @@
   // field (a field's description says what is stored now, so it is heard with the field). A 412
   // without such a form is a refusal like any other (2).
   // Only the one form is taken from the answer: htmx is handed that form alone (no out-of-band
-  // element, no title, no second form), with its scripts and out-of-band attributes removed,
+  // element, no title, no second form), with its scripts, templates and out-of-band attributes removed,
   // swapped into the sent form whatever HX-Retarget or HX-Reswap say.
   var kept = new WeakSet();
   document.addEventListener("htmx:beforeSwap", function (e) {
@@ -552,7 +552,7 @@
     var doc = new DOMParser().parseFromString(d.xhr.responseText || "", "text/html");
     var form = doc.getElementById(elt.id);
     if (!form || !form.matches("form[data-ui-form]")) return;
-    Array.prototype.forEach.call(form.querySelectorAll("script"), function (s) {
+    Array.prototype.forEach.call(form.querySelectorAll("script, template"), function (s) {
       s.remove();
     });
     var oob = ["hx-swap-oob", "data-hx-swap-oob", "hx-select-oob", "data-hx-select-oob"];

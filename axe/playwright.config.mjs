@@ -6,7 +6,7 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: ".",
-  testMatch: "aria.spec.mjs",
+  testMatch: ["aria.spec.mjs", "kept.spec.mjs"],
   workers: 1,
   retries: 0,
   forbidOnly: true,
