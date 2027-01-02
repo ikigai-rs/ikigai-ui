@@ -551,10 +551,12 @@ never from the cache. Selecting a name in Actions, Catalog, Cache or Dependents 
 focuses Explain and Dependents on it, and the status region says so once.
 
 A resource's name in a pane links to its own view, `/ui/view/resource/{iri}`, which the demo
-serves as a page (`Pages::views(true)`, ledger #5404). A resource whose plain read wants an
-argument (`urn:sparql:select`, say) shows its title, summary and contract and says which argument
-it cannot be shown without; a name that no endpoint answers (a chain or space of the topology)
-says so in one sentence.
+serves as a page (`Pages::views(true)`, ledger #5404). This includes the models, nodes,
+properties and children that appear in Cache after you open Elements. A resource whose plain
+read needs an argument (`urn:sparql:select`, for example) shows its title, summary and contract
+and names the missing argument. A name that no endpoint answers (a chain or space of the
+topology) says so in one sentence. If an endpoint answers `NotFound`, the browser opens a
+404 page in the demo with the resource's name and a sentence explaining what happened.
 
 The demo's viewer does not hold `urn:cap:kernel:inspect`. So Spaces, Catalog, Cache, Explain and
 Dependents each say that they are withheld and name that scope; Actions still answers. The

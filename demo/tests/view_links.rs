@@ -12,7 +12,7 @@ use ikigai_ui_demo::Store;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 async fn get(addr: std::net::SocketAddr, target: &str) -> String {
-    let request = format!("GET {target} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+    let request = format!("GET {target} HTTP/1.1\r\nHost: {addr}\r\nAccept: text/html\r\nSec-Fetch-Mode: navigate\r\nConnection: close\r\n\r\n");
     let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
     stream.write_all(request.as_bytes()).await.unwrap();
     let mut answer = String::new();
@@ -96,6 +96,14 @@ async fn every_link_answers(addr: std::net::SocketAddr, path: &str) -> usize {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_link_on_the_kernel_debugger_answers_a_page() {
+    let addr = debugger().await;
+    let path = format!("/workspace/{}", ikigai_ui_demo::DEBUG_WORKSPACE);
+    let n = every_link_answers(addr, &path).await;
+    // So an empty or withheld page cannot pass.
+    assert!(n > 100, "only {n} links on the debugger");
+}
+
+async fn debugger() -> std::net::SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     // The door's grant and the kernel's inspect scope, so every pane draws.
@@ -113,10 +121,58 @@ async fn every_link_on_the_kernel_debugger_answers_a_page() {
         listener,
         ikigai_ui_demo::door(),
     ));
+    addr
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cache_links_after_elements_open_the_resources_own_views() {
+    let addr = debugger().await;
+    assert!(get(addr, "/page/elements")
+        .await
+        .starts_with("HTTP/1.1 200"));
     let path = format!("/workspace/{}", ikigai_ui_demo::DEBUG_WORKSPACE);
-    let n = every_link_answers(addr, &path).await;
-    // So an empty or withheld page cannot pass.
-    assert!(n > 100, "only {n} links on the debugger");
+    let page = get(addr, &path).await;
+    let (_, cache) = page.split_once(r#"id="pane-cache""#).unwrap();
+    let (cache, _) = cache.split_once(r#"id="pane-explain""#).unwrap();
+    let hrefs = links(cache);
+    for kind in ["model", "node"] {
+        assert!(hrefs.contains(&format!(
+            "/ui/view/resource/urn:iki:ui:html:screen:elements:{kind}:n.3"
+        )));
+    }
+    for href in hrefs.iter().filter(|h| h.starts_with("/ui/view/resource/")) {
+        let answer = get(addr, href).await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{href}: {answer}");
+        // A path that happens to exist in the outer view can also return a
+        // successful fragment of the wrong tree.
+        assert_eq!(answer.matches("<h1").count(), 1, "{href}: {answer}");
+    }
+}
+
+#[tokio::test]
+async fn missing_resource_opens_a_named_404_in_the_demo() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(ikigai_ui_demo::serve(listener, Store::default()));
+    for iri in [
+        "urn:iki:ui:html:screen:elements:model:n.999",
+        "urn:iki:ui:kind:name:ghost",
+    ] {
+        let answer = get(addr, &format!("/ui/view/resource/{iri}")).await;
+        assert!(answer.starts_with("HTTP/1.1 404"), "{answer}");
+        assert!(
+            answer.contains(&format!(
+                "The resource {iri} was not found, so there is nothing to show."
+            )),
+            "{answer}"
+        );
+        assert_eq!(answer.matches("<h1").count(), 1);
+        assert!(answer.contains("<header>") && answer.contains(r#"aria-label="Site""#));
+        assert!(!answer.contains("no such node"));
+    }
+    let denied = get(addr, "/ui/view/resource/urn:iki:uidemo:submission:id:999").await;
+    assert!(denied.starts_with("HTTP/1.1 403"), "{denied}");
+    assert!(!denied.contains("Resource not found"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

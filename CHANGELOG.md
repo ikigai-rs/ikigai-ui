@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed the kernel debugger's Cache links to the Elements page's models, nodes, properties and children (ledger #5739). The view page now escapes the resource name so the HTML renderer opens the resource's own view. When an endpoint answers `NotFound` for a resource, `urn:iki:ui:view:resource:{iri}` answers `NotFound` too, with a sentence that names it (`view::not_found_sentence`); before, it showed the title and contract as if the resource were there. The demo shows that sentence in a 404 page with the site header. A caller who may write the resource still gets its form.
+
 - A lens can set `empty` to a plain-text sentence for zero rows or an empty constructed graph (ledger #5657). It can include the focus, lens name, legend, context label, as-of instant and chosen facet values. Missing values keep the default sentence. Denials still say what was withheld. Rust callers constructing `lens::Lens` directly should add `empty: None`. The SPARQL rows reader now refuses a document missing both bindings and a boolean so it cannot produce a false empty answer.
 
 - Lenses can set `large` beside `renderer` to switch templates past a row, node or edge limit (ledger #5649). Query preparation checks the second template's columns. Every target gets the same choice and a sentence explaining the visible count. Existing lens files need no change. Rust callers building `lens::Lens` by hand must add `large: None` to keep the current behavior.
