@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A lens can set `empty` to a plain-text sentence for zero rows or an empty constructed graph (ledger #5657). It can include the focus, lens name, legend, context label, as-of instant and chosen facet values. Missing values keep the default sentence. Denials still say what was withheld. Rust callers constructing `lens::Lens` directly should add `empty: None`. The SPARQL rows reader now refuses a document missing both bindings and a boolean so it cannot produce a false empty answer.
+
 - Lenses can set `large` beside `renderer` to switch templates past a row, node or edge limit (ledger #5649). Query preparation checks the second template's columns. Every target gets the same choice and a sentence explaining the visible count. Existing lens files need no change. Rust callers building `lens::Lens` by hand must add `large: None` to keep the current behavior.
 
 - Any resource's Turtle face as a lens source (ledger #5647): `urn:iki:ui:lens:turtle:{iri}` (`lens::TURTLE`) reads `{iri}` with `as=text/turtle` through the invocation, so the viewer's capability decides and a denial is the lens's withheld sentence; the answer keeps the resource's own expiry, so a cacheable resource stays cached (the kernel keys its cache on the capability) and a live one is read again each time. A lens names it in `graphs`, usually as `urn:iki:ui:lens:turtle:{focus}`, for a resource whose default face is not RDF or plain JSON, which `urn:sparql:*` does not ask for Turtle. An answer in any other type is refused ("`{iri}` has no Turtle face: asked for text/turtle, it answered {type}"), and so is a Turtle face of a Turtle face. `urn:iki:ui:lens:readout:` is unchanged: the kernel readouts stay live and take their subject argument there.

@@ -221,7 +221,7 @@ impl Lens {
         let doc: Json = serde_json::from_slice(&r.bytes)
             .map_err(|e| refuse("result", format!("not SPARQL results JSON: {e}")))?;
         let window = self.answer_bound();
-        let mut rows = result_rows(&doc, window);
+        let mut rows = result_rows(&doc, window)?;
         let nodes = if self.large.as_ref().is_some_and(|l| l.nodes.is_some()) {
             doc["results"]["bindings"]
                 .as_array()

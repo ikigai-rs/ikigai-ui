@@ -821,3 +821,18 @@ fn a_large_rule_a_per_row_lens_can_never_meet_is_refused() {
     assert!(e.contains("needs the query to project"), "{e}");
     assert!(log.lock().unwrap().is_empty());
 }
+
+// A per-row lens over no source rows has an empty answer like any other (ledger #5657).
+#[test]
+fn an_empty_source_says_the_lenss_own_sentence() {
+    let (k, log) = host(
+        DRIVER,
+        &LIST.replace("ORDER BY", "LIMIT 0 #"),
+        &DETAIL.replace(r#""bound":2"#, r#""bound":2,"empty":"No sources yet.""#),
+        QUERY,
+    );
+    let rep = issue(&k, VIEW, &Capability::root()).unwrap();
+    let page = String::from_utf8(rep.bytes.to_vec()).unwrap();
+    assert!(page.contains("No sources yet."), "{page}");
+    assert!(log.lock().unwrap().is_empty());
+}
