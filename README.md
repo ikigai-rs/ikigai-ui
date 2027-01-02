@@ -642,6 +642,43 @@ radio lens chooser, linked selection, and checkbox facets. Queries still run und
 the caller's capability and the store's time and answer budgets. A denied graph is
 reported as withheld in words.
 
+A lens can choose another renderer for a large answer (ledger #5649). For example,
+this definition keeps the drawing through 50 nodes and 150 edges. Exceeding either
+limit switches to a table and puts the reason before it in the model.
+
+```json
+{
+  "renderer": "graph",
+  "large": {"nodes": 50, "edges": 150, "renderer": "table"},
+  "legend": "Connections",
+  "bound": 100
+}
+```
+
+Either graph limit can stand alone. For a row count use
+`"large": {"rows": 50, "renderer": "table"}`. Omit `large` to keep one renderer.
+Use different templates. The `construct` renderer builds a whole model and cannot
+switch. A CONSTRUCT **query** with a template has `node` and `label` columns.
+The graph and violations drawings can count nodes or edges. A SELECT drawing
+counts distinct IRI values of `?node` in the answer window, including the extra
+row, and has no edges. A CONSTRUCT counts the entire returned graph, including
+nodes reached only by edges, before applying the display bound or laying it out.
+
+Load `urn:iki:ui:lens:name:{lens}:prepared` at setup to check the definition and
+query together without running the query. Hosts with both files in memory can
+use `Lens::parse`, `lens::prepare` and `Lens::check_large`. The second renderer
+must be built in. A table accepts any projection. For a template that names
+columns, project them explicitly in SELECT (aliases work). A missing column
+fails preparation even if the query would return no rows.
+
+The viewer's authorized result supplies both the count and the content. For SELECT,
+the read window is the larger of `bound` and the row or node limit (at most 1000),
+or 1000 if either template uses a structured window. The query asks for one extra
+row to detect overflow. An explicit query LIMIT still holds. The chosen template
+keeps its usual display bound. For a list with a bound of 20 and a row limit
+of 50, 50 rows keep the list. At 51 the table shows the first 20 and the reason
+says “more than 50 rows.” No additional count query runs.
+
 A lens can give a successful empty answer its own sentence. For example, a host that
 labels a view context "08:00" for the start of a shift can put
 `"empty": "No alerts since the shift started at {context}."` in the lens JSON.
@@ -670,6 +707,8 @@ lens reads.", and a view whose result is denied asks for no counts at all. A cou
 fails the view: one that cannot be read (a time budget, a malformed answer) says "Not
 counted: the count could not be read." A render counts at most 64 values; the rest say "Not
 counted: too many facet values to count." A `construct` lens shows no counts.
+A [per-row lens](#one-graph-per-row-ledger-5648) counts only the current
+selection so a count never probes an undisplayed row.
 
 A vocabulary lens can declare gestures in its JSON definition:
 
@@ -786,6 +825,74 @@ said under the map and the places are drawn on a plain ground. Unbound, there ar
 At most 10,000 positions are drawn and 24 tiles fetched. The demo lens is `demo-map`.
 
 ![The demo map: an office, a station, a park drawn as a region and a river walk drawn as a line, then the table of the same five places, the archive saying it is not on the map.](docs/screenshots/lens-map-light.webp)
+
+### One graph per row (ledger #5648)
+
+Use `per-row` when a SELECT answer names the graphs to read. For example, a
+`stations` lens can list stations from one catalog and project each station's
+latest reading graph as `?reading`. Give it a stable order and a bound of at
+least 50 for this example.
+
+```sparql
+SELECT ?focus ?station ?reading WHERE {
+  GRAPH ?focus { ?station <urn:example:readingGraph> ?reading }
+} ORDER BY ?station
+```
+
+Set the catalog lens's `graphs` to `["{focus}"]`. A second lens uses the same
+focus and names the first lens and its graph column in place of `graphs`.
+
+```json
+{
+  "renderer": "table", "legend": "Station readings", "bound": 50,
+  "per-row": { "lens": "stations", "graph": "reading",
+               "prefix": "urn:example:readings:" }
+}
+```
+
+The required `prefix` is one string or a nonempty list of strings, each an IRI
+ending in `:` or `/`. Only graph names starting with a declared prefix may be
+read. A row cannot name this lens's own result. Each request gets one allowed
+graph IRI through `graph=`; no row text enters the query. Graph reads that wait
+without blocking a thread run at the same time. Reads that block a thread do
+not, and the page waits for its slowest row. In a release build, 50 rows that
+are never cached cost about 110 ms per view.
+
+```sparql
+SELECT ?focus ?temperature WHERE {
+  GRAPH ?g { ?sensor <urn:example:temperature> ?temperature }
+}
+```
+
+The table keeps the catalog order and adds the temperature column. No match
+leaves that cell unbound. More than one match or conflicting bindings for a
+shared column refuse the answer. Use an aggregate or an ordered `LIMIT 1` to
+choose one reading. A graph column must hold an IRI, including when computed
+with SPARQL `IRI()`. A literal or a comma in a graph name refuses the batch
+before any reading is requested. An unbound graph name is unavailable.
+
+The source must be an ordinary SELECT lens with a bound at least as large as
+the second lens's. The second bound is 1–50, even for a renderer with a larger
+answer window. The extra source row signals overflow and is never probed.
+Both queries run under the viewer's capability and context. Every row graph
+must belong to the context's corpus when it has one. A row graph that cannot
+be read, including a denied graph, an unbound or missing name, an invalid RDF
+graph, or a graph outside the prefix or corpus, leaves its row in place with
+“Not available” in its detail columns. The page says how many rows could not
+be read. Name the detail columns in the SELECT: with `SELECT *`, a page on
+which no row could be read has the count and no detail columns. “(none)” means
+the graph was read and had no match. An unavailable row keeps the answer
+uncached so it can recover. A denied source lens still withholds the whole
+result. A live reading keeps the result live.
+
+A per-row lens can also have a [`large`](#lenses) rule. Its row or node limit is at most its
+bound, because no row past the bound is read. The second template may use the source lens's
+columns too; those are checked when the lens is prepared, not by `Lens::check_large`.
+
+Declare matching facets on both lenses to limit the source rows before the
+graph reads. The selected value gets the displayed answer's count. Checking an
+alternative's count would require reading graphs outside the displayed rows,
+so its checkbox explains why it was not counted.
 
 ### A lensed view in a named context (ledger #3943)
 
