@@ -84,6 +84,74 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .output(ikigai_ui::model::MEDIA_TYPE),
         ),
     );
+    // A form kept after a 412 (ledger #5655): the person's values, what is stored now under
+    // each field that differs, "Use my version" and "Start again". Three checkboxes share a
+    // name, a PIN is never sent back, and "Use my version" is the button that was pressed.
+    let settings: ikigai_ui::model::Node = serde_json::from_value(serde_json::json!({
+        "kind": "form",
+        "properties": {"label": "Settings", "action": "/settings", "method": "post",
+                       "resource": "urn:iki:demo:settings", "verb": "sink"},
+        "children": [
+            {"kind": "field", "properties": {"label": "Name", "name": "name", "value": "Old"}},
+            {"kind": "choice", "properties": {"label": "Size", "name": "size", "value": "s"},
+             "children": [
+                {"kind": "option", "properties": {"label": "Small", "value": "s"}},
+                {"kind": "option", "properties": {"label": "Large", "value": "l"}}]},
+            {"kind": "field", "properties": {"label": "Red", "name": "tag",
+                                             "input": "checkbox", "value": "red"}},
+            {"kind": "field", "properties": {"label": "Green", "name": "tag",
+                                             "input": "checkbox", "value": "green"}},
+            {"kind": "field", "properties": {"label": "Blue", "name": "tag",
+                                             "input": "checkbox", "value": "blue"}},
+            {"kind": "field", "properties": {"label": "PIN", "name": "pin",
+                                             "input": "password"}},
+            {"kind": "field", "properties": {"label": "Version", "name": "version",
+                                             "input": "hidden", "value": "v1"}},
+            {"kind": "button", "properties": {"label": "Publish", "name": "op",
+                                              "value": "publish"}},
+            {"kind": "button", "properties": {"label": "Draft", "name": "op", "value": "draft"}}
+        ]
+    }))?;
+    let pair = |n: &str, v: &str| (n.to_string(), v.to_string());
+    let kept = serde_json::to_vec(&ikigai_ui::conflict::kept(
+        &settings,
+        &[
+            pair("name", "Mine"),
+            pair("size", "l"),
+            pair("tag", "green"),
+            pair("pin", "1234"),
+            pair("version", "v1"),
+            pair("op", "draft"),
+        ],
+        &[
+            pair("name", "Theirs"),
+            pair("size", "s"),
+            pair("tag", "red"),
+            pair("tag", "green"),
+            pair("pin", "9999"),
+            pair("version", "v2"),
+        ],
+        ikigai_ui::conflict::Version::Field("version"),
+        "/kept.html",
+        None,
+    )?)?;
+    let kept = ikigai_core::EndpointSpace::new().bind(
+        ikigai_core::Exact::new("urn:iki:ui:screen:name:kept"),
+        ikigai_core::FnEndpoint::new("axe-kept-screen", move |_: &ikigai_core::Invocation<'_>| {
+            Ok(ikigai_core::Representation::new(
+                ikigai_core::ReprType::new(ikigai_ui::model::MEDIA_TYPE),
+                kept.clone(),
+            )
+            .cacheable())
+        })
+        .with_description(
+            ikigai_core::Description::new("axe-kept-screen")
+                .title("A form kept after a 412")
+                .summary("The axe site's form answered 412, the person's values kept.")
+                .verb(ikigai_core::Verb::Source)
+                .output(ikigai_ui::model::MEDIA_TYPE),
+        ),
+    );
     // A per-row result with one readable graph and one unavailable graph.
     fn fixture(
         id: &'static str,
@@ -112,6 +180,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::sync::Arc::new(atoms),
         std::sync::Arc::new(debugger),
         std::sync::Arc::new(preferences),
+        std::sync::Arc::new(kept),
         std::sync::Arc::new(per_row),
     ];
     let kernel = common::host_with(None, spaces.clone());
@@ -168,6 +237,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("gallery", "Gallery"),
         ("elements", "Elements"),
         ("preferences", "Preferences"),
+        ("kept", "Settings changed elsewhere"),
     ] {
         let body = ikigai_ui::testkit::render::source(
             &kernel,

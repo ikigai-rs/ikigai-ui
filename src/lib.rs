@@ -122,6 +122,7 @@ use ikigai_core::{
 
 mod args;
 pub mod config;
+pub mod conflict;
 pub mod context;
 pub mod criterion;
 pub mod debug;

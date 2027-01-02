@@ -235,6 +235,45 @@ is reopened, and every view is refetched once the new stream is ready, since a c
 was heard by nobody. A stream the door refuses (a `400` past its subscription bound) is said
 once in `#status`. The door grants `urn:cap:kernel:listen` for the stream to answer.
 
+### A form's 412 (ledger #5655)
+
+A Sink that checks a version (`If-Match`, or a version field the form carries) refuses a write
+made against an older one with 412 Precondition Failed. Answer that 412 with
+`conflict::kept(&form, &mine, &stored, version, again, changed)`: the same form, holding what the
+person sent (`mine`, the request's own names and values, in order), each field whose stored value
+differs described "Stored now: {value}." as text, and, in place of the form's buttons, "Use my
+version" (submit, with the name and value of the button the person pressed) and "Start again" (a
+link to `again`, a path on the page's own origin that shows what is stored now).
+
+- Name the version field, `conflict::Version::Field("version")`: it takes the stored version, so
+  the next save is checked against what is stored now. It must be in the form and in `stored`,
+  or `kept` refuses (each save would be answered 412 again). If you send the version in a header,
+  pass `conflict::Version::Header`. Every other hidden field keeps what was sent; one whose stored
+  value differs is refused, naming it, since the person can neither see nor settle it.
+- Fields that share a name are matched in the order they were sent, and `stored` in the same
+  order; a checkbox by its name and value. A checkbox's stored value is `true`, `false` or the
+  checkbox's own value (`on` or empty when it names none); anything else is refused.
+- A password and a write-only field are never sent back, and nothing stored is shown for them; a
+  file field says the file must be chosen again. Stored text is escaped as the library escapes
+  what it repeats and shortened to `conflict::SHOWN` characters, saying how many were left out.
+- `changed` replaces the first sentence of the description ("This changed after you opened the
+  page."), for example "calendar.toml was changed on disk at 10:41, after this page was opened."
+  Do not say who changed it.
+
+Read `stored` under the viewer's own capability, as you would to draw the form; a stored name the
+form does not hold is never shown. Draw the node in the page's own screen, in the form's place, so
+it keeps the form's id: the shell's script swaps a 412 answer holding the ui form of the same id in
+place of the sent one, takes no other markup from the answer (an `HX-` response header acts as on
+any answer), and says its description once in
+`#status`; with no script, answer the whole page with it. A 412 with no such form is a refusal
+like any other.
+
+A form confirmed with a passkey (`confirm`, ledger #5654) is sent by the shell's passkey script,
+not by htmx, and that script says the sentence it finds in a `[data-ui-said]` element of the
+answer. So when you answer such a form's 412 with a kept form, put a `[data-ui-said]` text beside
+it holding the form's description (`conflict::KEPT`, or your own first sentence then
+`conflict::NOT_SAVED`), so the person hears the right sentence.
+
 ## Target contracts and screen faces
 
 The descriptors are data in `assets/target/html.json`, `assets/target/gpui.json` and
