@@ -750,3 +750,74 @@ fn a_select_star_detail_still_marks_an_unavailable_row() {
         ["a is up", "Not available"]
     );
 }
+
+const SWITCHES: &str = r#"{"renderer":"table","bound":2,"legend":"Statuses",
+    "large":{"rows":1,"renderer":"list"},
+    "per-row":{"lens":"sources","graph":"graph","prefix":"urn:probe:"}}"#;
+const ITEMS: &str = r#"SELECT ?focus ?group ?item ?label ?graph WHERE {
+    VALUES (?group ?item ?label ?graph) {
+        ("All" <urn:item:a> "A" <urn:probe:a>) ("All" <urn:item:b> "B" <urn:probe:b>)
+        ("All" <urn:item:c> "C" <urn:probe:c>) }
+} ORDER BY ?label"#;
+
+// A `large` rule counts the rows the lens read, so it starts no further graph read, and its
+// template may use the source lens's columns (ledger #5648, #5649).
+#[test]
+fn a_large_answer_switches_renderer_without_more_reads() {
+    let (k, log) = host(DRIVER, ITEMS, SWITCHES, QUERY);
+    let rep = issue(&k, VIEW, &Capability::root()).unwrap();
+    let page = String::from_utf8(rep.bytes.to_vec()).unwrap();
+    assert!(
+        page.contains(
+            "This answer has more than 2 rows, so it is shown as a list instead of a table."
+        ),
+        "{page}"
+    );
+    let started: Vec<String> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| e.starts_with("start"))
+        .cloned()
+        .collect();
+    assert_eq!(started, ["start a", "start b"]);
+}
+
+#[test]
+fn a_large_answer_with_an_unreadable_row_says_both() {
+    let (k, _) = host_with_failure(
+        DRIVER,
+        ITEMS,
+        SWITCHES,
+        QUERY,
+        Arc::new(Mutex::new("denied".into())),
+    );
+    let rep = issue(&k, VIEW, &Capability::root()).unwrap();
+    let page = String::from_utf8(rep.bytes.to_vec()).unwrap();
+    assert!(page.contains("1 of 2 rows could not be read."), "{page}");
+    assert!(
+        page.contains("shown as a list instead of a table."),
+        "{page}"
+    );
+}
+
+#[test]
+fn a_large_rule_a_per_row_lens_can_never_meet_is_refused() {
+    let (k, log) = host(
+        DRIVER,
+        ITEMS,
+        &SWITCHES.replace(r#""rows":1"#, r#""rows":3"#),
+        QUERY,
+    );
+    let e = issue(&k, VIEW, &Capability::root())
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("can never be passed"), "{e}");
+    // Neither the lens nor its source projects the list's columns.
+    let (k, _) = host(DRIVER, LIST, SWITCHES, QUERY);
+    let e = issue(&k, VIEW, &Capability::root())
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("needs the query to project"), "{e}");
+    assert!(log.lock().unwrap().is_empty());
+}

@@ -642,6 +642,43 @@ radio lens chooser, linked selection, and checkbox facets. Queries still run und
 the caller's capability and the store's time and answer budgets. A denied graph is
 reported as withheld in words.
 
+A lens can choose another renderer for a large answer (ledger #5649). For example,
+this definition keeps the drawing through 50 nodes and 150 edges. Exceeding either
+limit switches to a table and puts the reason before it in the model.
+
+```json
+{
+  "renderer": "graph",
+  "large": {"nodes": 50, "edges": 150, "renderer": "table"},
+  "legend": "Connections",
+  "bound": 100
+}
+```
+
+Either graph limit can stand alone. For a row count use
+`"large": {"rows": 50, "renderer": "table"}`. Omit `large` to keep one renderer.
+Use different templates. The `construct` renderer builds a whole model and cannot
+switch. A CONSTRUCT **query** with a template has `node` and `label` columns.
+The graph and violations drawings can count nodes or edges. A SELECT drawing
+counts distinct IRI values of `?node` in the answer window, including the extra
+row, and has no edges. A CONSTRUCT counts the entire returned graph, including
+nodes reached only by edges, before applying the display bound or laying it out.
+
+Load `urn:iki:ui:lens:name:{lens}:prepared` at setup to check the definition and
+query together without running the query. Hosts with both files in memory can
+use `Lens::parse`, `lens::prepare` and `Lens::check_large`. The second renderer
+must be built in. A table accepts any projection. For a template that names
+columns, project them explicitly in SELECT (aliases work). A missing column
+fails preparation even if the query would return no rows.
+
+The viewer's authorized result supplies both the count and the content. For SELECT,
+the read window is the larger of `bound` and the row or node limit (at most 1000),
+or 1000 if either template uses a structured window. The query asks for one extra
+row to detect overflow. An explicit query LIMIT still holds. The chosen template
+keeps its usual display bound. For a list with a bound of 20 and a row limit
+of 50, 50 rows keep the list. At 51 the table shows the first 20 and the reason
+says “more than 50 rows.” No additional count query runs.
+
 Each facet checkbox says how many rows choosing it would select (ledger #3945), as its
 description: "Selects 4 rows.", "Selects no rows.", or "Selects more than {bound} rows."
 past the answer window. A count is the very result request the view makes when that value
@@ -829,6 +866,10 @@ which no row could be read has the count and no detail columns. “(none)” mea
 the graph was read and had no match. An unavailable row keeps the answer
 uncached so it can recover. A denied source lens still withholds the whole
 result. A live reading keeps the result live.
+
+A per-row lens can also have a [`large`](#lenses) rule. Its row or node limit is at most its
+bound, because no row past the bound is read. The second template may use the source lens's
+columns too; those are checked when the lens is prepared, not by `Lens::check_large`.
 
 Declare matching facets on both lenses to limit the source rows before the
 graph reads. The selected value gets the displayed answer's count. Checking an
